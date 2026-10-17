@@ -1,8 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <cmath>
-#include "spc.h" // BeagleV hardware tracking structs
-#include "L1IFUtil.h"   // ReceiverConfig parameters
+#include "spc.h" 
+#include "L1IFUtil.h"   
 
 class ChannelTracker {
 public:
@@ -16,7 +16,6 @@ public:
     bool enable_code;
     float get_cn0_dbhz() const { return _current_cn0_dbhz; }
 
-    // Processes a 1ms hardware epoch and returns updated NCO frequencies
     channel_nco_update_t process_epoch(const spc_channel_data &ch, uint8_t channel_idx);
 
 private:

@@ -1,27 +1,36 @@
+# --- Unified DO-178C L1IFCape Makefile ---
+
 CXX = g++
 
-# Ask Git for the current hash and date
-GIT_HASH := $(shell git -C ../L1IF rev-parse HEAD || echo "unknown")
+GIT_HASH := $(shell git rev-parse HEAD 2>/dev/null || echo "flattened")
 BUILD_DATE := $(shell date +"%Y-%m-%d")
 
-# Pass them into the C++ compiler, including the new irq directory
-CXXFLAGS = -Wall -O2 -I../L1IF/inc -I../irq -DCURRENT_HASH=\"$(GIT_HASH)\" \
-	-DCURRENT_DATE=\"$(BUILD_DATE)\" -DAPP_NAME=\"spc_track\"
+CXXFLAGS = -Wall -O2 -I. -I../L1IF/inc -I../irq -pthread -DCURRENT_HASH=\"$(GIT_HASH)\" -DCURRENT_DATE=\"$(BUILD_DATE)\"
+LDFLAGS  = -lrt -lncurses -lm -lpthread
 
-# Our local application files
-RX_SRC = L1IFEng.cpp AcqEng.cpp TrkChan.cpp 
-
-# The shared L1IF files
+# Core Shared Files
+IPC_SRC  = osal_linux.cpp
 L1IF_SRC = ../L1IF/src/L1IFUtil.cpp ../L1IF/src/g2init.cpp ../L1IF/src/versionInfo.cpp
 
-# Combine them all for compilation
-ALL_SRC = $(RX_SRC) $(L1IF_SRC)
+# 1. Navigation Shell (Outer Application)
+NAV_SRC = nav_shell.cpp AcqEng.cpp NavDecoder.cpp $(IPC_SRC) $(L1IF_SRC)
 
-# Default target now builds both executables
-all: rx
+# 2. Tracking Manager Daemon (Hardware Controller)
+DAEMON_SRC = L1IFTrkd.cpp TrkChan.cpp $(IPC_SRC) $(L1IF_SRC)
 
-rx: $(ALL_SRC)
-	$(CXX) $(CXXFLAGS) -o $@ $^ -lm
+# 3. Utilities
+SEED_SRC = seed_nvram.cpp $(L1IF_SRC)
+
+all: nav_shell L1IFTrkd seed_nvram
+
+nav_shell: $(NAV_SRC)
+	$(CXX) $(CXXFLAGS) -DAPP_NAME=\"nav_shell\" -o $@ $^ $(LDFLAGS)
+
+L1IFTrkd: $(DAEMON_SRC)
+	$(CXX) $(CXXFLAGS) -DAPP_NAME=\"L1IFTrkd\" -o $@ $^ $(LDFLAGS)
+
+seed_nvram: $(SEED_SRC)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
 clean:
-	rm -f rx tracking_prn*.csv
+	rm -f nav_shell L1IFTrkd seed_nvram *.csv
