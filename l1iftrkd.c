@@ -188,7 +188,7 @@ int main(int argc, char *argv[])
                     uint16_t chip = ((uint16_t)cmd.seed_code_phase_chips) % 1023;
 
                     g2init_t ca_engine;
-                    g2init_init(&ca_engine, ch->prn);
+                    g2init(&ca_engine, ch->prn);
 
                     channel_config_t cfg = {0};
                     cfg.channel_idx = cmd.channel_idx;
@@ -197,8 +197,8 @@ int main(int argc, char *argv[])
                     cfg.nms = 0;
                     cfg.carr_freq = seed_carr;
                     cfg.code_freq = seed_code;
-                    cfg.g1_seed = ca_engine.G1a[chip];
-                    cfg.g2_seed = ca_engine.G2a[chip];
+                    cfg.g1_seed = ca_engine.G1[chip];
+                    cfg.g2_seed = ca_engine.G2[chip];
                     cfg.code_phase = chip;
 
                     ioctl(spc_fd, SPC_IOC_CONFIG_CH, &cfg);
