@@ -31,7 +31,8 @@ public:
             // If terminal supports 256 colors, use light green (22/28) & light red (52/88) backgrounds
             if (COLORS >= 256) {
                 init_pair(PAIR_VALID_GREEN, 118, 22);  // Lime green text on light/soft green bg
-                init_pair(PAIR_INVALID_RED, 196, 52);  // Bright red text on light/soft red bg
+                //init_pair(PAIR_INVALID_RED, 196, 52);  // Bright red text on light/soft red bg
+                init_pair(PAIR_INVALID_RED, 9, -1);  // Bright red text on light/soft red bg
             } else {
                 init_pair(PAIR_VALID_GREEN, COLOR_GREEN, COLOR_BLACK);
                 init_pair(PAIR_INVALID_RED, COLOR_RED, COLOR_BLACK);
@@ -132,9 +133,9 @@ public:
 
         // Row 15: Permanent Version Info Bar (trimmed to fit < 78 chars)
         attron(COLOR_PAIR(PAIR_HEADER_CYAN));
-        mvprintw(15, 2, "%s GitCI:%s %s v%.1d.%.1d.%.1d",
-        //mvprintw(0, 1, "%s GitCI:%s %s v%.1d.%.1d.%.1d",
-                 ver.Name, ver.GitCI, ver.BuildDate, ver.Major, ver.Minor, ver.Patch);
+        mvprintw(15, 2, "%s GitCI:%s %08x %s v%.1d.%.1d.%.1d",
+                 ver.Name, ver.GitCI, ver.GitTag, ver.BuildDate, ver.Major,
+                 ver.Minor, ver.Patch);
         attroff(COLOR_PAIR(PAIR_HEADER_CYAN));
         clrtoeol();
 
