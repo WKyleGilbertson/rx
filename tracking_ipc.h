@@ -1,0 +1,158 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+#include <atomic>
+#include <array>
+
+constexpr uint8_t  NUM_CHANNELS     = 8;
+constexpr uint32_t RING_BUFFER_SIZE = 1024;
+
+enum class TrackingState : uint8_t {
+    IDLE = 0,
+    SEARCHING,
+    PULL_IN,         
+    WIDE_TRACKING,   
+    NARROW_TRACKING, 
+    LOSS_OF_LOCK
+};
+
+enum class IpcStatus : uint8_t {
+    IPC_OK = 0,
+    IPC_TIMEOUT,
+    IPC_ERROR
+};
+#else
+#define NUM_CHANNELS     8
+#define RING_BUFFER_SIZE 1024
+
+typedef enum {
+    TRACKING_STATE_IDLE = 0,
+    TRACKING_STATE_SEARCHING,
+    TRACKING_STATE_PULL_IN,         
+    TRACKING_STATE_WIDE_TRACKING,   
+    TRACKING_STATE_NARROW_TRACKING, 
+    LOSS_OF_LOCK
+} tracking_state_t;
+
+typedef enum {
+    IPC_OK = 0,
+    IPC_TIMEOUT,
+    IPC_ERROR
+} ipc_status_t;
+
+#define TrackingState uint8_t
+#define IpcStatus int
+#endif
+
+// ============================================================================
+// COMMON IPC COMMAND STRUCT & QUEUE HANDLE
+// ============================================================================
+
+struct ChannelControlCommand {
+    uint8_t  channel_idx;
+    uint8_t  target_prn;
+    bool     enable;
+    double   seed_doppler_hz;
+    double   seed_code_phase_chips;
+    bool     force_reacquire;
+};
+
+// Opaque handle for the underlying OS-specific message queue (declared early for C & C++)
+typedef struct ipc_queue_t ipc_queue_t;
+
+// ============================================================================
+// 1. FAST PATH: Lockless Telemetry (Tracking Daemon -> Nav Shell)
+// ============================================================================
+
+struct ChannelObservables {
+    uint8_t       prn;
+#ifdef __cplusplus
+    TrackingState state;
+#else
+    uint8_t       state;
+#endif
+    
+    int32_t       i_prompt;
+    int32_t       q_prompt;
+    int32_t       i_early;
+    int32_t       q_early;
+    int32_t       i_late;
+    int32_t       q_late;
+    int32_t       i_noise;
+    int32_t       q_noise;
+    
+    uint32_t      carrier_phase;
+    uint16_t      epoch_idx;
+    uint8_t       epoch_cnt;
+    
+    float         c_n0_db_hz;
+    float         doppler_hz;
+    uint32_t      carr_dphase;
+    uint32_t      code_dphase;       
+};
+
+struct TrackingEpochSnapshot {
+    uint64_t           epoch_counter_ms;
+    uint32_t           raw_timestamp;
+#ifdef __cplusplus
+    std::array<ChannelObservables, NUM_CHANNELS> channels;
+#else
+    struct ChannelObservables channels[NUM_CHANNELS];
+#endif
+};
+
+#ifdef __cplusplus
+// DO-178C Verifiable Single-Producer Single-Consumer Ring Buffer
+template<typename T, size_t Capacity>
+class SpscRingBuffer {
+    static_assert((Capacity & (Capacity - 1)) == 0, "Capacity must be a power of 2");
+public:
+    SpscRingBuffer() : head_(0), tail_(0) {}
+
+    bool push(const T& item) {
+        const size_t current_head = head_.load(std::memory_order_relaxed);
+        if ((current_head - tail_.load(std::memory_order_acquire)) == Capacity) {
+            return false;
+        }
+        buffer_[current_head & (Capacity - 1)] = item;
+        head_.store(current_head + 1, std::memory_order_release);
+        return true;
+    }
+
+    bool pop(T& item) {
+        const size_t current_tail = tail_.load(std::memory_order_relaxed);
+        if (current_tail == head_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        item = buffer_[current_tail & (Capacity - 1)];
+        tail_.store(current_tail + 1, std::memory_order_release);
+        return true;
+    }
+
+private:
+    std::array<T, Capacity> buffer_;
+    alignas(64) std::atomic<size_t> head_;
+    alignas(64) std::atomic<size_t> tail_;
+};
+#endif
+
+// ============================================================================
+// 2. SLOW PATH: OSAL Command Queue (Nav Shell -> Tracking Daemon)
+// ============================================================================
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+ipc_queue_t* ipc_queue_create(size_t item_size, size_t max_items);
+IpcStatus    ipc_queue_send(ipc_queue_t *q, const void *msg, uint32_t timeout_ms);
+IpcStatus    ipc_queue_recv(ipc_queue_t *q, void *msg, uint32_t timeout_ms);
+void         ipc_queue_destroy(ipc_queue_t *q);
+
+#ifdef __cplusplus
+}
+#endif
