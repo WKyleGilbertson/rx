@@ -44,7 +44,7 @@ public:
 
     // Compute Satellite ECEF (X, Y, Z) and Clock Correction (seconds) at transmit time t_tx
     static void compute_sat_pos_clock(const Ephemeris& e, double t_tx,
-                                     double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec)
+                                      double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec)
     {
         double A = e.sqrta * e.sqrta;
         double n0 = std::sqrt(MU_EARTH / (A * A * A));
@@ -164,51 +164,76 @@ public:
         sol.num_sats = (int)obs.size();
         if (obs.size() < 4) return sol;
 
-        // 1. Rigorous Pre-Fit Median Filter on Raw Transmit Times (TOW)
-        // Earth-to-orbit transit time varies strictly between ~67 ms and ~86 ms.
-        // Therefore, ALL valid SVs must have tx_times within an 18 ms window of each other.
+        // 1. Coarse Pre-Fit Median Filter on Raw Transmit Times (TOW)
         std::vector<double> tx_list;
         for (const auto& o : obs) tx_list.push_back(o.tx_time_sec);
         std::sort(tx_list.begin(), tx_list.end());
         double med_tx = tx_list[tx_list.size() / 2];
 
-        std::vector<SatObservation> clean_obs;
+        std::vector<SatObservation> coarse_obs;
         for (const auto& o : obs) {
-            double dt = std::fabs(o.tx_time_sec - med_tx);
-            // Drop any observation with a 1ms or 20ms bit/code slip
-            if (dt < 0.018) {
-                clean_obs.push_back(o);
+            if (std::fabs(o.tx_time_sec - med_tx) < 0.018) {
+                coarse_obs.push_back(o);
             }
         }
-
-        sol.num_sats = (int)clean_obs.size();
-        if (clean_obs.size() < 4) return sol;
+        if (coarse_obs.size() < 4) return sol;
 
         // Nominal receiver time reference
-        double max_tx = clean_obs[0].tx_time_sec;
-        for (const auto& o : clean_obs) {
+        double max_tx = coarse_obs[0].tx_time_sec;
+        for (const auto& o : coarse_obs) {
             if (o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
         }
         double t_rx_nom = max_tx + 0.075;
         sol.rx_tow_sec = t_rx_nom;
 
-        // 2. Precompute satellite ECEF positions and clock corrections
-        const size_t N = clean_obs.size();
-        std::vector<double> sv_x(N), sv_y(N), sv_z(N), pr_m(N);
-
-        for (size_t i = 0; i < N; ++i) {
-            double clk_sec = 0.0;
-            compute_sat_pos_clock(clean_obs[i].eph, clean_obs[i].tx_time_sec,
-                                  sv_x[i], sv_y[i], sv_z[i], clk_sec);
-            pr_m[i] = ((t_rx_nom - clean_obs[i].tx_time_sec) + clk_sec) * C_MPS;
-        }
-
-        // 3. Iterative Least-Squares Solver
+        // Seed position (last valid fix or Louisville, CO nominal)
         double xu = last_fix.valid ? last_fix.x_ecef : -1288000.0;
         double yu = last_fix.valid ? last_fix.y_ecef : -4720000.0;
         double zu = last_fix.valid ? last_fix.z_ecef :  4070000.0;
         double cdt = last_fix.valid ? last_fix.clock_bias_m : 0.0;
 
+        // 2. Fine Pre-Fit Range-Corrected Clock Bias Filter
+        // Removes 1ms code slips (300 km) or corrupted subframes that lie inside the 18ms sky window
+        const size_t M_coarse = coarse_obs.size();
+        std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_pr(M_coarse), c_cdt(M_coarse);
+
+        for (size_t i = 0; i < M_coarse; ++i) {
+            double clk_sec = 0.0;
+            compute_sat_pos_clock(coarse_obs[i].eph, coarse_obs[i].tx_time_sec,
+                                  c_svx[i], c_svy[i], c_svz[i], clk_sec);
+            c_pr[i] = ((t_rx_nom - coarse_obs[i].tx_time_sec) + clk_sec) * C_MPS;
+
+            double dx0 = c_svx[i] - xu, dy0 = c_svy[i] - yu, dz0 = c_svz[i] - zu;
+            double r0  = std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0);
+            double theta = OMEGA_E_DOT * (r0 / C_MPS);
+            double x_rot =  c_svx[i] * std::cos(theta) + c_svy[i] * std::sin(theta);
+            double y_rot = -c_svx[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
+            double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (c_svz[i] - zu)*(c_svz[i] - zu));
+            c_cdt[i] = c_pr[i] - rho;
+        }
+
+        std::vector<double> sorted_cdt = c_cdt;
+        std::sort(sorted_cdt.begin(), sorted_cdt.end());
+        double med_cdt = sorted_cdt[sorted_cdt.size() / 2];
+        double gate_m = last_fix.valid ? 250.0 : 25000.0;
+
+        std::vector<SatObservation> clean_obs;
+        std::vector<double> sv_x, sv_y, sv_z, pr_m;
+        for (size_t i = 0; i < M_coarse; ++i) {
+            if (std::fabs(c_cdt[i] - med_cdt) < gate_m) {
+                clean_obs.push_back(coarse_obs[i]);
+                sv_x.push_back(c_svx[i]);
+                sv_y.push_back(c_svy[i]);
+                sv_z.push_back(c_svz[i]);
+                pr_m.push_back(c_pr[i]);
+            }
+        }
+
+        const size_t N = clean_obs.size();
+        sol.num_sats = (int)N;
+        if (N < 4) return sol;
+
+        // 3. Iterative Least-Squares Solver
         for (int iter = 0; iter < 10; ++iter) {
             double HT_H[4][4] = {{0}};
             double HT_dy[4]   = {0};
@@ -290,7 +315,6 @@ public:
         ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
         // 5. Autonomous Fault Detection and Exclusion (RAIM)
-        // Check post-fit residuals against an 80m threshold
         double max_res = 0.0;
         size_t worst_sat_idx = 0;
 
@@ -310,8 +334,8 @@ public:
             }
         }
 
-        // If an outlier exceeds 80 meters and we have >= 5 SVs, drop the single worst SV and re-solve
-        if (max_res > 80.0 && N >= 5) {
+        // If an outlier exceeds 50 meters and we have >= 5 SVs, drop the worst SV and re-solve
+        if (max_res > 50.0 && N >= 5) {
             std::vector<SatObservation> subset;
             for (size_t i = 0; i < N; ++i) {
                 if (i != worst_sat_idx) subset.push_back(clean_obs[i]);
@@ -319,8 +343,20 @@ public:
             return solve(subset, last_fix);
         }
 
-        // Plausibility gate: altitude between -500m and 5000m, residual < 80m, PDOP < 20
-        if (max_res < 80.0 && sol.pdop < 20.0 && sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
+        // 6. Step-Jump Continuity Gate against last valid fix
+        bool step_ok = true;
+        if (last_fix.valid) {
+            double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
+                                        (yu - last_fix.y_ecef)*(yu - last_fix.y_ecef) +
+                                        (zu - last_fix.z_ecef)*(zu - last_fix.z_ecef));
+            if (pos_jump > 150.0) {
+                step_ok = false;
+            }
+        }
+
+        // Plausibility gate: altitude between -500m and 5000m, residual < 50m, PDOP < 10
+        if (step_ok && max_res < 50.0 && sol.pdop < 10.0 &&
+            sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
             sol.valid = true;
         }
 

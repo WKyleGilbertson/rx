@@ -70,9 +70,11 @@ public:
             if (ch.state == TrackingState::NARROW_TRACKING) {
                 if (has_prev_epoch_[c] && bit_sync_done_[c]) {
                     int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
-                    if (ep_diff < -8184) {
+                    if (ep_diff > 8184) {
+                        // Wrapped 0 -> 16367: sub_ms jumped by +1.0ms, so bit boundary moved 1ms earlier (-1 mod 20)
                         bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 19) % 20;
-                    } else if (ep_diff > 8184) {
+                    } else if (ep_diff < -8184) {
+                        // Wrapped 16367 -> 0: sub_ms jumped by -1.0ms, so bit boundary moved 1ms later (+1 mod 20)
                         bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 1) % 20;
                     }
                 }
@@ -121,15 +123,15 @@ public:
                         }
                     }
                 } else {
-                    ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c]) ?
-                                            (bit_sync_idx_[c] - bit_boundary_offset_[c]) :
-                                            (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
-
                     if (bit_sync_idx_[c] == bit_boundary_offset_[c]) {
                         int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                         if (decoders_[c]) decoders_[c]->process_bit(nav_bit);
                         bit_accumulator_[c] = 0;
                     }
+
+                    ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c]) ?
+                                            (bit_sync_idx_[c] - bit_boundary_offset_[c]) :
+                                            (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
 
                     bit_accumulator_[c] += ip;
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
@@ -287,6 +289,11 @@ public:
             if (ch.state == TrackingState::NARROW_TRACKING && decoders_[c] &&
                 decoders_[c]->is_synced() && decoders_[c]->has_ephemeris()) {
 
+                // Gate out channels experiencing a momentary phase unlock
+                if (chan_pli_[c] < 0.50f || ch.c_n0_db_hz < 31.0f) {
+                    continue;
+                }
+
                 double bit_tx = decoders_[c]->get_current_bit_tx_time_sec();
 
                 if (std::fabs(bit_tx - last_seen_bit_tx_[c]) < 1e-4) {
@@ -326,7 +333,7 @@ public:
 
                 if (diff < 0.018) {
                     filtered.push_back(o);
-                } else if (sf_diff < 0.025) {
+                } else if (sf_diff < 0.018) {
                     if (o.tx_time_sec > median_tx) {
                         o.tx_time_sec -= 6.0;
                     } else {
@@ -352,6 +359,10 @@ public:
     void soft_resync_all() {
         std::lock_guard<std::mutex> lk(mtx_);
         for (int c = 0; c < NUM_CHANNELS; c++) {
+            // Protect healthy ephemeris-locked channels from global sync wipes
+            if (decoders_[c] && decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.80f) {
+                continue;
+            }
             soft_resync_channel_locked(c);
         }
     }
