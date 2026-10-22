@@ -1,0 +1,63 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <fstream>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <cstring>
+#include "l1ifutil.h"
+
+class NvramStorage {
+public:
+    static std::string find_nvram_path() {
+        for (int i = 0; i < 4; ++i) {
+            std::string base = "/sys/class/rtc/rtc" + std::to_string(i);
+            std::string name_path = base + "/device/name";
+            std::ifstream f(name_path);
+            if (f.is_open()) {
+                std::string name;
+                f >> name;
+                if (name.find("max31343") != std::string::npos) {
+                    return base + "/device/userram";
+                }
+            }
+        }
+        // Fallback default based on current enumeration
+        return "/sys/class/rtc/rtc1/device/userram";
+    }
+
+    static bool save(const HotStartNavState &st) {
+        std::string path = find_nvram_path();
+        int fd = open(path.c_str(), O_WRONLY);
+        if (fd < 0) return false;
+        ssize_t written = pwrite(fd, &st, sizeof(st), 0);
+        close(fd);
+        return (written == sizeof(st));
+    }
+
+    static bool load(HotStartNavState &st) {
+        std::string path = find_nvram_path();
+        int fd = open(path.c_str(), O_RDONLY);
+        if (fd < 0) return false;
+        ssize_t rd = pread(fd, &st, sizeof(st), 0);
+        close(fd);
+        if (rd != sizeof(st) || st.magic != 0x484F5453) {
+            return false;
+        }
+        return (compute_crc32(&st, sizeof(st) - 4) == st.checksum);
+    }
+
+private:
+    static uint32_t compute_crc32(const void* data, size_t len) {
+        const uint8_t* p = static_cast<const uint8_t*>(data);
+        uint32_t crc = 0xFFFFFFFF;
+        for (size_t i = 0; i < len; ++i) {
+            crc ^= p[i];
+            for (int k = 0; k < 8; ++k) {
+                crc = (crc >> 1) ^ (0xEDB88320 & (-(crc & 1)));
+            }
+        }
+        return ~crc;
+    }
+};

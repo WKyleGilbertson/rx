@@ -1,0 +1,92 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <fstream>
+#include <sstream>
+#include <iomanip>
+#include <ctime>
+#include <cmath>
+
+struct SeedTarget {
+    uint8_t prn;
+    double  doppler_hz;
+    double  chip_phase;
+    double  snr;
+};
+
+enum class SearchParadigm {
+    OPEN_SKY_SCAN,      // 5-minute periodic sweep of /tmp/l1if/acq_results.txt
+    ALMANAC_TARGETED    // Directed Doppler/elevation prediction from valid Almanac
+};
+
+enum class StartMode {
+    COLD_START,
+    WARM_START,
+    HOT_START
+};
+
+class SystemUtils {
+public:
+        // Extracts clean Crockford Base32 product key string from getID
+        static std::string get_rxid() {
+        FILE* pipe = popen("getID 2>/dev/null", "r");
+        if (pipe) {
+            char line[256];
+            std::string crockford_key = "";
+            while (fgets(line, sizeof(line), pipe) != nullptr) {
+                std::string s(line);
+                if (s.find("Crockford Base32") != std::string::npos) {
+                    size_t colon = s.find(':');
+                    if (colon != std::string::npos) {
+                        crockford_key = s.substr(colon + 1);
+                        break; // Stop reading once found!
+                    }
+                }
+            }
+            pclose(pipe);
+
+            // Trim leading/trailing whitespace and newlines
+            while (!crockford_key.empty() && (crockford_key.front() == ' ' || crockford_key.front() == '\t')) {
+                crockford_key.erase(crockford_key.begin());
+            }
+            while (!crockford_key.empty() && (crockford_key.back() == '\r' || crockford_key.back() == '\n' || crockford_key.back() == ' ')) {
+                crockford_key.pop_back();
+            }
+
+            if (!crockford_key.empty()) return crockford_key;
+        }
+        return "GSW4H-48420-200X3-5N20A-Q400DR";
+    }
+
+    // Converts GPS Week (10-bit or full) and TOW (seconds) to ISO-8601 with milliseconds
+    // Note: GPS Epoch is 1980-01-06T00:00:00Z (Unix 315964800). Current GPS-UTC leap seconds = 18s.
+    static std::string gps_to_iso8601_ms(uint32_t gps_week_mod1024, double tow_sec) {
+        if (gps_week_mod1024 == 0 || tow_sec <= 0.0) {
+            return "YYYY-MM-DDTHH:MM:SS.sssZ (WAITING FOR TIME LOCK)";
+        }
+        // Rollover epoch: 2019-04-07 is Week 2048 (2 * 1024)
+        uint32_t full_week = gps_week_mod1024;
+        if (full_week < 1024) full_week += 2048;
+
+        const int64_t GPS_EPOCH_UNIX = 315964800LL;
+        const int64_t LEAP_SECONDS   = 18LL;
+
+        double int_sec_d = std::floor(tow_sec);
+        int ms = (int)std::round((tow_sec - int_sec_d) * 1000.0);
+        if (ms >= 1000) {
+            ms -= 1000;
+            int_sec_d += 1.0;
+        }
+
+        time_t utc_sec = (time_t)(GPS_EPOCH_UNIX + ((int64_t)full_week * 604800LL) + (int64_t)int_sec_d - LEAP_SECONDS);
+        struct tm tm_utc;
+        gmtime_r(&utc_sec, &tm_utc);
+
+        char buf[64];
+        std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm_utc);
+
+        std::ostringstream oss;
+        oss << buf << "." << std::setfill('0') << std::setw(3) << ms << "Z";
+        return oss.str();
+    }
+};

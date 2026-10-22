@@ -1,0 +1,250 @@
+#include "NavDecoder.h"
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <algorithm>
+
+NavDecoder::NavDecoder(int prn) : _prn(prn) {
+    _shiftReg64 = 0;
+    _shiftReg = 0;
+    _frameSync = false;
+    _isInverted = false;
+    _subframeBitIdx = 0;
+    _wordCounter = 0;
+    _parityFailCount = 0;
+    _parityPassCount = 0;
+    _d29Star = 0;
+    _d30Star = 0;
+    _tow = 0;
+    _currentSubframeStartTow = 0.0; // <-- Added
+    _subframeID = 0;
+    _hasSF1 = false;
+    _hasSF2 = false;
+    _hasSF3 = false;
+    _ephemeris = {};
+    _ephemeris.prn = prn;
+    _ephemeris.isValid = false;
+    
+    std::fill(std::begin(_subframeWords), std::end(_subframeWords), 0);
+}
+
+int32_t NavDecoder::extend_sign(uint32_t val, int bits) {
+    if (val & (1U << (bits - 1))) {
+        return (int32_t)(val | (~0U << bits));
+    }
+    return (int32_t)val;
+}
+
+void NavDecoder::process_bit(int8_t bit) {
+    uint32_t rawBit = (bit > 0) ? 1 : 0;
+
+    // _shiftReg64 always stores raw (un-inverted) bits for clean 62-bit TLM+HOW sliding search
+    _shiftReg64 = (_shiftReg64 << 1) | rawBit;
+
+    if (!_frameSync) {
+        // Sliding 62-bit window: [prev_d29, prev_d30 (2b)] [Word 1 TLM (30b)] [Word 2 HOW (30b)]
+        uint32_t w1_raw = (uint32_t)((_shiftReg64 >> 30) & 0x3FFFFFFFULL);
+        uint32_t w2_raw = (uint32_t)(_shiftReg64 & 0x3FFFFFFFULL);
+        int prev_d29 = (int)((_shiftReg64 >> 61) & 1ULL);
+        int prev_d30 = (int)((_shiftReg64 >> 60) & 1ULL);
+
+        // Check both normal (inv=0) and inverted (inv=1) BPSK polarities
+        for (int inv = 0; inv <= 1; ++inv) {
+            uint32_t mask = inv ? 0x3FFFFFFFU : 0U;
+            uint32_t w1 = w1_raw ^ mask;
+            uint32_t w2 = w2_raw ^ mask;
+            int d29_0 = prev_d29 ^ inv;
+            int d30_0 = prev_d30 ^ inv;
+
+            // 1. If previous Word 10 ended properly, d29_0 and d30_0 are 0 (or we test if w1 passes parity)
+            uint32_t w1_data = (d30_0 ? (~w1 >> 6) : (w1 >> 6)) & 0xFFFFFFU;
+            uint8_t preamble = (uint8_t)((w1_data >> 16) & 0xFFU);
+            if (preamble != 0x8B) continue;
+
+            if (!is_parity_valid(w1, d29_0, d30_0)) continue;
+
+            int w1_d29 = (int)((w1 >> 1) & 1U);
+            int w1_d30 = (int)(w1 & 1U);
+
+            if (!is_parity_valid(w2, w1_d29, w1_d30)) continue;
+
+            // Verify Word 2 (HOW) Subframe ID is 1..5 and last 2 bits (d29, d30) are 00
+            int w2_d29 = (int)((w2 >> 1) & 1U);
+            int w2_d30 = (int)(w2 & 1U);
+            if (w2_d29 != 0 || w2_d30 != 0) continue;
+
+            uint32_t w2_data = (w1_d30 ? (~w2 >> 6) : (w2 >> 6)) & 0xFFFFFFU;
+            int sf_id = (int)((w2_data >> 2) & 0x07U);
+            if (sf_id < 1 || sf_id > 5) continue;
+
+            // TRUE SUBFRAME SYNC LOCKED!
+            _isInverted = (inv == 1);
+            _frameSync = true;
+            _subframeWords[0] = w1_data;
+            _subframeWords[1] = w2_data;
+            _tow = ((w2_data >> 7) & 0x1FFFFU) * 6;
+            _currentSubframeStartTow = (double)_tow - 6.0; // <-- Added anchor
+            _subframeID = sf_id;
+            _d29Star = w2_d29;
+            _d30Star = w2_d30;
+            _wordCounter = 2;
+            _subframeBitIdx = 0;
+            _parityPassCount += 2;
+            _parityFailCount = 0;
+
+            printf("[NAV] PRN %02d | Subframe Sync LOCKED! SF:%d TOW:%u (%s)\n",
+                   _prn, _subframeID, _tow, _isInverted ? "INV" : "NORM");
+            break;
+        }
+    } else {
+        uint32_t bVal = _isInverted ? !rawBit : rawBit;
+        _shiftReg = ((_shiftReg << 1) | bVal) & 0x3FFFFFFFU;
+        _subframeBitIdx++;
+
+        if (_subframeBitIdx >= 30) {
+            _subframeBitIdx = 0;
+            _wordCounter++; // Advances 3..10, then wraps to 1
+
+            if (!handle_word(_wordCounter)) {
+                if (!_frameSync) _wordCounter = 0;
+            } else {
+                if (_wordCounter == 10) {
+                    _wordCounter = 0; // Wrap for next subframe's Word 1
+                }
+            }
+        }
+    }
+}
+
+bool NavDecoder::handle_word(int wordNum) {
+    bool valid = is_parity_valid(_shiftReg, _d29Star, _d30Star);
+
+    // Test opposite polarity in case of a 180-deg Costas PLL phase slip
+    if (!valid) {
+        uint32_t invertedWord = (~_shiftReg) & 0x3FFFFFFFU;
+        if (is_parity_valid(invertedWord, !_d29Star, !_d30Star)) {
+            _isInverted = !_isInverted;
+            _d30Star = !_d30Star;
+            _d29Star = !_d29Star;
+            _shiftReg = invertedWord;
+            valid = true;
+        }
+    }
+
+    if (!valid) {
+        _parityFailCount++;
+        if (_parityFailCount >= 3) {
+            // Re-hunt preamble on next subframe without wiping already-collected SF1/SF2/SF3!
+            _frameSync = false;
+        }
+        return false;
+    }
+
+    _parityPassCount++;
+
+   // IS-GPS-200: If previous word's D30* was 1, data bits D1..D24 are inverted!
+    uint32_t rawData24 = (_shiftReg >> 6) & 0xFFFFFFU;
+    uint32_t dataBits = _d30Star ? (~rawData24 & 0xFFFFFFU) : rawData24;
+
+    if (wordNum >= 1 && wordNum <= 10) {
+        _subframeWords[wordNum - 1] = dataBits;
+    }
+
+    if (wordNum == 1) {
+        uint8_t preamble = (uint8_t)((dataBits >> 16) & 0xFFU);
+        if (preamble != 0x8B) {
+            _frameSync = false;
+            return false;
+        }
+    } else if (wordNum == 2) {
+        uint32_t rawTOW = (dataBits >> 7) & 0x1FFFFU;
+        _tow = rawTOW * 6;
+        // HOW TOW marks the start of the NEXT subframe (+6s); anchor current subframe start:
+        _currentSubframeStartTow = (double)_tow - 6.0;
+        _subframeID = (int)((dataBits >> 2) & 0x07U);
+        if (_subframeID < 1 || _subframeID > 5) {
+            _frameSync = false;
+            return false;
+        }
+    } else if (wordNum == 10) {
+        printf("[NAV] PRN %02d | Completed Subframe %d (TOW: %u)\n", _prn, _subframeID, _tow);
+        decode_subframe(_subframeID);
+    }
+
+    _d29Star = (int)((_shiftReg >> 1) & 1U);
+    _d30Star = (int)(_shiftReg & 1U);
+
+    return true;
+}
+
+bool NavDecoder::is_parity_valid(uint32_t word, int lastD29, int lastD30) {
+    uint32_t d[31];
+    for (int i = 1; i <= 30; ++i) {
+        d[i] = (word >> (30 - i)) & 1U;
+    }
+
+    // Standard IS-GPS-200 Table 20-XIV Parity Equations
+    // Note: d[1..24] in IS-GPS-200 are the source data bits AFTER D30* XOR normalization!
+    uint32_t D[25];
+    for (int i = 1; i <= 24; ++i) {
+        D[i] = d[i] ^ (uint32_t)lastD30;
+    }
+
+    uint32_t p1 = lastD29 ^ D[1] ^ D[2] ^ D[3] ^ D[5] ^ D[6] ^ D[10] ^ D[11] ^ D[12] ^ D[13] ^ D[14] ^ D[17] ^ D[18] ^ D[20] ^ D[23];
+    uint32_t p2 = lastD30 ^ D[2] ^ D[3] ^ D[4] ^ D[6] ^ D[7] ^ D[11] ^ D[12] ^ D[13] ^ D[14] ^ D[15] ^ D[18] ^ D[19] ^ D[21] ^ D[24];
+    uint32_t p3 = lastD29 ^ D[1] ^ D[3] ^ D[4] ^ D[5] ^ D[7] ^ D[8] ^ D[12] ^ D[13] ^ D[14] ^ D[15] ^ D[16] ^ D[19] ^ D[20] ^ D[22];
+    uint32_t p4 = lastD30 ^ D[2] ^ D[4] ^ D[5] ^ D[6] ^ D[8] ^ D[9] ^ D[13] ^ D[14] ^ D[15] ^ D[16] ^ D[17] ^ D[20] ^ D[21] ^ D[23];
+    uint32_t p5 = lastD30 ^ D[1] ^ D[3] ^ D[5] ^ D[6] ^ D[7] ^ D[9] ^ D[10] ^ D[14] ^ D[15] ^ D[16] ^ D[17] ^ D[18] ^ D[21] ^ D[22] ^ D[24];
+    uint32_t p6 = lastD29 ^ D[3] ^ D[5] ^ D[6] ^ D[8] ^ D[9] ^ D[10] ^ D[11] ^ D[13] ^ D[15] ^ D[19] ^ D[22] ^ D[23] ^ D[24];
+
+    return (p1 == d[25] && p2 == d[26] && p3 == d[27] && p4 == d[28] && p5 == d[29] && p6 == d[30]);
+}
+
+void NavDecoder::decode_subframe(int subframeID) {
+    const double GPS_PI = 3.1415926535898;
+
+    if (subframeID == 1) {
+        _ephemeris.weekNumber = (_subframeWords[2] >> 14) & 0x3FF;
+        _ephemeris.toc = (_subframeWords[7] & 0xFFFF) * 16;
+        _ephemeris.af2 = extend_sign((_subframeWords[8] >> 16) & 0xFF, 8) * pow(2, -55);
+        _ephemeris.af1 = extend_sign(_subframeWords[8] & 0xFFFF, 16) * pow(2, -43);
+        _ephemeris.af0 = extend_sign((_subframeWords[9] >> 2) & 0x3FFFFF, 22) * pow(2, -31);
+        _ephemeris.tgd = extend_sign(_subframeWords[6] & 0xFF, 8) * pow(2, -31);
+        _hasSF1 = true;
+    }
+    else if (subframeID == 2) {
+        _ephemeris.crs = extend_sign(_subframeWords[2] & 0xFFFF, 16) * pow(2, -5);
+        _ephemeris.dn = extend_sign(_subframeWords[3] >> 8, 16) * pow(2, -43) * GPS_PI;
+        uint32_t m0_raw = ((_subframeWords[3] & 0xFF) << 24) | _subframeWords[4];
+        _ephemeris.m0 = extend_sign(m0_raw, 32) * pow(2, -31) * GPS_PI;
+        _ephemeris.cuc = extend_sign(_subframeWords[5] >> 8, 16) * pow(2, -29);
+        uint32_t e_raw = ((_subframeWords[5] & 0xFF) << 24) | _subframeWords[6];
+        _ephemeris.ecc = e_raw * pow(2, -33);
+        _ephemeris.cus = extend_sign(_subframeWords[7] >> 8, 16) * pow(2, -29);
+        uint32_t sqrta_raw = ((_subframeWords[7] & 0xFF) << 24) | _subframeWords[8];
+        _ephemeris.sqrta = sqrta_raw * pow(2, -19);
+        _ephemeris.toe = ((_subframeWords[9] >> 8) & 0xFFFF) * 16;
+        _hasSF2 = true;
+    }
+    else if (subframeID == 3) {
+        _ephemeris.cic = extend_sign(_subframeWords[2] >> 8, 16) * pow(2, -29);
+        uint32_t omega0_raw = ((_subframeWords[2] & 0xFF) << 24) | _subframeWords[3];
+        _ephemeris.omega0 = extend_sign(omega0_raw, 32) * pow(2, -31) * GPS_PI;
+        _ephemeris.cis = extend_sign(_subframeWords[4] >> 8, 16) * pow(2, -29);
+        uint32_t i0_raw = ((_subframeWords[4] & 0xFF) << 24) | _subframeWords[5];
+        _ephemeris.i0 = extend_sign(i0_raw, 32) * pow(2, -31) * GPS_PI;
+        _ephemeris.crc = extend_sign(_subframeWords[6] >> 8, 16) * pow(2, -5);
+        uint32_t omega_raw = ((_subframeWords[6] & 0xFF) << 24) | (_subframeWords[7] & 0xFFFFFF);
+        _ephemeris.omega = extend_sign(omega_raw, 32) * pow(2, -31) * GPS_PI;
+        _ephemeris.omegaDot = extend_sign(_subframeWords[8], 24) * pow(2, -43) * GPS_PI;
+        _ephemeris.iDot = extend_sign((_subframeWords[9] >> 2) & 0x3FFF, 14) * pow(2, -43) * GPS_PI;
+        _hasSF3 = true;
+    }
+
+    if (_hasSF1 && _hasSF2 && _hasSF3 && !_ephemeris.isValid) {
+        _ephemeris.isValid = true;
+        printf("\n[NAV] PRN %02d | Ephemeris fully decoded & valid!\n", _prn);
+        printf("[NAV] PRN %02d | Week: %u | Toc: %u | Toe: %u\n", 
+               _prn, _ephemeris.weekNumber, _ephemeris.toc, _ephemeris.toe);
+    }
+}
