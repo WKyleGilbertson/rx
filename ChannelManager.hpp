@@ -48,8 +48,6 @@ public:
         }
     }
 
-    // Crucial startup fix: drains any stale backlog sitting in shared memory
-    // and initializes narrow_start_time_ so existing channels aren't immediately evicted
     void sync_on_startup(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>* rb,
                          TrackingEpochSnapshot& latest_snap) {
         int drained = 0;
@@ -64,13 +62,20 @@ public:
         }
     }
 
-// 1 kHz processor
     void process_1ms_epoch(const TrackingEpochSnapshot& s,
                            std::function<void(const std::string&)> debug_log_cb) {
         std::lock_guard<std::mutex> lk(mtx_);
         for (int c = 0; c < NUM_CHANNELS; c++) {
             const auto& ch = s.channels[c];
             if (ch.state == TrackingState::NARROW_TRACKING) {
+                if (has_prev_epoch_[c] && bit_sync_done_[c]) {
+                    int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
+                    if (ep_diff < -8184) {
+                        bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 19) % 20;
+                    } else if (ep_diff > 8184) {
+                        bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 1) % 20;
+                    }
+                }
                 prev_epoch_idx_[c] = ch.epoch_idx;
                 has_prev_epoch_[c] = true;
 
@@ -82,7 +87,6 @@ public:
                 int32_t ip = ch.i_prompt;
 
                 if (!bit_sync_done_[c]) {
-                    // Only accumulate bit-sync histogram when phase lock is decent
                     if (chan_pli_[c] > 0.25f) {
                         int current_sign = (ip > 0) ? 1 : -1;
                         int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
@@ -102,8 +106,6 @@ public:
                                 }
                             }
                             int other_flips = total_flips - max_flips;
-                            // A true 50 bps bit boundary has 12..38 flips in the winning bin,
-                            // and very few flips across the other 19 bins combined!
                             if (max_flips >= 12 && max_flips <= 40 && max_flips > other_flips) {
                                 bit_sync_done_[c] = true;
                                 bit_accumulator_[c] = 0;
@@ -119,12 +121,10 @@ public:
                         }
                     }
                 } else {
-                    // Compute milliseconds into current bit directly relative to locked boundary
                     ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c]) ?
                                             (bit_sync_idx_[c] - bit_boundary_offset_[c]) :
                                             (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
 
-                    // Bit boundary hit: dump 20ms accumulated prompt I energy into navigation decoder
                     if (bit_sync_idx_[c] == bit_boundary_offset_[c]) {
                         int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                         if (decoders_[c]) decoders_[c]->process_bit(nav_bit);
@@ -139,11 +139,10 @@ public:
         }
     }
 
-    // Evaluates channel states, handles evictions, and builds UI snapshots for all 8 channels
     std::array<ChannelUiSnapshot, NUM_CHANNELS> update_and_get_ui(
         const TrackingEpochSnapshot& snap,
         const std::set<uint8_t>& masked_prns,
-        std::map<uint8_t, std::chrono::steady_clock::time_point>& prn_cooldowns, // <-- Add this parameter
+        std::map<uint8_t, std::chrono::steady_clock::time_point>& prn_cooldowns,
         ipc_queue_t* cmd_queue,
         int& active_count,
         int& free_channel,
@@ -163,21 +162,17 @@ public:
             u.prn = ch.prn;
 
             if (ch.state == TrackingState::IDLE) {
-                // Tracking daemon has confirmed the channel is idle
                 eviction_pending_[c] = false;
                 reset_channel_locked(c, ch.prn);
                 if (free_channel == -1) free_channel = c;
                 continue;
             }
 
-            // If an eviction was already sent for this channel and we are awaiting daemon ACK,
-            // don't process further logic or allow repeat evictions to spam the queue
             if (eviction_pending_[c]) {
                 u.state_str = "EVICT ";
                 continue;
             }
 
-            // Detect PRN change on an active channel
             if (decoders_[c] && ch.prn != last_prn_[c]) {
                 reset_channel_locked(c, last_prn_[c]);
             }
@@ -226,27 +221,19 @@ public:
                     std::chrono::steady_clock::now() - narrow_start_time_[c]).count();
 
                 bool is_masked = masked_prns.count(ch.prn) > 0;
-
-                // Only Subframe Sync or Ephemeris Lock counts as true Nav Lock!
                 bool has_locked_nav = (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
-
-                // 1. If a channel has been in NARROW_TRACKING > 22s without Subframe Sync, it's a false/zombie lock!
                 bool failed_to_sync = (!has_locked_nav && elapsed_ms > 22000);
-
-                // 2. If signal quality is weak before sync (> 8s), or completely dead after sync
                 bool bad_signal = (!has_locked_nav && elapsed_ms > 8000 && (chan_pli_[c] < 0.15f || ch.c_n0_db_hz < 29.0f)) ||
                                   (has_locked_nav && (chan_pli_[c] < 0.0f || ch.c_n0_db_hz < 25.0f));
 
                 if (std::isnan(ch.c_n0_db_hz) || bad_signal) {
                     chan_fault_count_[c]++;
                 } else if (chan_fault_count_[c] > 0) {
-                    chan_fault_count_[c]--; // Decay fault count gradually instead of instant zero-reset!
+                    chan_fault_count_[c]--;
                 }
 
                 if (is_masked || failed_to_sync || chan_fault_count_[c] > 250) {
                     eviction_pending_[c] = true;
-
-                    // Anchor the 3-minute cooldown timer to the exact moment of eviction
                     prn_cooldowns[ch.prn] = std::chrono::steady_clock::now();
 
                     ChannelControlCommand cmd = {
@@ -288,7 +275,6 @@ public:
         return out;
     }
 
-// Collects time-aligned observations for PvtSolver and self-heals outlier channels
     std::vector<SatObservation> collect_pvt_observations(
         const TrackingEpochSnapshot& snap,
         std::function<void(const std::string&)> debug_log_cb)
@@ -327,7 +313,6 @@ public:
             }
         }
 
-        // Only run median outlier rejection if we have 4 or more observations (3D fix minimum)
         if (pvt_obs.size() >= 4) {
             std::vector<double> txs;
             for (const auto& o : pvt_obs) txs.push_back(o.tx_time_sec);
@@ -339,11 +324,9 @@ public:
                 double diff = std::fabs(o.tx_time_sec - median_tx);
                 double sf_diff = std::fabs(diff - 6.0);
 
-                // Allow standard timing jitter (< 25ms) or 6-second subframe boundary skew
-                if (diff < 0.025) {
+                if (diff < 0.018) {
                     filtered.push_back(o);
                 } else if (sf_diff < 0.025) {
-                    // Channel updated Word 2 slightly ahead or behind the median constellation epoch
                     if (o.tx_time_sec > median_tx) {
                         o.tx_time_sec -= 6.0;
                     } else {

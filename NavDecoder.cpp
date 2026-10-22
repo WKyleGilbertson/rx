@@ -109,7 +109,8 @@ void NavDecoder::process_bit(int8_t bit) {
                 if (!_frameSync) _wordCounter = 0;
             } else {
                 if (_wordCounter == 10) {
-                    _wordCounter = 0; // Wrap for next subframe's Word 1
+                    _wordCounter = 0; // Wrap for next subframe's Word 14
+                    _currentSubframeStartTow +=  6.0;
                 }
             }
         }
