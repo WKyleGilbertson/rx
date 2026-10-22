@@ -30,7 +30,8 @@ public:
             use_default_colors();
             // If terminal supports 256 colors, use light green (22/28) & light red (52/88) backgrounds
             if (COLORS >= 256) {
-                init_pair(PAIR_VALID_GREEN, 118, 22);  // Lime green text on light/soft green bg
+                //init_pair(PAIR_VALID_GREEN, 118, 22);  // Lime green text on light/soft green bg
+                init_pair(PAIR_VALID_GREEN, 118, -1);  // Lime green text on light/soft green bg
                 //init_pair(PAIR_INVALID_RED, 196, 52);  // Bright red text on light/soft red bg
                 init_pair(PAIR_INVALID_RED, 9, -1);  // Bright red text on light/soft red bg
             } else {
