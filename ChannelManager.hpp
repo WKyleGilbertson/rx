@@ -410,18 +410,34 @@ public:
         }
 
         if (pvt_obs.size() >= 4) {
-            std::vector<double> txs;
-            for (const auto& o : pvt_obs) txs.push_back(o.tx_time_sec);
-            std::sort(txs.begin(), txs.end());
-            double median_tx = txs[txs.size() / 2];
+            // Compute median transmit time exclusively from MEO GPS satellites
+            std::vector<double> gps_txs;
+            for (const auto& o : pvt_obs) {
+                if (!o.is_sbas) gps_txs.push_back(o.tx_time_sec);
+            }
+
+            double median_tx = 0.0;
+            if (!gps_txs.empty()) {
+                std::sort(gps_txs.begin(), gps_txs.end());
+                median_tx = gps_txs[gps_txs.size() / 2];
+            } else {
+                std::vector<double> all_txs;
+                for (const auto& o : pvt_obs) all_txs.push_back(o.tx_time_sec);
+                std::sort(all_txs.begin(), all_txs.end());
+                median_tx = all_txs[all_txs.size() / 2];
+            }
 
             std::vector<SatObservation> filtered;
             for (auto o : pvt_obs) {
                 double diff = std::fabs(o.tx_time_sec - median_tx);
                 double sf_diff = std::fabs(diff - 6.0);
+                // GEO transit time is ~126ms vs ~70ms for MEO GPS (~56ms delta)
+                double geo_diff = std::fabs(diff - 0.056);
 
                 if (diff < 0.018) {
                     filtered.push_back(o);
+                } else if (o.is_sbas && geo_diff < 0.030) {
+                    filtered.push_back(o); // Valid WAAS GEO observation
                 } else if (sf_diff < 0.018 && !o.is_sbas) {
                     if (o.tx_time_sec > median_tx) {
                         o.tx_time_sec -= 6.0;
@@ -430,12 +446,15 @@ public:
                     }
                     filtered.push_back(o);
                 } else {
-                    debug_log_cb("[!] Outlier satellite dropped & re-synced: PRN " +
+                    debug_log_cb("[!] Outlier satellite dropped: PRN " +
                                  std::to_string(o.prn) + " (tx=" + std::to_string(o.tx_time_sec) +
                                  " vs med=" + std::to_string(median_tx) + ")");
-                    for (int c = 0; c < NUM_CHANNELS; c++) {
-                        if (snap.channels[c].prn == o.prn) {
-                            soft_resync_channel_locked(c);
+                    // Never reset channel bit-sync or Viterbi state on WAAS
+                    if (!o.is_sbas) {
+                        for (int c = 0; c < NUM_CHANNELS; c++) {
+                            if (snap.channels[c].prn == o.prn) {
+                                soft_resync_channel_locked(c);
+                            }
                         }
                     }
                 }

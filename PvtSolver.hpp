@@ -103,13 +103,21 @@ public:
     static void compute_waas_pos_clock(const WaasEphemeris& e, double t_tx, 
                                        double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec) 
     {
-        double dt = t_tx - e.toa;
-        
-        // WAAS provides direct Cartesian coordinates and velocity
+        // Reconcile WAAS Time-of-Day (0..86400s) to GPS Time-of-Week
+        double sec_in_day = std::fmod(t_tx, 86400.0);
+        if (sec_in_day < 0.0) sec_in_day += 86400.0;
+        double day_start_tow = t_tx - sec_in_day;
+        double toa_tow = day_start_tow + (double)e.toa;
+
+        double dt = t_tx - toa_tow;
+        if (dt > 43200.0) dt -= 86400.0;
+        if (dt < -43200.0) dt += 86400.0;
+
+        // DO-229D Section A.4.4.10.1 GEO orbit propagation
         sv_x = e.x + e.vx * dt;
         sv_y = e.y + e.vy * dt;
         sv_z = e.z + e.vz * dt;
-        
+
         sv_clk_sec = e.af0 + e.af1 * dt;
     }
 
