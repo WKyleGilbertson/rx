@@ -478,7 +478,7 @@ public:
 
                 if (diff < 0.018) {
                     filtered.push_back(o);
-                } else if (o.is_sbas && geo_diff < 0.030) {
+                } else if (o.is_sbas && (diff >= 0.020 && diff <= 0.120)) {
                     filtered.push_back(o); // Valid WAAS GEO observation
                 } else if (sf_diff < 0.018 && !o.is_sbas) {
                     if (o.tx_time_sec > median_tx) {
