@@ -1,4 +1,6 @@
 #include "NavDecoder.h"
+#include "ConstellationManager.hpp"
+#include "EepromStorage.hpp"
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -16,7 +18,7 @@ NavDecoder::NavDecoder(int prn) : _prn(prn) {
     _d29Star = 0;
     _d30Star = 0;
     _tow = 0;
-    _currentSubframeStartTow = 0.0; // <-- Added
+    _currentSubframeStartTow = 0.0;
     _subframeID = 0;
     _hasSF1 = false;
     _hasSF2 = false;
@@ -56,7 +58,6 @@ void NavDecoder::process_bit(int8_t bit) {
             int d29_0 = prev_d29 ^ inv;
             int d30_0 = prev_d30 ^ inv;
 
-            // 1. If previous Word 10 ended properly, d29_0 and d30_0 are 0 (or we test if w1 passes parity)
             uint32_t w1_data = (d30_0 ? (~w1 >> 6) : (w1 >> 6)) & 0xFFFFFFU;
             uint8_t preamble = (uint8_t)((w1_data >> 16) & 0xFFU);
             if (preamble != 0x8B) continue;
@@ -83,7 +84,7 @@ void NavDecoder::process_bit(int8_t bit) {
             _subframeWords[0] = w1_data;
             _subframeWords[1] = w2_data;
             _tow = ((w2_data >> 7) & 0x1FFFFU) * 6;
-            _currentSubframeStartTow = (double)_tow - 6.0; // <-- Added anchor
+            _currentSubframeStartTow = (double)_tow - 6.0;
             _subframeID = sf_id;
             _d29Star = w2_d29;
             _d30Star = w2_d30;
@@ -109,8 +110,8 @@ void NavDecoder::process_bit(int8_t bit) {
                 if (!_frameSync) _wordCounter = 0;
             } else {
                 if (_wordCounter == 10) {
-                    _wordCounter = 0; // Wrap for next subframe's Word 14
-                    _currentSubframeStartTow +=  6.0;
+                    _wordCounter = 0;
+                    _currentSubframeStartTow += 6.0;
                 }
             }
         }
@@ -135,7 +136,6 @@ bool NavDecoder::handle_word(int wordNum) {
     if (!valid) {
         _parityFailCount++;
         if (_parityFailCount >= 3) {
-            // Re-hunt preamble on next subframe without wiping already-collected SF1/SF2/SF3!
             _frameSync = false;
         }
         return false;
@@ -143,7 +143,7 @@ bool NavDecoder::handle_word(int wordNum) {
 
     _parityPassCount++;
 
-   // IS-GPS-200: If previous word's D30* was 1, data bits D1..D24 are inverted!
+    // IS-GPS-200: If previous word's D30* was 1, data bits D1..D24 are inverted!
     uint32_t rawData24 = (_shiftReg >> 6) & 0xFFFFFFU;
     uint32_t dataBits = _d30Star ? (~rawData24 & 0xFFFFFFU) : rawData24;
 
@@ -160,7 +160,6 @@ bool NavDecoder::handle_word(int wordNum) {
     } else if (wordNum == 2) {
         uint32_t rawTOW = (dataBits >> 7) & 0x1FFFFU;
         _tow = rawTOW * 6;
-        // HOW TOW marks the start of the NEXT subframe (+6s); anchor current subframe start:
         _currentSubframeStartTow = (double)_tow - 6.0;
         _subframeID = (int)((dataBits >> 2) & 0x07U);
         if (_subframeID < 1 || _subframeID > 5) {
@@ -168,6 +167,16 @@ bool NavDecoder::handle_word(int wordNum) {
             return false;
         }
     } else if (wordNum == 10) {
+        // --- ADDED EEPROM STORAGE PATCH HERE ---
+        int page_id = 0;
+        if (_subframeID == 4 || _subframeID == 5) {
+            page_id = (int)((_subframeWords[2] >> 16) & 0x3FU);
+        }
+        
+        // Asynchronously save this fully validated subframe to NVRAM
+        EepromStorage::getInstance().queue_subframe(_prn, _subframeID, page_id, _subframeWords);
+        // ---------------------------------------
+
         printf("[NAV] PRN %02d | Completed Subframe %d (TOW: %u)\n", _prn, _subframeID, _tow);
         decode_subframe(_subframeID);
     }
@@ -184,8 +193,6 @@ bool NavDecoder::is_parity_valid(uint32_t word, int lastD29, int lastD30) {
         d[i] = (word >> (30 - i)) & 1U;
     }
 
-    // Standard IS-GPS-200 Table 20-XIV Parity Equations
-    // Note: d[1..24] in IS-GPS-200 are the source data bits AFTER D30* XOR normalization!
     uint32_t D[25];
     for (int i = 1; i <= 24; ++i) {
         D[i] = d[i] ^ (uint32_t)lastD30;
@@ -203,6 +210,7 @@ bool NavDecoder::is_parity_valid(uint32_t word, int lastD29, int lastD30) {
 
 void NavDecoder::decode_subframe(int subframeID) {
     const double GPS_PI = 3.1415926535898;
+    uint32_t prev_toe = _ephemeris.toe;
 
     if (subframeID == 1) {
         _ephemeris.weekNumber = (_subframeWords[2] >> 14) & 0x3FF;
@@ -241,11 +249,72 @@ void NavDecoder::decode_subframe(int subframeID) {
         _ephemeris.iDot = extend_sign((_subframeWords[9] >> 2) & 0x3FFF, 14) * pow(2, -43) * GPS_PI;
         _hasSF3 = true;
     }
+    else if (subframeID == 4 || subframeID == 5) {
+        uint8_t data_id = (uint8_t)((_subframeWords[2] >> 22) & 0x03U);
+        uint8_t sv_id   = (uint8_t)((_subframeWords[2] >> 16) & 0x3FU);
 
-    if (_hasSF1 && _hasSF2 && _hasSF3 && !_ephemeris.isValid) {
+        // 1. Almanac Orbit & Clock Page for PRNs 1..32 (Data ID = 1)
+        if (data_id == 1 && sv_id >= 1 && sv_id <= 32) {
+            AlmanacEntry alm = {};
+            alm.prn      = (int)sv_id;
+            alm.ecc      = (double)(_subframeWords[2] & 0xFFFFU) * pow(2, -21);
+            alm.toa      = ((_subframeWords[3] >> 16) & 0xFFU) * 4096U;
+            double d_i   = (double)extend_sign(_subframeWords[3] & 0xFFFFU, 16) * pow(2, -19) * GPS_PI;
+            alm.i0       = (0.30 * GPS_PI) + d_i;
+            alm.omegaDot = (double)extend_sign((_subframeWords[4] >> 8) & 0xFFFFU, 16) * pow(2, -38) * GPS_PI;
+            alm.health   = (uint8_t)(_subframeWords[4] & 0xFFU);
+            alm.sqrta    = (double)(_subframeWords[5] & 0xFFFFFFU) * pow(2, -11);
+            alm.omega0   = (double)extend_sign(_subframeWords[6] & 0xFFFFFFU, 24) * pow(2, -23) * GPS_PI;
+            alm.omega    = (double)extend_sign(_subframeWords[7] & 0xFFFFFFU, 24) * pow(2, -23) * GPS_PI;
+            alm.m0       = (double)extend_sign(_subframeWords[8] & 0xFFFFFFU, 24) * pow(2, -23) * GPS_PI;
+
+            uint32_t af0_msb = (_subframeWords[9] >> 16) & 0xFFU;
+            uint32_t af0_lsb = (_subframeWords[9] >> 2)  & 0x07U;
+            uint32_t af0_raw = (af0_msb << 3) | af0_lsb;
+            uint32_t af1_raw = (_subframeWords[9] >> 5)  & 0x7FFU;
+
+            alm.af0  = (double)extend_sign(af0_raw, 11) * pow(2, -20);
+            alm.af1  = (double)extend_sign(af1_raw, 11) * pow(2, -38);
+            alm.week = _ephemeris.weekNumber;
+
+            if (alm.sqrta > 2500.0 && alm.sqrta < 7000.0) {
+                alm.isValid = true;
+                if (ConstellationManager::getInstance().commitAlmanac(alm.prn, alm)) {
+                    int total = ConstellationManager::getInstance().getAlmanacCount();
+                    printf("[ALM] Decoded Almanac for PRN %02d (via PRN %02d) | Toa:%u Health:0x%02X | Collected: %d/32\n",
+                           alm.prn, _prn, alm.toa, alm.health, total);
+                }
+            }
+        }
+        // 2. Subframe 4 Page 18 (SV_ID = 56): Ionospheric Klobuchar Parameters
+        else if (data_id == 1 && sv_id == 56) {
+            IonoParams iono = {};
+            iono.alpha[0] = (double)extend_sign((_subframeWords[2] >> 8) & 0xFFU, 8) * pow(2, -30);
+            iono.alpha[1] = (double)extend_sign(_subframeWords[2] & 0xFFU, 8)        * pow(2, -27);
+            iono.alpha[2] = (double)extend_sign((_subframeWords[3] >> 16) & 0xFFU, 8)* pow(2, -24);
+            iono.alpha[3] = (double)extend_sign((_subframeWords[3] >> 8) & 0xFFU, 8) * pow(2, -24);
+
+            iono.beta[0]  = (double)extend_sign(_subframeWords[3] & 0xFFU, 8)        * pow(2, 11);
+            iono.beta[1]  = (double)extend_sign((_subframeWords[4] >> 16) & 0xFFU, 8)* pow(2, 14);
+            iono.beta[2]  = (double)extend_sign((_subframeWords[4] >> 8) & 0xFFU, 8) * pow(2, 16);
+            iono.beta[3]  = (double)extend_sign(_subframeWords[4] & 0xFFU, 8)        * pow(2, 16);
+            iono.isValid  = true;
+
+            if (ConstellationManager::getInstance().commitIono(iono)) {
+                printf("[IONO] Decoded Klobuchar Ionospheric Parameters (via PRN %02d): a0=%.2e b0=%.2e\n",
+                       _prn, iono.alpha[0], iono.beta[0]);
+            }
+        }
+    }
+
+    if (_hasSF1 && _hasSF2 && _hasSF3) {
+        bool first_lock = !_ephemeris.isValid;
+        bool updated_toe = (_ephemeris.isValid && prev_toe != 0 && _ephemeris.toe != prev_toe);
         _ephemeris.isValid = true;
-        printf("\n[NAV] PRN %02d | Ephemeris fully decoded & valid!\n", _prn);
-        printf("[NAV] PRN %02d | Week: %u | Toc: %u | Toe: %u\n", 
-               _prn, _ephemeris.weekNumber, _ephemeris.toc, _ephemeris.toe);
+        if (first_lock || updated_toe) {
+            printf("\n[NAV] PRN %02d | Ephemeris %s & valid! Week: %u | Toc: %u | Toe: %u\n",
+                   _prn, first_lock ? "fully decoded" : "IODE refreshed",
+                   _ephemeris.weekNumber, _ephemeris.toc, _ephemeris.toe);
+        }
     }
 }

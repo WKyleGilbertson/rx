@@ -8,6 +8,13 @@
 #include <cstring>
 #include "l1ifutil.h"
 
+enum class NavStateLevel { 
+    ICE = 1,  // Frozen: No apriori information
+    COLD = 2, // Prior position and time only
+    WARM = 3, // Valid Almanac loaded
+    HOT = 4   // Fully validated Ephemeris loaded
+};
+
 class NvramStorage {
 public:
     static std::string find_nvram_path() {
@@ -26,6 +33,16 @@ public:
         // Fallback default based on current enumeration
         return "/sys/class/rtc/rtc1/device/userram";
     }
+    static bool purge() {
+    HotStartNavState empty_state = {};
+    empty_state.magic = 0x00000000; // Destroy the magic word
+    std::string path = find_nvram_path();
+    int fd = open(path.c_str(), O_WRONLY | O_TRUNC);
+    if (fd < 0) return false;
+    ssize_t written = pwrite(fd, &empty_state, sizeof(empty_state), 0);
+    close(fd);
+    return (written == sizeof(empty_state));
+}
 
     static bool save(const HotStartNavState &st) {
         std::string path = find_nvram_path();

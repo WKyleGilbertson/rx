@@ -31,7 +31,6 @@ public:
         }
     }
 
-    // Robust multi-path target loader
     bool load_targets() {
         std::vector<std::string> paths = {
             ACQ_FILE,
@@ -158,7 +157,6 @@ public:
 
             f << "PRN,Doppler,Bin,Index,CodePhase,CodeNCO,CAChip,SNR\n";
 
-            // Push table headers to both ncurses and the debug log file
             const char* tbl_hdr = "PRN | Dop(Hz) | Bin  | Idx   | Phase   | Code NCO    | Chip | SNR";
             const char* tbl_div = "----+---------+------+-------+---------+-------------+------+------";
             ui_log_cb(tbl_hdr);
@@ -169,14 +167,23 @@ public:
 
             int valid_count = 0;
 
-            for (int prn = 1; prn <= 32; ++prn) {
-                AcquisitionResult res = acq_eng.acquire_target(prn, -20, 20, baseband, search_ms_);
+            // Scan GPS PRNs 1..32 plus North American WAAS GEOs (131, 133, 135, 138)
+            std::vector<int> scan_prns;
+            for (int p = 1; p <= 32; ++p) scan_prns.push_back(p);
+            scan_prns.push_back(131);
+            scan_prns.push_back(133);
+            scan_prns.push_back(135);
+            scan_prns.push_back(138);
+
+            for (int prn : scan_prns) {
+                int min_b = (prn >= 120) ? -4 : -20; // WAAS GEOs have near-zero Doppler
+                int max_b = (prn >= 120) ?  4 :  20;
+                AcquisitionResult res = acq_eng.acquire_target(prn, min_b, max_b, baseband, search_ms_);
                 if (res.found && res.snr > 10.5f) {
                     valid_count++;
                     int bin = (int)std::round(res.doppler_hz / 500.0);
                     double phase = (double)res.sample_idx / 16.0;
                     
-                    // Write CSV file
                     f << prn << "," << res.doppler_hz << "," << bin << "," 
                       << res.sample_idx << "," << phase << "," 
                       << res.code_nco << "," << res.optimal_chip << "," << res.snr << "\n";

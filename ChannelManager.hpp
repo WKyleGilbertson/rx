@@ -11,6 +11,7 @@
 #include "tracking_ipc.h"
 #include "NavDecoder.h"
 #include "PvtSolver.hpp"
+#include "WaasDecoder.hpp"
 #include "ConstellationManager.hpp"
 
 struct ChannelUiSnapshot {
@@ -45,6 +46,7 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         for (int c = 0; c < NUM_CHANNELS; c++) {
             if (decoders_[c]) delete decoders_[c];
+            if (waas_decoders_[c]) delete waas_decoders_[c];
         }
     }
 
@@ -68,13 +70,13 @@ public:
         for (int c = 0; c < NUM_CHANNELS; c++) {
             const auto& ch = s.channels[c];
             if (ch.state == TrackingState::NARROW_TRACKING) {
-                if (has_prev_epoch_[c] && bit_sync_done_[c]) {
+                bool is_sbas = (ch.prn >= 120);
+
+                if (has_prev_epoch_[c] && bit_sync_done_[c] && !is_sbas) {
                     int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
                     if (ep_diff > 8184) {
-                        // Wrapped 0 -> 16367: sub_ms jumped by +1.0ms, so bit boundary moved 1ms earlier (-1 mod 20)
                         bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 19) % 20;
                     } else if (ep_diff < -8184) {
-                        // Wrapped 16367 -> 0: sub_ms jumped by -1.0ms, so bit boundary moved 1ms later (+1 mod 20)
                         bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 1) % 20;
                     }
                 }
@@ -88,7 +90,55 @@ public:
 
                 int32_t ip = ch.i_prompt;
 
-                if (!bit_sync_done_[c]) {
+                if (is_sbas) {
+                    // WAAS / SBAS 500 sps (2ms symbol) synchronizer
+                    if (!bit_sync_done_[c]) {
+                        if (chan_pli_[c] > 0.40f && ch.c_n0_db_hz > 34.0f) {
+                            int current_sign = (ip > 0) ? 1 : -1;
+                            int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
+                            if (current_sign != prev_sign) bit_sync_hist_[c][bit_sync_idx_[c] % 2]++;
+
+                            bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
+                            bit_epochs_[c]++;
+
+                            if (bit_epochs_[c] >= 400) {
+                                int b0 = bit_sync_hist_[c][0];
+                                int b1 = bit_sync_hist_[c][1];
+                                int max_flips = std::max(b0, b1);
+                                int min_flips = std::min(b0, b1);
+                                if (max_flips >= 40 && max_flips > min_flips * 3) {
+                                    bit_boundary_offset_[c] = (b0 > b1) ? 0 : 1;
+                                    bit_sync_done_[c] = true;
+                                    sbas_sym_count_[c] = 0;
+
+                                    // Instantiate the Viterbi Decoder when WAAS symbol sync locks
+                                    if (!waas_decoders_[c]) waas_decoders_[c] = new WaasDecoder();
+
+                                    debug_log_cb("WAAS 500-SPS SYMBOL SYNC LOCKED PRN " + std::to_string(ch.prn) +
+                                                 " | Bin: " + std::to_string(bit_boundary_offset_[c]) +
+                                                 " | Flips: " + std::to_string(max_flips) + "/" + std::to_string(min_flips));
+                                } else {
+                                    bit_epochs_[c] = 0;
+                                    bit_sync_hist_[c][0] = 0;
+                                    bit_sync_hist_[c][1] = 0;
+                                }
+                            }
+                        }
+                    } else {
+                        // Feed the accumulated 2ms soft-decision symbol into the Viterbi ACS engine
+                        if ((bit_sync_idx_[c] % 2) == bit_boundary_offset_[c]) {
+                            sbas_sym_count_[c]++;
+                            if (waas_decoders_[c]) {
+                                waas_decoders_[c]->process_soft_symbol(bit_accumulator_[c]);
+                            }
+                            bit_accumulator_[c] = 0;
+                        }
+                        bit_accumulator_[c] += ip;
+                        bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
+                    }
+                }
+
+                 else if (!bit_sync_done_[c]) {
                     if (chan_pli_[c] > 0.25f && ch.c_n0_db_hz > 32.0f) {
                         int current_sign = (ip > 0) ? 1 : -1;
                         int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
@@ -126,7 +176,6 @@ public:
                     if (bit_sync_idx_[c] == bit_boundary_offset_[c]) {
                         int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                         if (decoders_[c]) {
-                            // Only feed bits to preamble search if carrier phase is genuinely locked
                             if (decoders_[c]->is_synced() || (chan_pli_[c] > 0.40f && ch.c_n0_db_hz > 32.0f)) {
                                 decoders_[c]->process_bit(nav_bit);
                             }
@@ -180,7 +229,7 @@ public:
                 continue;
             }
 
-            if (decoders_[c] && ch.prn != last_prn_[c]) {
+            if (ch.prn != last_prn_[c]) {
                 reset_channel_locked(c, last_prn_[c]);
             }
             last_prn_[c] = ch.prn;
@@ -188,6 +237,8 @@ public:
             active_count++;
             if (ema_doppler_[c] == 0.0f) ema_doppler_[c] = ch.doppler_hz;
             else ema_doppler_[c] = 0.95f * ema_doppler_[c] + 0.05f * ch.doppler_hz;
+
+            bool is_sbas = (ch.prn >= 120);
 
             u.state_str = "IDLE  ";
             if (ch.state == TrackingState::PULL_IN) {
@@ -199,22 +250,31 @@ public:
                 chan_pli_[c] = 1.0f;
                 chan_fault_count_[c] = 0;
             } else if (ch.state == TrackingState::NARROW_TRACKING) {
-                u.state_str = bit_sync_done_[c] ? "BITSYN" : "PLL-LK";
-                u.bit_synced = bit_sync_done_[c];
+                if (is_sbas) {
+                    u.state_str = bit_sync_done_[c] ? "WAASLK" : "PLL-LK";
+                    u.bit_synced = bit_sync_done_[c];
+                    u.eph_locked = bit_sync_done_[c] && (chan_pli_[c] > 0.70f);
+                    u.sf_str = bit_sync_done_[c] ? "GEO" : "---";
+                    u.parity_pass = sbas_sym_count_[c] / 500; // Seconds of WAAS symbols tracked
+                    u.parity_fail = 0;
+                } else {
+                    u.state_str = bit_sync_done_[c] ? "BITSYN" : "PLL-LK";
+                    u.bit_synced = bit_sync_done_[c];
 
-                if (decoders_[c]) {
-                    if (decoders_[c]->is_synced()) u.state_str = "SUBFRM";
-                    if (decoders_[c]->has_ephemeris()) {
-                        u.state_str = "EPH-LK";
-                        u.eph_locked = true;
-                        const auto& eph = decoders_[c]->get_ephemeris();
-                        if (eph.weekNumber > 0) latest_gps_week = eph.weekNumber;
-                        ConstellationManager::getInstance().commitEphemeris(ch.prn, eph);
-                        if (!eph_logged_[c]) {
-                            ui_log_cb("[+] EPHEMERIS LOCKED FOR PRN " + std::to_string(ch.prn) + "!");
-                            debug_log_cb("EPHEMERIS LOCKED FOR PRN " + std::to_string(ch.prn));
-                            ConstellationManager::getInstance().printEphemerisSanityCheck(ch.prn);
-                            eph_logged_[c] = true;
+                    if (decoders_[c]) {
+                        if (decoders_[c]->is_synced()) u.state_str = "SUBFRM";
+                        if (decoders_[c]->has_ephemeris()) {
+                            u.state_str = "EPH-LK";
+                            u.eph_locked = true;
+                            const auto& eph = decoders_[c]->get_ephemeris();
+                            if (eph.weekNumber > 0) latest_gps_week = eph.weekNumber;
+                            ConstellationManager::getInstance().commitEphemeris(ch.prn, eph);
+                            if (!eph_logged_[c]) {
+                                ui_log_cb("[+] EPHEMERIS LOCKED FOR PRN " + std::to_string(ch.prn) + "!");
+                                debug_log_cb("EPHEMERIS LOCKED FOR PRN " + std::to_string(ch.prn));
+                                ConstellationManager::getInstance().printEphemerisSanityCheck(ch.prn);
+                                eph_logged_[c] = true;
+                            }
                         }
                     }
                 }
@@ -228,7 +288,8 @@ public:
                     std::chrono::steady_clock::now() - narrow_start_time_[c]).count();
 
                 bool is_masked = masked_prns.count(ch.prn) > 0;
-                bool has_locked_nav = (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
+                bool has_locked_nav = is_sbas ? bit_sync_done_[c] :
+                                      (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
                 bool failed_to_sync = (!has_locked_nav && elapsed_ms > 22000);
                 bool bad_signal = (!has_locked_nav && elapsed_ms > 8000 && (chan_pli_[c] < 0.15f || ch.c_n0_db_hz < 29.0f)) ||
                                   (has_locked_nav && (chan_pli_[c] < 0.0f || ch.c_n0_db_hz < 25.0f));
@@ -269,7 +330,7 @@ public:
             u.code_phase = (double)ch.epoch_idx / 16.0;
             u.i_prompt = ch.i_prompt;
 
-            if (decoders_[c]) {
+            if (decoders_[c] && !is_sbas) {
                 char sf[4] = "---";
                 sf[0] = decoders_[c]->has_sf1() ? '1' : '-';
                 sf[1] = decoders_[c]->has_sf2() ? '2' : '-';
@@ -291,10 +352,11 @@ public:
 
         for (int c = 0; c < NUM_CHANNELS; c++) {
             const auto& ch = snap.channels[c];
+            if (ch.prn >= 120) continue; // Exclude WAAS GEO from standard GPS Keplerian PVT
+
             if (ch.state == TrackingState::NARROW_TRACKING && decoders_[c] &&
                 decoders_[c]->is_synced() && decoders_[c]->has_ephemeris()) {
 
-                // Gate out channels experiencing a momentary phase unlock
                 if (chan_pli_[c] < 0.50f || ch.c_n0_db_hz < 31.0f) {
                     continue;
                 }
@@ -364,7 +426,6 @@ public:
     void soft_resync_all() {
         std::lock_guard<std::mutex> lk(mtx_);
         for (int c = 0; c < NUM_CHANNELS; c++) {
-            // Protect healthy ephemeris-locked channels from global sync wipes
             if (decoders_[c] && decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.80f) {
                 continue;
             }
@@ -380,6 +441,7 @@ private:
         ms_in_current_bit_[c] = 0;
         bit_accumulator_[c] = 0;
         has_prev_epoch_[c] = false;
+        sbas_sym_count_[c] = 0;
         std::fill(std::begin(bit_sync_hist_[c]), std::end(bit_sync_hist_[c]), 0);
     }
 
@@ -394,7 +456,9 @@ private:
         ms_in_current_bit_[c] = 0;
         eph_logged_[c] = false;
         has_prev_epoch_[c] = false;
+        sbas_sym_count_[c] = 0;
         std::fill(std::begin(bit_sync_hist_[c]), std::end(bit_sync_hist_[c]), 0);
+        if (waas_decoders_[c]) { delete waas_decoders_[c]; waas_decoders_[c] = nullptr; }
         if (decoders_[c]) {
             Ephemeris emptyEph = {};
             emptyEph.isValid = false;
@@ -418,6 +482,7 @@ private:
     int stale_decoder_count_[NUM_CHANNELS] = {0};
 
     NavDecoder* decoders_[NUM_CHANNELS] = {nullptr};
+    WaasDecoder* waas_decoders_[NUM_CHANNELS] = {nullptr};
     int bit_sync_hist_[NUM_CHANNELS][20] = {{0}};
     int bit_sync_idx_[NUM_CHANNELS] = {0};
     int bit_epochs_[NUM_CHANNELS] = {0};
@@ -428,4 +493,5 @@ private:
     int32_t prev_ip_[NUM_CHANNELS] = {0};
     uint16_t prev_epoch_idx_[NUM_CHANNELS] = {0};
     bool has_prev_epoch_[NUM_CHANNELS] = {false};
+    int sbas_sym_count_[NUM_CHANNELS] = {0};
 };

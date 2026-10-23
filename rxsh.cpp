@@ -55,6 +55,8 @@ void write_debug_log(const std::string& msg) {
 
 int main() {
     std::signal(SIGINT, sigint_handler);
+    std::signal(SIGHUP, SIG_IGN);
+    std::signal(SIGPIPE, SIG_IGN);
 
     // Attach to existing L1IFTrkd shared memory (DO NOT shm_unlink while daemon is running!)
     int shm_fd = shm_open("/l1if_telemetry", O_RDWR, 0666);
@@ -223,7 +225,13 @@ int main() {
                         }
                         if (already_tracked) continue;
 
-                        if (t.prn <= 32) {
+                        int sbas_tracked = 0;
+                        for (int c = 0; c < NUM_CHANNELS; c++) {
+                            if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn >= 120) {
+                                sbas_tracked++;
+                            }
+                        }
+                        if (t.prn <= 32 || (t.prn >= 120 && active_channels >= 6 && sbas_tracked == 0)) {
                             eligible = true;
                             break;
                         }
@@ -231,37 +239,53 @@ int main() {
 
                     if (eligible) {
                         prn_cooldowns[t.prn] = std::chrono::steady_clock::now();
-                        int assigned_ch = free_channel;
-
-                        push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
-
-                        std::thread([t, assigned_ch, &acq_eng, &cmd_queue, &push_log]() {
-                            int snap_fd = open("/dev/uio_snap", O_RDWR);
-                            if (snap_fd >= 0) {
-                                auto bb = acq_eng.capture_baseband(snap_fd, 2);
-                                close(snap_fd);
-
-                                int c_bin = std::round(t.doppler_hz / 500.0);
-                                auto fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
-
-                                if (fft_res.found) {
-                                    ChannelControlCommand cmd = {
-                                        .channel_idx           = (uint8_t)assigned_ch,
-                                        .target_prn            = t.prn,
-                                        .enable                = true,
-                                        .seed_doppler_hz       = fft_res.doppler_hz,
-                                        .seed_code_phase_chips = fft_res.code_phase,
-                                        .force_reacquire       = true
-                                    };
-                                    ipc_queue_send(cmd_queue, &cmd, 100);
-                                    push_log("[+] Background add: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
-                                } else {
-                                    push_log("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
-                                }
+                        
+                        int assigned_ch = -1;
+                        if (t.prn >= 120) {
+                            // WAAS: Grow down from Channel 7
+                            for (int c = NUM_CHANNELS - 1; c >= 0; c--) {
+                                if (snap.channels[c].state == TrackingState::IDLE) { assigned_ch = c; break; }
                             }
-                            // Mutex is held until acquisition and handoff complete, preventing duplicate thread launches
+                        } else {
+                            // GPS: Grow up from Channel 0
+                            for (int c = 0; c < NUM_CHANNELS; c++) {
+                                if (snap.channels[c].state == TrackingState::IDLE) { assigned_ch = c; break; }
+                            }
+                        }
+
+                        if (assigned_ch != -1) {
+                            push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
+
+                            std::thread([t, assigned_ch, &acq_eng, &cmd_queue, &push_log]() {
+                                int snap_fd = open("/dev/uio_snap", O_RDWR);
+                                if (snap_fd >= 0) {
+                                    auto bb = acq_eng.capture_baseband(snap_fd, 2);
+                                    close(snap_fd);
+
+                                    int c_bin = std::round(t.doppler_hz / 500.0);
+                                    auto fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
+
+                                    if (fft_res.found) {
+                                        ChannelControlCommand cmd = {
+                                            .channel_idx           = (uint8_t)assigned_ch,
+                                            .target_prn            = t.prn,
+                                            .enable                = true,
+                                            .seed_doppler_hz       = fft_res.doppler_hz,
+                                            .seed_code_phase_chips = fft_res.code_phase,
+                                            .force_reacquire       = true
+                                        };
+                                        ipc_queue_send(cmd_queue, &cmd, 100);
+                                        push_log("[+] Background add: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+                                    } else {
+                                        push_log("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
+                                    }
+                                }
+                                // Mutex is held until acquisition and handoff complete, preventing duplicate thread launches
+                                g_acquisition_mutex.unlock();
+                            }).detach();
+                        } else {
                             g_acquisition_mutex.unlock();
-                        }).detach();
+                        }
                     } else {
                         g_acquisition_mutex.unlock();
                     }
