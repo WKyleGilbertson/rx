@@ -7,10 +7,12 @@
 
 struct SatObservation {
     int prn;
-    double tx_time_sec;   // Precise satellite transmit time (GPS TOW in seconds)
+    double tx_time_sec;
     double doppler_hz;
     double cn0_dbhz;
+    bool is_sbas;
     Ephemeris eph;
+    WaasEphemeris waas_eph;
 };
 
 struct PvtSolution {
@@ -42,7 +44,6 @@ public:
         return dt;
     }
 
-    // Compute Satellite ECEF (X, Y, Z) and Clock Correction (seconds) at transmit time t_tx
     static void compute_sat_pos_clock(const Ephemeris& e, double t_tx,
                                       double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec)
     {
@@ -50,12 +51,10 @@ public:
         double n0 = std::sqrt(MU_EARTH / (A * A * A));
         double n = n0 + e.dn;
 
-        // 1. First-pass clock correction
         double dt_c = wrap_week_crossover(t_tx - (double)e.toc);
         double clk_corr = e.af0 + e.af1 * dt_c + e.af2 * dt_c * dt_c - e.tgd;
         double t_k_time = t_tx - clk_corr;
 
-        // 2. Kepler's Equation for Eccentric Anomaly E_k
         double tk = wrap_week_crossover(t_k_time - (double)e.toe);
         double Mk = e.m0 + n * tk;
         double Ek = Mk;
@@ -65,11 +64,9 @@ public:
             Ek -= f / fp;
         }
 
-        // 3. Relativistic correction
         double dtr = F_REL * e.ecc * e.sqrta * std::sin(Ek);
         sv_clk_sec = clk_corr + dtr;
 
-        // Recompute tk with relativistic correction included
         tk = wrap_week_crossover((t_tx - sv_clk_sec) - (double)e.toe);
         Mk = e.m0 + n * tk;
         Ek = Mk;
@@ -77,13 +74,11 @@ public:
             Ek -= (Ek - e.ecc * std::sin(Ek) - Mk) / (1.0 - e.ecc * std::cos(Ek));
         }
 
-        // 4. True Anomaly v_k and Argument of Latitude Phi_k
         double sin_v = std::sqrt(1.0 - e.ecc * e.ecc) * std::sin(Ek) / (1.0 - e.ecc * std::cos(Ek));
         double cos_v = (std::cos(Ek) - e.ecc) / (1.0 - e.ecc * std::cos(Ek));
         double vk = std::atan2(sin_v, cos_v);
         double Phik = vk + e.omega;
 
-        // 5. Second Harmonic Perturbations
         double sin2Phi = std::sin(2.0 * Phik);
         double cos2Phi = std::cos(2.0 * Phik);
 
@@ -95,17 +90,27 @@ public:
         double rk = A * (1.0 - e.ecc * std::cos(Ek)) + dr;
         double ik = e.i0 + di + e.iDot * tk;
 
-        // 6. Positions in Orbital Plane
         double xk_prime = rk * std::cos(uk);
         double yk_prime = rk * std::sin(uk);
 
-        // 7. Corrected Longitude of Ascending Node
         double Omegak = e.omega0 + (e.omegaDot - OMEGA_E_DOT) * tk - OMEGA_E_DOT * (double)e.toe;
 
-        // 8. Earth-Fixed ECEF Coordinates (at time of transmission)
         sv_x = xk_prime * std::cos(Omegak) - yk_prime * std::cos(ik) * std::sin(Omegak);
         sv_y = xk_prime * std::sin(Omegak) + yk_prime * std::cos(ik) * std::cos(Omegak);
         sv_z = yk_prime * std::sin(ik);
+    }
+
+    static void compute_waas_pos_clock(const WaasEphemeris& e, double t_tx, 
+                                       double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec) 
+    {
+        double dt = t_tx - e.toa;
+        
+        // WAAS provides direct Cartesian coordinates and velocity
+        sv_x = e.x + e.vx * dt;
+        sv_y = e.y + e.vy * dt;
+        sv_z = e.z + e.vz * dt;
+        
+        sv_clk_sec = e.af0 + e.af1 * dt;
     }
 
     static void ecef_to_lla(double x, double y, double z, double& lat_deg, double& lon_deg, double& alt_m) {
@@ -126,7 +131,6 @@ public:
         lat_deg = lat * (180.0 / M_PI);
     }
 
-    // Solve 4x4 linear system A * x = b using Gaussian elimination with partial pivoting
     static bool solve_4x4(double A[4][4], double b[4], double x[4]) {
         double M[4][5];
         for (int r = 0; r < 4; ++r) {
@@ -164,7 +168,6 @@ public:
         sol.num_sats = (int)obs.size();
         if (obs.size() < 4) return sol;
 
-        // 1. Coarse Pre-Fit Median Filter on Raw Transmit Times (TOW)
         std::vector<double> tx_list;
         for (const auto& o : obs) tx_list.push_back(o.tx_time_sec);
         std::sort(tx_list.begin(), tx_list.end());
@@ -178,19 +181,22 @@ public:
         }
         if (coarse_obs.size() < 4) return sol;
 
-        // Seed position (last valid fix or Louisville, CO nominal)
         double xu = last_fix.valid ? last_fix.x_ecef : -1288000.0;
         double yu = last_fix.valid ? last_fix.y_ecef : -4720000.0;
         double zu = last_fix.valid ? last_fix.z_ecef :  4070000.0;
         double cdt = last_fix.valid ? last_fix.clock_bias_m : 0.0;
 
-        // 2. Compute Satellite Positions, Clocks, and Implied GPS Receive Time
         const size_t M_coarse = coarse_obs.size();
         std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_clk(M_coarse), c_rx_gps(M_coarse);
 
         for (size_t i = 0; i < M_coarse; ++i) {
-            compute_sat_pos_clock(coarse_obs[i].eph, coarse_obs[i].tx_time_sec,
-                                  c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
+            if (coarse_obs[i].is_sbas) {
+                compute_waas_pos_clock(coarse_obs[i].waas_eph, coarse_obs[i].tx_time_sec,
+                                       c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
+            } else {
+                compute_sat_pos_clock(coarse_obs[i].eph, coarse_obs[i].tx_time_sec,
+                                      c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
+            }
 
             double dx0 = c_svx[i] - xu, dy0 = c_svy[i] - yu, dz0 = c_svz[i] - zu;
             double r0  = std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0);
@@ -199,7 +205,6 @@ public:
             double y_rot = -c_svx[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
             double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (c_svz[i] - zu)*(c_svz[i] - zu));
 
-            // Implied true GPS time of signal arrival at the antenna for SV i
             c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + (rho / C_MPS);
         }
 
@@ -207,8 +212,6 @@ public:
         std::sort(sorted_rx.begin(), sorted_rx.end());
         double med_rx_gps = sorted_rx[sorted_rx.size() / 2];
 
-        // Anchor t_rx_nom to the continuous 1ms hardware interrupt grid so clock_bias_m
-        // never steps when the highest-elevation satellite leaves or joins the constellation!
         double t_rx_nom = 0.0;
         if (last_fix.valid && last_fix.rx_tow_sec > 0.0) {
             double prev_rx_gps = last_fix.rx_tow_sec - (last_fix.clock_bias_m / C_MPS);
@@ -225,7 +228,6 @@ public:
         }
         sol.rx_tow_sec = t_rx_nom;
 
-        // 3. Fine Pre-Fit Range-Corrected Clock Bias Filter
         double gate_sec = (last_fix.valid ? 250.0 : 25000.0) / C_MPS;
         std::vector<SatObservation> clean_obs;
         std::vector<double> sv_x, sv_y, sv_z, pr_m;
@@ -244,7 +246,6 @@ public:
         sol.num_sats = (int)N;
         if (N < 4) return sol;
 
-        // 4. Iterative Least-Squares Solver
         for (int iter = 0; iter < 10; ++iter) {
             double HT_H[4][4] = {{0}};
             double HT_dy[4]   = {0};
@@ -256,7 +257,6 @@ public:
                 double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
                 double tau = r0 / C_MPS;
 
-                // Sagnac frame rotation
                 double theta = OMEGA_E_DOT * tau;
                 double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
                 double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
@@ -296,7 +296,6 @@ public:
             if (step_len < 1e-4) break;
         }
 
-        // 5. Compute PDOP
         double HT_H[4][4] = {{0}};
         for (size_t i = 0; i < N; ++i) {
             double dx = sv_x[i] - xu, dy = sv_y[i] - yu, dz = sv_z[i] - zu;
@@ -325,7 +324,6 @@ public:
         sol.clock_bias_m = cdt;
         ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
-        // 6. Autonomous Fault Detection and Exclusion (RAIM)
         double max_res = 0.0;
         size_t worst_sat_idx = 0;
 
@@ -345,7 +343,6 @@ public:
             }
         }
 
-        // If an outlier exceeds 50 meters and we have >= 5 SVs, drop the worst SV and re-solve
         if (max_res > 50.0 && N >= 5) {
             std::vector<SatObservation> subset;
             for (size_t i = 0; i < N; ++i) {
@@ -354,7 +351,6 @@ public:
             return solve(subset, last_fix);
         }
 
-        // 7. Step-Jump Continuity Gate against last valid fix
         bool step_ok = true;
         if (last_fix.valid) {
             double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
@@ -365,7 +361,6 @@ public:
             }
         }
 
-        // Plausibility gate: altitude between -500m and 5000m, residual < 50m, PDOP < 10
         if (step_ok && max_res < 50.0 && sol.pdop < 10.0 &&
             sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
             sol.valid = true;

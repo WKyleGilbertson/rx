@@ -184,12 +184,22 @@ int main() {
                 }
             }
 
-            // 4. Render Ncurses UI
+            // Render Ncurses UI
             {
                 std::lock_guard<std::mutex> lk(log_mutex);
-                SWV ver = Version::get(); // Fetch version struct
+                SWV ver = Version::get();
                 if (current_page == 2) {
                     display.render_page2(snap.epoch_counter_ms, last_pvt);
+                } else if (current_page == 3) {
+                    // Count active sats
+                    int active_gps = 0, active_waas = 0;
+                    for (int c = 0; c < NUM_CHANNELS; c++) {
+                        if (snap.channels[c].state != TrackingState::IDLE) {
+                            if (snap.channels[c].prn <= 32) active_gps++;
+                            else active_waas++;
+                        }
+                    }
+                    display.render_page3(search_mgr.get_targets(), ui_chans, active_gps, active_waas);
                 } else {
                     display.render(snap.epoch_counter_ms, start_mode, search_mgr.get_paradigm(),
                         search_mgr.is_scanning(), latest_gps_week, last_pvt, ui_chans, sys_log,
@@ -302,6 +312,9 @@ int main() {
         } else if (key == '2') {
             current_page = 2;
             push_log("[*] Switched to Page 2: Integrity & Metrics");
+        } else if (key == '3') {
+            current_page = 3;
+            push_log("[*] Switched to Page 3: Constellation Map");
         } else if (key == 'd' || key == 'D') {
             int ret = std::system("killall -USR1 l1iftrkd 2>/dev/null");
             (void)ret;

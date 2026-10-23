@@ -34,6 +34,19 @@ struct Ephemeris {
     double   crc = 0.0;
 };
 
+struct WaasEphemeris {
+    bool     isValid = false;
+    uint32_t toa = 0;       // Time of Applicability
+    double   x = 0.0;       // ECEF X position (m)
+    double   y = 0.0;       // ECEF Y position (m)
+    double   z = 0.0;       // ECEF Z position (m)
+    double   vx = 0.0;      // Velocity X (m/s)
+    double   vy = 0.0;      // Velocity Y (m/s)
+    double   vz = 0.0;      // Velocity Z (m/s)
+    double   af0 = 0.0;     // Clock bias (s)
+    double   af1 = 0.0;     // Clock drift (s/s)
+};
+
 struct AlmanacEntry {
     int      prn = 0;
     bool     isValid = false;
