@@ -239,8 +239,8 @@ int main() {
 
                     if (eligible) {
                         prn_cooldowns[t.prn] = std::chrono::steady_clock::now();
-                        
                         int assigned_ch = -1;
+
                         if (t.prn >= 120) {
                             // WAAS: Grow down from Channel 7
                             for (int c = NUM_CHANNELS - 1; c >= 0; c--) {
@@ -280,7 +280,6 @@ int main() {
                                         push_log("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
                                     }
                                 }
-                                // Mutex is held until acquisition and handoff complete, preventing duplicate thread launches
                                 g_acquisition_mutex.unlock();
                             }).detach();
                         } else {

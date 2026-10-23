@@ -1,12 +1,10 @@
+// NvramStorage.h
 #pragma once
 #include <cstdint>
 #include <string>
 #include <fstream>
 #include <fcntl.h>
 #include <unistd.h>
-#include <dirent.h>
-#include <cstring>
-#include "l1ifutil.h"
 
 enum class NavStateLevel { 
     ICE = 1,  // Frozen: No apriori information
@@ -14,6 +12,18 @@ enum class NavStateLevel {
     WARM = 3, // Valid Almanac loaded
     HOT = 4   // Fully validated Ephemeris loaded
 };
+
+struct HotStartNavState {
+    uint32_t magic;
+    double   last_lat_deg;
+    double   last_lon_deg;
+    float    last_alt_m;
+    uint32_t rtc_unix_sec;
+    float    tcxo_drift_ppb;
+    uint32_t valid_prn_mask;
+    NavStateLevel nav_state; // <-- Added NavStateLevel
+    uint32_t checksum;
+} __attribute__((packed));
 
 class NvramStorage {
 public:
@@ -30,19 +40,8 @@ public:
                 }
             }
         }
-        // Fallback default based on current enumeration
         return "/sys/class/rtc/rtc1/device/userram";
     }
-    static bool purge() {
-    HotStartNavState empty_state = {};
-    empty_state.magic = 0x00000000; // Destroy the magic word
-    std::string path = find_nvram_path();
-    int fd = open(path.c_str(), O_WRONLY | O_TRUNC);
-    if (fd < 0) return false;
-    ssize_t written = pwrite(fd, &empty_state, sizeof(empty_state), 0);
-    close(fd);
-    return (written == sizeof(empty_state));
-}
 
     static bool save(const HotStartNavState &st) {
         std::string path = find_nvram_path();
@@ -63,6 +62,18 @@ public:
             return false;
         }
         return (compute_crc32(&st, sizeof(st) - 4) == st.checksum);
+    }
+
+    static bool purge() {
+        HotStartNavState empty_state = {};
+        empty_state.magic = 0x00000000; // Destroy the magic word
+        empty_state.nav_state = NavStateLevel::ICE;
+        std::string path = find_nvram_path();
+        int fd = open(path.c_str(), O_WRONLY | O_TRUNC);
+        if (fd < 0) return false;
+        ssize_t written = pwrite(fd, &empty_state, sizeof(empty_state), 0);
+        close(fd);
+        return (written == sizeof(empty_state));
     }
 
 private:
