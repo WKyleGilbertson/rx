@@ -151,8 +151,8 @@ int main(int argc, char *argv[])
 
     // 5. Version Info and Readiness Banner
     SWV ver = get_version_info();
-    trkd_log("=== %s v%u.%u.%u (GitCI: %s, Date: %s) ===",
-             ver.Name, ver.Major, ver.Minor, ver.Patch, ver.GitCI, ver.BuildDate);
+    trkd_log("=== %s GT:%07x v%u.%u.%u (GitCI: %s, Date: %s) ===",
+             ver.Name, ver.GitTag, ver.Major, ver.Minor, ver.Patch, ver.GitCI, ver.BuildDate);
     trkd_log("[+] Tracking Daemon active (100% Pure C). Awaiting OSAL commands...");
 
     // 6. The 1 ms Hard Real-Time Loop
