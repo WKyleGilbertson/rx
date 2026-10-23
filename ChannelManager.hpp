@@ -448,7 +448,7 @@ public:
                         pvt_obs.push_back(so);
                     }
                 }
-            }
+            } 
         }
 
         if (pvt_obs.size() >= 4) {
@@ -477,21 +477,20 @@ public:
                 double geo_diff = std::fabs(diff - 0.056);
 
                 if (diff < 0.018) {
-                    filtered.push_back(o);
-                } else if (o.is_sbas && (diff >= 0.020 && diff <= 0.120)) {
-                    filtered.push_back(o); // Valid WAAS GEO observation
+                    filtered.push_back(o); // Standard MEO GPS observation
+                } else if (o.is_sbas && geo_diff < 0.030) {
+                    filtered.push_back(o); // Valid WAAS GEO observation using geo_diff!
                 } else if (sf_diff < 0.018 && !o.is_sbas) {
                     if (o.tx_time_sec > median_tx) {
                         o.tx_time_sec -= 6.0;
                     } else {
                         o.tx_time_sec += 6.0;
                     }
-                    filtered.push_back(o);
+                    filtered.push_back(o); // Sub-millisecond ambiguous GPS wrap corrected
                 } else {
                     debug_log_cb("[!] Outlier satellite dropped: PRN " +
                                  std::to_string(o.prn) + " (tx=" + std::to_string(o.tx_time_sec) +
                                  " vs med=" + std::to_string(median_tx) + ")");
-                    // Never reset channel bit-sync or Viterbi state on WAAS
                     if (!o.is_sbas) {
                         for (int c = 0; c < NUM_CHANNELS; c++) {
                             if (snap.channels[c].prn == o.prn) {
