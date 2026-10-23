@@ -89,7 +89,7 @@ public:
                 int32_t ip = ch.i_prompt;
 
                 if (!bit_sync_done_[c]) {
-                    if (chan_pli_[c] > 0.25f) {
+                    if (chan_pli_[c] > 0.25f && ch.c_n0_db_hz > 32.0f) {
                         int current_sign = (ip > 0) ? 1 : -1;
                         int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
                         if (current_sign != prev_sign) bit_sync_hist_[c][bit_sync_idx_[c]]++;
@@ -125,7 +125,12 @@ public:
                 } else {
                     if (bit_sync_idx_[c] == bit_boundary_offset_[c]) {
                         int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
-                        if (decoders_[c]) decoders_[c]->process_bit(nav_bit);
+                        if (decoders_[c]) {
+                            // Only feed bits to preamble search if carrier phase is genuinely locked
+                            if (decoders_[c]->is_synced() || (chan_pli_[c] > 0.40f && ch.c_n0_db_hz > 32.0f)) {
+                                decoders_[c]->process_bit(nav_bit);
+                            }
+                        }
                         bit_accumulator_[c] = 0;
                     }
 

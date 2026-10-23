@@ -178,30 +178,19 @@ public:
         }
         if (coarse_obs.size() < 4) return sol;
 
-        // Nominal receiver time reference
-        double max_tx = coarse_obs[0].tx_time_sec;
-        for (const auto& o : coarse_obs) {
-            if (o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
-        }
-        double t_rx_nom = max_tx + 0.075;
-        sol.rx_tow_sec = t_rx_nom;
-
         // Seed position (last valid fix or Louisville, CO nominal)
         double xu = last_fix.valid ? last_fix.x_ecef : -1288000.0;
         double yu = last_fix.valid ? last_fix.y_ecef : -4720000.0;
         double zu = last_fix.valid ? last_fix.z_ecef :  4070000.0;
         double cdt = last_fix.valid ? last_fix.clock_bias_m : 0.0;
 
-        // 2. Fine Pre-Fit Range-Corrected Clock Bias Filter
-        // Removes 1ms code slips (300 km) or corrupted subframes that lie inside the 18ms sky window
+        // 2. Compute Satellite Positions, Clocks, and Implied GPS Receive Time
         const size_t M_coarse = coarse_obs.size();
-        std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_pr(M_coarse), c_cdt(M_coarse);
+        std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_clk(M_coarse), c_rx_gps(M_coarse);
 
         for (size_t i = 0; i < M_coarse; ++i) {
-            double clk_sec = 0.0;
             compute_sat_pos_clock(coarse_obs[i].eph, coarse_obs[i].tx_time_sec,
-                                  c_svx[i], c_svy[i], c_svz[i], clk_sec);
-            c_pr[i] = ((t_rx_nom - coarse_obs[i].tx_time_sec) + clk_sec) * C_MPS;
+                                  c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
 
             double dx0 = c_svx[i] - xu, dy0 = c_svy[i] - yu, dz0 = c_svz[i] - zu;
             double r0  = std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0);
@@ -209,23 +198,45 @@ public:
             double x_rot =  c_svx[i] * std::cos(theta) + c_svy[i] * std::sin(theta);
             double y_rot = -c_svx[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
             double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (c_svz[i] - zu)*(c_svz[i] - zu));
-            c_cdt[i] = c_pr[i] - rho;
+
+            // Implied true GPS time of signal arrival at the antenna for SV i
+            c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + (rho / C_MPS);
         }
 
-        std::vector<double> sorted_cdt = c_cdt;
-        std::sort(sorted_cdt.begin(), sorted_cdt.end());
-        double med_cdt = sorted_cdt[sorted_cdt.size() / 2];
-        double gate_m = last_fix.valid ? 250.0 : 25000.0;
+        std::vector<double> sorted_rx = c_rx_gps;
+        std::sort(sorted_rx.begin(), sorted_rx.end());
+        double med_rx_gps = sorted_rx[sorted_rx.size() / 2];
 
+        // Anchor t_rx_nom to the continuous 1ms hardware interrupt grid so clock_bias_m
+        // never steps when the highest-elevation satellite leaves or joins the constellation!
+        double t_rx_nom = 0.0;
+        if (last_fix.valid && last_fix.rx_tow_sec > 0.0) {
+            double prev_rx_gps = last_fix.rx_tow_sec - (last_fix.clock_bias_m / C_MPS);
+            double dt_gps = wrap_week_crossover(med_rx_gps - prev_rx_gps);
+            double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
+            t_rx_nom = last_fix.rx_tow_sec + dt_hw_ms;
+            if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
+        } else {
+            double max_tx = coarse_obs[0].tx_time_sec;
+            for (const auto& o : coarse_obs) {
+                if (o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
+            }
+            t_rx_nom = max_tx + 0.075;
+        }
+        sol.rx_tow_sec = t_rx_nom;
+
+        // 3. Fine Pre-Fit Range-Corrected Clock Bias Filter
+        double gate_sec = (last_fix.valid ? 250.0 : 25000.0) / C_MPS;
         std::vector<SatObservation> clean_obs;
         std::vector<double> sv_x, sv_y, sv_z, pr_m;
+
         for (size_t i = 0; i < M_coarse; ++i) {
-            if (std::fabs(c_cdt[i] - med_cdt) < gate_m) {
+            if (std::fabs(c_rx_gps[i] - med_rx_gps) < gate_sec) {
                 clean_obs.push_back(coarse_obs[i]);
                 sv_x.push_back(c_svx[i]);
                 sv_y.push_back(c_svy[i]);
                 sv_z.push_back(c_svz[i]);
-                pr_m.push_back(c_pr[i]);
+                pr_m.push_back(((t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * C_MPS);
             }
         }
 
@@ -233,7 +244,7 @@ public:
         sol.num_sats = (int)N;
         if (N < 4) return sol;
 
-        // 3. Iterative Least-Squares Solver
+        // 4. Iterative Least-Squares Solver
         for (int iter = 0; iter < 10; ++iter) {
             double HT_H[4][4] = {{0}};
             double HT_dy[4]   = {0};
@@ -285,7 +296,7 @@ public:
             if (step_len < 1e-4) break;
         }
 
-        // 4. Compute PDOP
+        // 5. Compute PDOP
         double HT_H[4][4] = {{0}};
         for (size_t i = 0; i < N; ++i) {
             double dx = sv_x[i] - xu, dy = sv_y[i] - yu, dz = sv_z[i] - zu;
@@ -314,7 +325,7 @@ public:
         sol.clock_bias_m = cdt;
         ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
-        // 5. Autonomous Fault Detection and Exclusion (RAIM)
+        // 6. Autonomous Fault Detection and Exclusion (RAIM)
         double max_res = 0.0;
         size_t worst_sat_idx = 0;
 
@@ -343,7 +354,7 @@ public:
             return solve(subset, last_fix);
         }
 
-        // 6. Step-Jump Continuity Gate against last valid fix
+        // 7. Step-Jump Continuity Gate against last valid fix
         bool step_ok = true;
         if (last_fix.valid) {
             double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
