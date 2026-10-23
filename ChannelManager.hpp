@@ -374,6 +374,20 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         std::vector<SatObservation> pvt_obs;
 
+        // 1. First find reference GPS TOW from any synced GPS satellite
+        double ref_gps_tow = 0.0;
+        for (int c = 0; c < NUM_CHANNELS; c++) {
+            if (snap.channels[c].state == TrackingState::NARROW_TRACKING && snap.channels[c].prn <= 32) {
+                if (decoders_[c] && decoders_[c]->is_synced()) {
+                    double t = decoders_[c]->get_current_bit_tx_time_sec();
+                    if (t > 1000.0) {
+                        ref_gps_tow = t;
+                        break;
+                    }
+                }
+            }
+        }
+
         for (int c = 0; c < NUM_CHANNELS; c++) {
             const auto& ch = snap.channels[c];
             bool is_sbas = (ch.prn >= 120);
@@ -384,19 +398,27 @@ public:
                 }
 
                 if (is_sbas) {
-                    if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && waas_decoders_[c]->get_current_bit_tx_time_sec() > 0.0) {
+                    if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris()) {
                         double bit_tx = waas_decoders_[c]->get_current_bit_tx_time_sec();
-                        double sub_ms = (double)ch.epoch_idx / 16368.0;
-                        double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
+                        // If WAAS has not received a standalone TOW, seed it from GPS reference TOW
+                        if (bit_tx <= 0.0 && ref_gps_tow > 1000.0) {
+                            // WAAS GEO transit time is ~56 ms longer than MEO GPS (~126ms vs ~70ms)
+                            bit_tx = ref_gps_tow - 0.056;
+                        }
 
-                        SatObservation so;
-                        so.prn = ch.prn;
-                        so.tx_time_sec = tx_sec;
-                        so.doppler_hz = ema_doppler_[c];
-                        so.cn0_dbhz = ch.c_n0_db_hz;
-                        so.is_sbas = true;
-                        so.waas_eph = waas_decoders_[c]->get_ephemeris();
-                        pvt_obs.push_back(so);
+                        if (bit_tx > 0.0) {
+                            double sub_ms = (double)ch.epoch_idx / 16368.0;
+                            double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
+
+                            SatObservation so;
+                            so.prn = ch.prn;
+                            so.tx_time_sec = tx_sec;
+                            so.doppler_hz = ema_doppler_[c];
+                            so.cn0_dbhz = ch.c_n0_db_hz;
+                            so.is_sbas = true;
+                            so.waas_eph = waas_decoders_[c]->get_ephemeris();
+                            pvt_obs.push_back(so);
+                        }
                     }
                 } else {
                     if (decoders_[c] && decoders_[c]->is_synced() && decoders_[c]->has_ephemeris()) {
