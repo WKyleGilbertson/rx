@@ -1,6 +1,7 @@
 #include <iostream>
 #include <csignal>
 #include <atomic>
+#include <vector>
 #include <deque>
 #include <set>
 #include <map>
@@ -15,6 +16,8 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <cmath>
+#include <cstdlib>
 
 #include "tracking_ipc.h"
 #include "version.hpp"
@@ -43,14 +46,13 @@ void write_debug_log(const std::string& msg) {
     char time_str[32];
     std::strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", std::localtime(&tt));
     
-    // Check if the message is a formatted table row or divider to preserve column alignment
     if (!msg.empty() && (msg[0] == '-' || msg.find('|') != std::string::npos)) {
         debug_file << msg << "\n";
     } else {
         debug_file << "[" << time_str << "] " << msg << "\n";
     }
     
-    debug_file.flush(); // Critical: flush buffer to disk immediately
+    debug_file.flush();
 }
 
 int main() {
@@ -58,7 +60,6 @@ int main() {
     std::signal(SIGHUP, SIG_IGN);
     std::signal(SIGPIPE, SIG_IGN);
 
-    // Attach to existing L1IFTrkd shared memory (DO NOT shm_unlink while daemon is running!)
     int shm_fd = shm_open("/l1if_telemetry", O_RDWR, 0666);
     if (shm_fd < 0) {
         std::cerr << "[-] Failed to open /dev/shm/l1if_telemetry. Is l1iftrkd running?\n";
@@ -78,7 +79,6 @@ int main() {
     }
     int current_page = 1;
 
-    // Redirect stdout/stderr to nav_debug.log
     FILE* log_fp1 = freopen("nav_debug.log", "a", stdout);
     FILE* log_fp2 = freopen("nav_debug.log", "a", stderr);
     (void)log_fp1; (void)log_fp2;
@@ -93,7 +93,6 @@ int main() {
         sys_log.push_back(msg);
     };
 
-    // --- 2. Inject and log version info immediately ---
     SWV ver = Version::get();
     std::string ver_msg = "[+] Started " + std::string(ver.Name) + 
                           " v" + std::to_string(ver.Major) + "." + 
@@ -107,12 +106,9 @@ int main() {
     AcquisitionEngine acq_eng;
 
     TrackingEpochSnapshot snap = {};
-    // Flush any stale overnight backlog from the ring buffer before starting!
     chan_mgr.sync_on_startup(ring_buffer, snap);
 
-    StartMode start_mode = StartMode::COLD_START; // Honest Cold Start until EEPROM Eph/Almanac is loaded
-    bool has_almanac = false;
-    (void)has_almanac; // Currently unused, but may be used in future for EEPROM-based almanac detection
+    StartMode start_mode = StartMode::COLD_START;
     uint32_t latest_gps_week = 0;
 
     PvtSolution last_pvt = {};
@@ -127,7 +123,7 @@ int main() {
     write_debug_log("=== NavShell Started (Modular 8-Ch Direct FFT Handoff) ===");
 
     while (g_running) {
-        // 1. Check 5-minute Open-Sky Scan (Pauses only when 5+ SVs have stable ephemeris fix)
+        // 1. Check Open-Sky Scan
         bool has_stable_fix = last_pvt.valid && (last_pvt.num_sats >= 5);
         search_mgr.update_paradigm(has_stable_fix, push_log, write_debug_log);
 
@@ -184,14 +180,13 @@ int main() {
                 }
             }
 
-            // Render Ncurses UI
+            // 4. Render Ncurses UI
             {
                 std::lock_guard<std::mutex> lk(log_mutex);
-                SWV ver = Version::get();
+                SWV current_ver = Version::get();
                 if (current_page == 2) {
                     display.render_page2(snap.epoch_counter_ms, last_pvt);
                 } else if (current_page == 3) {
-                    // Count active sats
                     int active_gps = 0, active_waas = 0;
                     for (int c = 0; c < NUM_CHANNELS; c++) {
                         if (snap.channels[c].state != TrackingState::IDLE) {
@@ -203,16 +198,29 @@ int main() {
                 } else {
                     display.render(snap.epoch_counter_ms, start_mode, search_mgr.get_paradigm(),
                         search_mgr.is_scanning(), latest_gps_week, last_pvt, ui_chans, sys_log,
-                        ver, search_mgr.get_search_ms());
+                        current_ver, search_mgr.get_search_ms());
                 }
             }
 
-            // 5. Dynamic 8-Channel Re-Acquisition (Additive only: never steal active channels)
+            // 5. Dynamic 8-Channel Re-Acquisition
+            // Policy: Channels 6 & 7 reserved for WAAS until 5 GPS satellites are tracked.
+            // Channel 6 is only given to GPS if there are >= 7 GPS satellites available.
             auto targets = search_mgr.get_targets();
             if (!search_mgr.is_scanning() && active_channels < NUM_CHANNELS && !targets.empty() && free_channel != -1) {
                 if (g_acquisition_mutex.try_lock()) {
+                    // Count currently active GPS and WAAS satellites
+                    int active_gps = 0;
+                    int active_waas = 0;
+                    for (int c = 0; c < NUM_CHANNELS; c++) {
+                        if (snap.channels[c].state != TrackingState::IDLE) {
+                            if (snap.channels[c].prn >= 1 && snap.channels[c].prn <= 32) active_gps++;
+                            else if (snap.channels[c].prn >= 120) active_waas++;
+                        }
+                    }
+
                     SeedTarget t{};
                     bool eligible = false;
+                    int assigned_ch = -1;
 
                     for (size_t i = 0; i < targets.size(); i++) {
                         t = targets[next_target_idx % targets.size()];
@@ -222,12 +230,11 @@ int main() {
                         if (prn_cooldowns.count(t.prn)) {
                             auto el = std::chrono::duration_cast<std::chrono::seconds>(
                                 std::chrono::steady_clock::now() - prn_cooldowns[t.prn]).count();
-                            if (el < 180) continue; // 3-minute cooldown so we don't spam weak/occluded SVs
+                            if (el < 180) continue;
                         }
 
                         bool already_tracked = false;
                         for (int c = 0; c < NUM_CHANNELS; c++) {
-                            // Check if this PRN is active or warming up on ANY channel
                             if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn == t.prn) {
                                 already_tracked = true;
                                 break;
@@ -235,84 +242,91 @@ int main() {
                         }
                         if (already_tracked) continue;
 
-                        int sbas_tracked = 0;
-                        for (int c = 0; c < NUM_CHANNELS; c++) {
-                            if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn >= 120) {
-                                sbas_tracked++;
+                        bool is_sbas = (t.prn >= 120);
+
+                        // Route target to suitable channel
+                        if (is_sbas) {
+                            // Check CH 7 first, then CH 6 if GPS count < 7
+                            if (snap.channels[7].state == TrackingState::IDLE) {
+                                assigned_ch = 7;
+                                eligible = true;
+                                break;
+                            } else if (snap.channels[6].state == TrackingState::IDLE && (active_gps < 7 || active_waas < 1)) {
+                                assigned_ch = 6;
+                                eligible = true;
+                                break;
                             }
-                        }
-                        if (t.prn <= 32 || (t.prn >= 120 && active_channels >= 6 && sbas_tracked == 0)) {
-                            eligible = true;
-                            break;
+                        } else {
+                            // Standard GPS PRN 1..32: Use channels 0..5 first
+                            for (int c = 0; c < 6; c++) {
+                                if (snap.channels[c].state == TrackingState::IDLE) {
+                                    assigned_ch = c;
+                                    eligible = true;
+                                    break;
+                                }
+                            }
+                            if (eligible) break;
+
+                            // Allow GPS on CH 6 only if we already have 5+ GPS satellites and CH 6 is idle
+                            if (active_gps >= 5 && snap.channels[6].state == TrackingState::IDLE) {
+                                assigned_ch = 6;
+                                eligible = true;
+                                break;
+                            }
                         }
                     }
 
-                    if (eligible) {
+                    if (eligible && assigned_ch != -1) {
                         prn_cooldowns[t.prn] = std::chrono::steady_clock::now();
-                        int assigned_ch = -1;
+                        push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
 
-                        if (t.prn >= 120) {
-                            // WAAS: Grow down from Channel 7
-                            for (int c = NUM_CHANNELS - 1; c >= 0; c--) {
-                                if (snap.channels[c].state == TrackingState::IDLE) { assigned_ch = c; break; }
-                            }
-                        } else {
-                            // GPS: Grow up from Channel 0
-                            for (int c = 0; c < NUM_CHANNELS; c++) {
-                                if (snap.channels[c].state == TrackingState::IDLE) { assigned_ch = c; break; }
-                            }
-                        }
+                        std::thread([t, assigned_ch, &acq_eng, &cmd_queue, &push_log]() {
+                            int snap_fd = open("/dev/uio_snap", O_RDWR);
+                            if (snap_fd >= 0) {
+                                auto bb = acq_eng.capture_baseband(snap_fd, 2);
+                                close(snap_fd);
 
-                        if (assigned_ch != -1) {
-                            push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
+                                int c_bin = std::round(t.doppler_hz / 500.0);
+                                auto fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
 
-                            std::thread([t, assigned_ch, &acq_eng, &cmd_queue, &push_log]() {
-                                int snap_fd = open("/dev/uio_snap", O_RDWR);
-                                if (snap_fd >= 0) {
-                                    auto bb = acq_eng.capture_baseband(snap_fd, 2);
-                                    close(snap_fd);
-
-                                    int c_bin = std::round(t.doppler_hz / 500.0);
-                                    auto fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
-
-                                    if (fft_res.found) {
-                                        ChannelControlCommand cmd = {
-                                            .channel_idx           = (uint8_t)assigned_ch,
-                                            .target_prn            = t.prn,
-                                            .enable                = true,
-                                            .seed_doppler_hz       = fft_res.doppler_hz,
-                                            .seed_code_phase_chips = fft_res.code_phase,
-                                            .force_reacquire       = true
-                                        };
-                                        ipc_queue_send(cmd_queue, &cmd, 100);
-                                        push_log("[+] Background add: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
-                                    } else {
-                                        push_log("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
-                                    }
+                                if (fft_res.found) {
+                                    ChannelControlCommand cmd = {
+                                        .channel_idx           = (uint8_t)assigned_ch,
+                                        .target_prn            = t.prn,
+                                        .enable                = true,
+                                        .seed_doppler_hz       = fft_res.doppler_hz,
+                                        .seed_code_phase_chips = fft_res.code_phase,
+                                        .force_reacquire       = true
+                                    };
+                                    ipc_queue_send(cmd_queue, &cmd, 100);
+                                    push_log("[+] Background add: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+                                } else {
+                                    push_log("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
                                 }
-                                g_acquisition_mutex.unlock();
-                            }).detach();
-                        } else {
+                            }
                             g_acquisition_mutex.unlock();
-                        }
+                        }).detach();
                     } else {
                         g_acquisition_mutex.unlock();
                     }
                 }
             }
-        } // <--- Closes if (got_data)
+        }
 
         // 6. Keyboard Input
         int key = getch();
         if (key == 'q' || key == 'Q') {
             g_running = false;
         } else if (key == '1') {
+            if (current_page != 1) clear();
             current_page = 1;
             push_log("[*] Switched to Page 1: Main Dashboard");
         } else if (key == '2') {
+            if (current_page != 2) clear();
             current_page = 2;
             push_log("[*] Switched to Page 2: Integrity & Metrics");
         } else if (key == '3') {
+            if (current_page != 3) clear();
             current_page = 3;
             push_log("[*] Switched to Page 3: Constellation Map");
         } else if (key == 'd' || key == 'D') {

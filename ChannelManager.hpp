@@ -205,6 +205,14 @@ public:
         active_count = 0;
         free_channel = -1;
 
+        // Count locked GPS satellites to enforce channel allocation policy
+        int locked_gps = 0;
+        for (int c = 0; c < NUM_CHANNELS; c++) {
+            if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn >= 1 && snap.channels[c].prn <= 32) {
+                if (decoders_[c] && decoders_[c]->has_ephemeris()) locked_gps++;
+            }
+        }
+
         for (int c = 0; c < NUM_CHANNELS; c++) {
             const auto& ch = snap.channels[c];
             auto& u = out[c];
@@ -214,7 +222,20 @@ public:
             if (ch.state == TrackingState::IDLE) {
                 eviction_pending_[c] = false;
                 reset_channel_locked(c, ch.prn);
-                if (free_channel == -1) free_channel = c;
+
+                // Channel Assignment Policy:
+                // - Channels 0..5: Open to GPS
+                // - Channel 7: Dedicated to WAAS
+                // - Channel 6: Dedicated to WAAS if locked_gps < 7, open to GPS only if locked_gps >= 7
+                if (free_channel == -1) {
+                    if (c < 6) {
+                        free_channel = c;
+                    } else if (c == 6 && locked_gps >= 7) {
+                        free_channel = c;
+                    } else if (c == 7) {
+                        free_channel = c;
+                    }
+                }
                 continue;
             }
 
@@ -288,7 +309,6 @@ public:
                     std::chrono::steady_clock::now() - narrow_start_time_[c]).count();
 
                 bool is_masked = masked_prns.count(ch.prn) > 0;
-                // Protect channel from eviction if either GPS or WAAS has achieved frame sync or full ephemeris
                 bool has_locked_nav = is_sbas ? (waas_decoders_[c] && (waas_decoders_[c]->is_synced() || waas_decoders_[c]->has_ephemeris())) :
                                       (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
                 
