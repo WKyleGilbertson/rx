@@ -71,8 +71,9 @@ public:
         clrtoeol(); // Wipes any leftover characters from Page 2/3
 
         // Row 2: Mode, Search, and UTC Time
-        const char* mode_str = (start_mode == StartMode::HOT_START)  ? "HOT START" :
-                               (start_mode == StartMode::WARM_START) ? "WARM START" : "COLD START";
+        const char* mode_str = (start_mode == StartMode::HOT)  ? "HOT START " :
+                               (start_mode == StartMode::WARM) ? "WARM START" :
+                               (start_mode == StartMode::MILD) ? "MILD START" : "COLD START";
         const char* search_str = is_scanning ? "SCANNING SKY..." :
                                  (paradigm == SearchParadigm::ALMANAC_TARGETED ? "ALMANAC TARGET" : "OPEN-SKY (5m)");
 

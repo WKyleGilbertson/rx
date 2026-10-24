@@ -10,6 +10,10 @@
 #include <chrono>
 #include <iomanip>
 #include <sstream>
+#include <algorithm>
+#include <cstring>
+#include <cstdlib>
+#include <ncurses.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -17,13 +21,15 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <cmath>
-#include <cstdlib>
 
 #include "tracking_ipc.h"
 #include "version.hpp"
 #include "AcqEng.h"
 #include "PvtSolver.hpp"
 #include "NavTypes.hpp"
+#include "NvramStorage.h"
+#include "EepromStorage.hpp"
+#include "StartupManager.hpp"
 #include "SearchManager.hpp"
 #include "ChannelManager.hpp"
 #include "NcursesDisplay.hpp"
@@ -46,23 +52,23 @@ void write_debug_log(const std::string& msg) {
     char time_str[32];
     std::strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", std::localtime(&tt));
     
+    // Check if the message is a formatted table row or divider to preserve column alignment
     if (!msg.empty() && (msg[0] == '-' || msg.find('|') != std::string::npos)) {
         debug_file << msg << "\n";
     } else {
         debug_file << "[" << time_str << "] " << msg << "\n";
     }
     
-    debug_file.flush();
+    debug_file.flush(); // Critical: flush buffer to disk immediately
 }
 
 int main() {
     std::signal(SIGINT, sigint_handler);
-    std::signal(SIGHUP, SIG_IGN);
-    std::signal(SIGPIPE, SIG_IGN);
 
+    // Attach to existing L1IFTrkd shared memory (DO NOT shm_unlink while daemon is running!)
     int shm_fd = shm_open("/l1if_telemetry", O_RDWR, 0666);
     if (shm_fd < 0) {
-        std::cerr << "[-] Failed to open /dev/shm/l1if_telemetry. Is l1iftrkd running?\n";
+        std::cerr << "[-] Failed to open /dev/shm/l1if_telemetry. Is L1IFTrkd running?\n";
         return 1;
     }
     auto* ring_buffer = (SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>*)
@@ -79,6 +85,7 @@ int main() {
     }
     int current_page = 1;
 
+    // Redirect stdout/stderr to nav_debug.log
     FILE* log_fp1 = freopen("nav_debug.log", "a", stdout);
     FILE* log_fp2 = freopen("nav_debug.log", "a", stderr);
     (void)log_fp1; (void)log_fp2;
@@ -93,12 +100,13 @@ int main() {
         sys_log.push_back(msg);
     };
 
+    // --- Inject and log version info immediately ---
     SWV ver = Version::get();
     std::string ver_msg = "[+] Started " + std::string(ver.Name) + 
-                          " v" + std::to_string(ver.Major) + "." + 
-                          std::to_string(ver.Minor) + "." + 
-                          std::to_string(ver.Patch) + 
-                          " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]";
+                            " v" + std::to_string(ver.Major) + "." + 
+                            std::to_string(ver.Minor) + "." + 
+                            std::to_string(ver.Patch) + 
+                            " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]";
     push_log(ver_msg);
 
     SearchManager search_mgr;
@@ -106,12 +114,18 @@ int main() {
     AcquisitionEngine acq_eng;
 
     TrackingEpochSnapshot snap = {};
+    // Flush any stale overnight backlog from the ring buffer before starting
     chan_mgr.sync_on_startup(ring_buffer, snap);
 
-    StartMode start_mode = StartMode::COLD_START;
-    uint32_t latest_gps_week = 0;
+    // --- Evaluate Startup State (COLD, MILD, WARM, HOT) ---
+    StartupContext boot_ctx = StartupManager::initialize([&](const std::string& m) {
+        push_log(m);
+        write_debug_log(m);
+    });
 
-    PvtSolution last_pvt = {};
+    StartMode start_mode = boot_ctx.mode;
+    uint32_t latest_gps_week = boot_ctx.restored_gps_week;
+    PvtSolution last_pvt = boot_ctx.initial_pvt_seed;
     uint64_t last_pvt_epoch = 0;
     int consecutive_pvt_rejections = 0;
 
@@ -119,32 +133,31 @@ int main() {
     std::map<uint8_t, std::chrono::steady_clock::time_point> prn_cooldowns;
     size_t next_target_idx = 0;
 
-    push_log("[+] NavShell Initialized (8-Ch Direct FFT Handoff).");
-    write_debug_log("=== NavShell Started (Modular 8-Ch Direct FFT Handoff) ===");
+    std::function<void(const std::string&)> push_log_func = push_log;
+    std::function<void(const std::string&)> write_debug_func = write_debug_log;
 
     while (g_running) {
-        // 1. Check Open-Sky Scan
         bool has_stable_fix = last_pvt.valid && (last_pvt.num_sats >= 5);
-        search_mgr.update_paradigm(has_stable_fix, push_log, write_debug_log);
+        search_mgr.update_paradigm(has_stable_fix, push_log_func, write_debug_func);
 
-        // 2. Drain 1ms Ring Buffer
         bool got_data = false;
         while (ring_buffer->pop(snap)) {
             got_data = true;
-            chan_mgr.process_1ms_epoch(snap, write_debug_log);
+            chan_mgr.process_1ms_epoch(snap, write_debug_func);
         }
 
         if (got_data) {
             int active_channels = 0;
             int free_channel = -1;
+            
             auto ui_chans = chan_mgr.update_and_get_ui(
                 snap, masked_prns, prn_cooldowns, cmd_queue, active_channels, free_channel,
-                latest_gps_week, push_log, write_debug_log);
+                latest_gps_week, push_log_func, write_debug_func);
 
-            // 3. 1 Hz PVT Solver
+            // 1 Hz PVT Solver
             if (snap.epoch_counter_ms - last_pvt_epoch >= 1000) {
                 last_pvt_epoch = snap.epoch_counter_ms;
-                auto pvt_obs = chan_mgr.collect_pvt_observations(snap, write_debug_log);
+                auto pvt_obs = chan_mgr.collect_pvt_observations(snap, write_debug_func);
 
                 if (pvt_obs.size() >= 4) {
                     PvtSolution candidate = PvtSolver::solve(pvt_obs, last_pvt);
@@ -161,9 +174,7 @@ int main() {
                             last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m, clk_bias_ms);
                         write_debug_log(pvt_log);
 
-                        if (first_fix) {
-                            push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
-                        }
+                        if (first_fix) push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
                     } else {
                         consecutive_pvt_rejections++;
                         last_pvt.num_sats = (int)pvt_obs.size();
@@ -171,7 +182,6 @@ int main() {
                             consecutive_pvt_rejections = 0;
                             last_pvt.valid = false;
                             push_log("[!] PVT diverged. Re-aligning bit/frame sync...");
-                            write_debug_log("[!] SELF-HEAL: Resetting bit_sync & frame_sync across all channels");
                             chan_mgr.soft_resync_all();
                         }
                     }
@@ -180,10 +190,9 @@ int main() {
                 }
             }
 
-            // 4. Render Ncurses UI
+            // Ncurses Rendering
             {
                 std::lock_guard<std::mutex> lk(log_mutex);
-                SWV current_ver = Version::get();
                 if (current_page == 2) {
                     display.render_page2(snap.epoch_counter_ms, last_pvt);
                 } else if (current_page == 3) {
@@ -198,17 +207,14 @@ int main() {
                 } else {
                     display.render(snap.epoch_counter_ms, start_mode, search_mgr.get_paradigm(),
                         search_mgr.is_scanning(), latest_gps_week, last_pvt, ui_chans, sys_log,
-                        current_ver, search_mgr.get_search_ms());
+                        ver, search_mgr.get_search_ms());
                 }
             }
 
-            // 5. Dynamic 8-Channel Re-Acquisition
-            // Policy: Channels 6 & 7 reserved for WAAS until 5 GPS satellites are tracked.
-            // Channel 6 is only given to GPS if there are >= 7 GPS satellites available.
+            // --- Zero-Wait Handoff / Dynamic Channel Allocation ---
             auto targets = search_mgr.get_targets();
             if (!search_mgr.is_scanning() && active_channels < NUM_CHANNELS && !targets.empty() && free_channel != -1) {
                 if (g_acquisition_mutex.try_lock()) {
-                    // Count currently active GPS and WAAS satellites
                     int active_gps = 0;
                     int active_waas = 0;
                     for (int c = 0; c < NUM_CHANNELS; c++) {
@@ -242,11 +248,7 @@ int main() {
                         }
                         if (already_tracked) continue;
 
-                        bool is_sbas = (t.prn >= 120);
-
-                        // Route target to suitable channel
-                        if (is_sbas) {
-                            // Check CH 7 first, then CH 6 if GPS count < 7
+                        if (t.prn >= 120) {
                             if (snap.channels[7].state == TrackingState::IDLE) {
                                 assigned_ch = 7;
                                 eligible = true;
@@ -257,7 +259,6 @@ int main() {
                                 break;
                             }
                         } else {
-                            // Standard GPS PRN 1..32: Use channels 0..5 first
                             for (int c = 0; c < 6; c++) {
                                 if (snap.channels[c].state == TrackingState::IDLE) {
                                     assigned_ch = c;
@@ -267,7 +268,6 @@ int main() {
                             }
                             if (eligible) break;
 
-                            // Allow GPS on CH 6 only if we already have 5+ GPS satellites and CH 6 is idle
                             if (active_gps >= 5 && snap.channels[6].state == TrackingState::IDLE) {
                                 assigned_ch = 6;
                                 eligible = true;
@@ -280,7 +280,7 @@ int main() {
                         prn_cooldowns[t.prn] = std::chrono::steady_clock::now();
                         push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
 
-                        std::thread([t, assigned_ch, &acq_eng, &cmd_queue, &push_log]() {
+                        std::thread([t, assigned_ch, &acq_eng, cmd_queue, push_log_func]() {
                             int snap_fd = open("/dev/uio_snap", O_RDWR);
                             if (snap_fd >= 0) {
                                 auto bb = acq_eng.capture_baseband(snap_fd, 2);
@@ -299,9 +299,7 @@ int main() {
                                         .force_reacquire       = true
                                     };
                                     ipc_queue_send(cmd_queue, &cmd, 100);
-                                    push_log("[+] Background add: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
-                                } else {
-                                    push_log("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
+                                    push_log_func("[+] Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
                                 }
                             }
                             g_acquisition_mutex.unlock();
@@ -313,7 +311,7 @@ int main() {
             }
         }
 
-        // 6. Keyboard Input
+        // --- Keyboard Controls ---
         int key = getch();
         if (key == 'q' || key == 'Q') {
             g_running = false;
@@ -334,18 +332,34 @@ int main() {
             (void)ret;
             push_log("[*] DIAGNOSTIC: Triggered 1000-epoch CSV dump on active channels");
         } else if (key == 's' || key == 'S') {
-            search_mgr.trigger_open_sky_scan(push_log, write_debug_log);
+            search_mgr.trigger_open_sky_scan(push_log_func, write_debug_func);
         } else if (key == 'm' || key == 'M') {
             search_mgr.cycle_search_ms();
             push_log("[*] Search Integration Window set to " + std::to_string(search_mgr.get_search_ms()) + " ms");
+        } else if (key == '7') {
+            EepromStorage::getInstance().purge_ephemeris();
+            start_mode = StartMode::WARM;
+            push_log("[*] PURGE LEVEL 1: Ephemeris wiped. Downgrading to WARM start.");
+        } else if (key == '8') {
+            EepromStorage::getInstance().purge_ephemeris();
+            EepromStorage::getInstance().purge_almanac();
+            start_mode = StartMode::MILD;
+            push_log("[*] PURGE LEVEL 2: Almanac & Ephemeris wiped. Downgrading to MILD start.");
+        } else if (key == '9') {
+            EepromStorage::getInstance().purge_ephemeris();
+            EepromStorage::getInstance().purge_almanac();
+            NvramStorage::purge();
+            start_mode = StartMode::COLD;
+            push_log("[*] PURGE LEVEL 3: All data wiped. Downgrading to COLD start.");
         }
 
-        usleep(20000);
+        usleep(15000); // UI Loop delay
     }
 
     display.shutdown();
     ipc_queue_destroy(cmd_queue);
     munmap(ring_buffer, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>));
     close(shm_fd);
+    
     return 0;
 }

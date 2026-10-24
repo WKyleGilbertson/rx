@@ -19,10 +19,11 @@ enum class SearchParadigm {
     ALMANAC_TARGETED    // Directed Doppler/elevation prediction from valid Almanac
 };
 
-enum class StartMode {
-    COLD_START,
-    WARM_START,
-    HOT_START
+enum class StartMode : uint8_t {
+    COLD = 1, // No apriori position/time, no Almanac, no Ephemeris
+    MILD = 2, // Valid NVRAM position & time seed only
+    WARM = 3, // Valid NVRAM position/time + EEPROM Almanac
+    HOT  = 4  // Valid NVRAM position/time + Almanac + unexpired Ephemeris
 };
 
 class SystemUtils {

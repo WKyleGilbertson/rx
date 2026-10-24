@@ -22,7 +22,8 @@ C_LIB_OBJ  = osal_linux.o l1ifutil.o g2init.o
 NAV_SRC = rxsh.cpp AcqEng.cpp NavDecoder.cpp
 NAV_HDR = NavTypes.hpp SearchManager.hpp ChannelManager.hpp NcursesDisplay.hpp \
           PvtSolver.hpp ConstellationManager.hpp AcqEng.h NavDecoder.h \
-          Ephemeris.h tracking_ipc.h NvramStorage.h EepromStorage.h
+          Ephemeris.h tracking_ipc.h NvramStorage.h EepromStorage.hpp \
+					StartupManager.hpp
 
 # 2. Tracking Manager Daemon (100% Pure C)
 DAEMON_SRC = l1iftrkd.c trkchan.c $(C_LIB_SRC)
