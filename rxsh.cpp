@@ -38,45 +38,60 @@ static std::atomic<bool> g_running(true);
 static std::mutex g_acquisition_mutex;
 void sigint_handler(int) { g_running = false; }
 
-void write_debug_log(const std::string& msg) {
-    static std::ofstream debug_file("nav_debug.log", std::ios::app);
+// Prints timestamped line to stdout (which is redirected to nav_debug.log)
+void write_debug_log(const std::string& message) {
+    static std::ofstream log_file("nav_debug.log", std::ios_base::out | std::ios_base::app);
     static std::mutex log_mtx;
-    
     std::lock_guard<std::mutex> lock(log_mtx);
-    if (!debug_file.is_open()) {
-        debug_file.open("nav_debug.log", std::ios::app);
+    if (log_file.is_open()) {
+        auto now = std::chrono::system_clock::now();
+        auto in_time_t = std::chrono::system_clock::to_time_t(now);
+        
+        // Preserve table alignment for divider/row lines
+        if (!message.empty() && (message[0] == '-' || message.find('|') != std::string::npos)) {
+            log_file << message << "\n";
+        } else {
+            log_file << "[" << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S") << "] " 
+                     << message << "\n";
+        }
+        log_file.flush();
     }
-    
-    auto now = std::chrono::system_clock::now();
-    std::time_t tt = std::chrono::system_clock::to_time_t(now);
-    char time_str[32];
-    std::strftime(time_str, sizeof(time_str), "%Y-%m-%d %H:%M:%S", std::localtime(&tt));
-    
-    // Check if the message is a formatted table row or divider to preserve column alignment
-    if (!msg.empty() && (msg[0] == '-' || msg.find('|') != std::string::npos)) {
-        debug_file << msg << "\n";
-    } else {
-        debug_file << "[" << time_str << "] " << msg << "\n";
-    }
-    
-    debug_file.flush(); // Critical: flush buffer to disk immediately
 }
 
-int main() {
+int main(int argc, char* argv[]) {
     std::signal(SIGINT, sigint_handler);
+    std::signal(SIGHUP, SIG_IGN);
+    std::signal(SIGPIPE, SIG_IGN);
 
-    // Attach to existing L1IFTrkd shared memory (DO NOT shm_unlink while daemon is running!)
     int shm_fd = shm_open("/l1if_telemetry", O_RDWR, 0666);
     if (shm_fd < 0) {
         std::cerr << "[-] Failed to open /dev/shm/l1if_telemetry. Is L1IFTrkd running?\n";
         return 1;
     }
     auto* ring_buffer = (SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>*)
-        mmap(0, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>),
+        mmap(0, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>), 
              PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
 
     ipc_queue_t* cmd_queue = ipc_queue_create(sizeof(ChannelControlCommand), 10);
     if (!cmd_queue) return 1;
+
+    // --- NON-BLOCKING BIDIRECTIONAL UDP TRANSCEIVER ---
+    int udp_sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (udp_sock >= 0) {
+        int broadcast = 1;
+        setsockopt(udp_sock, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast));
+        fcntl(udp_sock, F_SETFL, O_NONBLOCK);
+
+        sockaddr_in rx_addr{};
+        rx_addr.sin_family = AF_INET;
+        rx_addr.sin_addr.s_addr = INADDR_ANY;
+        rx_addr.sin_port = htons(9998);
+        bind(udp_sock, (struct sockaddr*)&rx_addr, sizeof(rx_addr));
+    }
+    sockaddr_in tx_addr{};
+    tx_addr.sin_family = AF_INET;
+    tx_addr.sin_port = htons(9999);
+    inet_pton(AF_INET, "255.255.255.255", &tx_addr.sin_addr);
 
     NcursesDisplay display;
     if (!display.init()) {
@@ -85,7 +100,6 @@ int main() {
     }
     int current_page = 1;
 
-    // Redirect stdout/stderr to nav_debug.log
     FILE* log_fp1 = freopen("nav_debug.log", "a", stdout);
     FILE* log_fp2 = freopen("nav_debug.log", "a", stderr);
     (void)log_fp1; (void)log_fp2;
@@ -100,24 +114,24 @@ int main() {
         sys_log.push_back(msg);
     };
 
-    // --- Inject and log version info immediately ---
     SWV ver = Version::get();
-    std::string ver_msg = "[+] Started " + std::string(ver.Name) + 
-                            " v" + std::to_string(ver.Major) + "." + 
-                            std::to_string(ver.Minor) + "." + 
-                            std::to_string(ver.Patch) + 
-                            " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]";
-    push_log(ver_msg);
+    push_log("[+] Started " + std::string(ver.Name) + 
+             " v" + std::to_string(ver.Major) + "." + 
+             std::to_string(ver.Minor) + "." + std::to_string(ver.Patch) + 
+             " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]");
 
     SearchManager search_mgr;
     ChannelManager chan_mgr;
     AcquisitionEngine acq_eng;
 
+    std::set<uint8_t> masked_prns;
+    std::map<uint8_t, std::chrono::steady_clock::time_point> prn_cooldowns;
+    size_t next_target_idx = 0;
+
     TrackingEpochSnapshot snap = {};
-    // Flush any stale overnight backlog from the ring buffer before starting
     chan_mgr.sync_on_startup(ring_buffer, snap);
 
-    // --- Evaluate Startup State (COLD, MILD, WARM, HOT) ---
+    // Evaluate Startup State (COLD, MILD, WARM, HOT)
     StartupContext boot_ctx = StartupManager::initialize([&](const std::string& m) {
         push_log(m);
         write_debug_log(m);
@@ -128,10 +142,6 @@ int main() {
     PvtSolution last_pvt = boot_ctx.initial_pvt_seed;
     uint64_t last_pvt_epoch = 0;
     int consecutive_pvt_rejections = 0;
-
-    std::set<uint8_t> masked_prns;
-    std::map<uint8_t, std::chrono::steady_clock::time_point> prn_cooldowns;
-    size_t next_target_idx = 0;
 
     std::function<void(const std::string&)> push_log_func = push_log;
     std::function<void(const std::string&)> write_debug_func = write_debug_log;
@@ -154,7 +164,7 @@ int main() {
                 snap, masked_prns, prn_cooldowns, cmd_queue, active_channels, free_channel,
                 latest_gps_week, push_log_func, write_debug_func);
 
-            // 1 Hz PVT Solver
+            // 1 Hz PVT Solver & NVRAM Auto-save
             if (snap.epoch_counter_ms - last_pvt_epoch >= 1000) {
                 last_pvt_epoch = snap.epoch_counter_ms;
                 auto pvt_obs = chan_mgr.collect_pvt_observations(snap, write_debug_func);
@@ -175,6 +185,16 @@ int main() {
                         write_debug_log(pvt_log);
 
                         if (first_fix) push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
+
+                        // Auto-save good fix to NVRAM
+                        HotStartNavState nvs = {};
+                        nvs.magic = 0x484F5453;
+                        nvs.last_lat_deg = last_pvt.lat_deg;
+                        nvs.last_lon_deg = last_pvt.lon_deg;
+                        nvs.last_alt_m   = (float)last_pvt.alt_m;
+                        nvs.rtc_unix_sec = (uint32_t)std::time(nullptr);
+                        NvramStorage::save(nvs);
+
                     } else {
                         consecutive_pvt_rejections++;
                         last_pvt.num_sats = (int)pvt_obs.size();
@@ -203,7 +223,8 @@ int main() {
                             else active_waas++;
                         }
                     }
-                    display.render_page3(search_mgr.get_targets(), ui_chans, active_gps, active_waas);
+                    double current_tow = (latest_gps_week > 0 && last_pvt.valid) ? last_pvt.rx_tow_sec : 0.0;
+                    display.render_page3(search_mgr.get_targets(), ui_chans, active_gps, active_waas, last_pvt, current_tow);
                 } else {
                     display.render(snap.epoch_counter_ms, start_mode, search_mgr.get_paradigm(),
                         search_mgr.is_scanning(), latest_gps_week, last_pvt, ui_chans, sys_log,
@@ -211,7 +232,7 @@ int main() {
                 }
             }
 
-            // --- Zero-Wait Handoff / Dynamic Channel Allocation ---
+            // 5. Dynamic 8-Channel Re-Acquisition
             auto targets = search_mgr.get_targets();
             if (!search_mgr.is_scanning() && active_channels < NUM_CHANNELS && !targets.empty() && free_channel != -1) {
                 if (g_acquisition_mutex.try_lock()) {
@@ -236,7 +257,7 @@ int main() {
                         if (prn_cooldowns.count(t.prn)) {
                             auto el = std::chrono::duration_cast<std::chrono::seconds>(
                                 std::chrono::steady_clock::now() - prn_cooldowns[t.prn]).count();
-                            if (el < 180) continue;
+                            if (el < 180) continue; 
                         }
 
                         bool already_tracked = false;
@@ -300,6 +321,8 @@ int main() {
                                     };
                                     ipc_queue_send(cmd_queue, &cmd, 100);
                                     push_log_func("[+] Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+                                } else {
+                                    push_log_func("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
                                 }
                             }
                             g_acquisition_mutex.unlock();
@@ -311,7 +334,7 @@ int main() {
             }
         }
 
-        // --- Keyboard Controls ---
+        // --- KEY COMMAND DISPATCH ---
         int key = getch();
         if (key == 'q' || key == 'Q') {
             g_running = false;
@@ -353,10 +376,11 @@ int main() {
             push_log("[*] PURGE LEVEL 3: All data wiped. Downgrading to COLD start.");
         }
 
-        usleep(15000); // UI Loop delay
+        usleep(20000); // 50 Hz UI/RingBuffer poll
     }
 
     display.shutdown();
+    if (udp_sock >= 0) close(udp_sock);
     ipc_queue_destroy(cmd_queue);
     munmap(ring_buffer, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>));
     close(shm_fd);

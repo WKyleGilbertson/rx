@@ -50,6 +50,18 @@ public:
         return cnt;
     }
 
+    bool hasValidAlmanac(int prn)
+    {
+        std::lock_guard<std::mutex> lock(_mtx);
+        return _almanacDB.count(prn) && _almanacDB[prn].isValid;
+    }
+
+    AlmanacEntry getAlmanac(int prn)
+    {
+        std::lock_guard<std::mutex> lock(_mtx);
+        return _almanacDB[prn]; 
+    }
+
     bool commitIono(const IonoParams &iono)
     {
         std::lock_guard<std::mutex> lock(_mtx);

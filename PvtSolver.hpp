@@ -173,6 +173,54 @@ public:
         return true;
     }
 
+    static bool compute_az_el(int prn, const PvtSolution& pvt, double t_tx, double& az, double& el) {
+        if (!pvt.valid || prn > 32) return false; // Restrict to GPS for now
+        
+        auto& cm = ConstellationManager::getInstance();
+        double sv_x = 0, sv_y = 0, sv_z = 0, clk = 0;
+        
+        if (cm.hasValidEphemeris(prn)) {
+            compute_sat_pos_clock(cm.getEphemeris(prn), t_tx, sv_x, sv_y, sv_z, clk);
+        } else if (cm.hasValidAlmanac(prn)) {
+            AlmanacEntry alm = cm.getAlmanac(prn);
+            Ephemeris e_alm = {};
+            e_alm.sqrta = alm.sqrta;
+            e_alm.ecc = alm.ecc;
+            e_alm.i0 = alm.i0;
+            e_alm.omega0 = alm.omega0;
+            e_alm.omega = alm.omega;
+            e_alm.m0 = alm.m0;
+            e_alm.omegaDot = alm.omegaDot;
+            e_alm.toe = alm.toa;
+            e_alm.toc = alm.toa;
+            compute_sat_pos_clock(e_alm, t_tx, sv_x, sv_y, sv_z, clk);
+        } else {
+            return false; // No orbit data in EEPROM
+        }
+        
+        // ECEF vector from Receiver to Satellite
+        double dx = sv_x - pvt.x_ecef;
+        double dy = sv_y - pvt.y_ecef;
+        double dz = sv_z - pvt.z_ecef;
+
+        // Convert LLA to Radians
+        double phi = pvt.lat_deg * M_PI / 180.0;
+        double lam = pvt.lon_deg * M_PI / 180.0;
+        double sin_phi = std::sin(phi), cos_phi = std::cos(phi);
+        double sin_lam = std::sin(lam), cos_lam = std::cos(lam);
+
+        // Rotate into local East-North-Up (ENU) frame
+        double e = -sin_lam * dx + cos_lam * dy;
+        double n = -sin_phi * cos_lam * dx - sin_phi * sin_lam * dy + cos_phi * dz;
+        double u =  cos_phi * cos_lam * dx + cos_phi * sin_lam * dy + sin_phi * dz;
+
+        az = std::atan2(e, n) * 180.0 / M_PI;
+        if (az < 0.0) az += 360.0;
+        el = std::asin(u / std::sqrt(e*e + n*n + u*u)) * 180.0 / M_PI;
+        
+        return true;
+    }
+
     static PvtSolution solve(const std::vector<SatObservation>& obs, const PvtSolution& last_fix = PvtSolution()) {
         PvtSolution sol;
         sol.num_sats = (int)obs.size();

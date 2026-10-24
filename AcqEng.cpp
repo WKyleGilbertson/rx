@@ -154,30 +154,12 @@ std::vector<ComplexSample> AcquisitionEngine::get_prn_spectrum(int prn) {
     prn_spectrum_cache_[prn] = spectrum;
     return spectrum;
 }
-/*
-std::vector<ComplexSample> AcquisitionEngine::load_prn_spectrum(int prn) {
-    std::vector<ComplexSample> spectrum(ReceiverConfig::PCS_FFT_SIZE);
-    char prn_file[128];
-    snprintf(prn_file, sizeof(prn_file), "/usr/local/l1if/CAspec/PRN%03d_16384.bin", prn);
-    FILE *fp = fopen(prn_file, "rb");
-    if (!fp) {
-        snprintf(prn_file, sizeof(prn_file), "CAspec/PRN%03d_16384.bin", prn);
-        fp = fopen(prn_file, "rb");
-    }
-    if (fp) {
-        size_t r = fread(spectrum.data(), sizeof(ComplexSample), ReceiverConfig::PCS_FFT_SIZE, fp);
-        (void)r;
-        fclose(fp);
-    }
-    return spectrum;
-} */
 
 AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int max_bin, const std::vector<ComplexSample>& baseband, int ms_to_process) {
     AcquisitionResult res = {false, prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
     if (map_base == MAP_FAILED) return res;
 
     std::vector<ComplexSample> prn_fft = get_prn_spectrum(prn);
-    //std::vector<ComplexSample> prn_fft = load_prn_spectrum(prn);
     if (prn_fft[0].i == 0 && prn_fft[0].q == 0) return res;
     flock(uio_fd, LOCK_EX);
 

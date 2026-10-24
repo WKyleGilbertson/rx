@@ -188,21 +188,22 @@ public:
         refresh();
     }
 
-    void render_page3(const std::vector<SeedTarget>& targets, 
+   void render_page3(const std::vector<SeedTarget>& targets, 
                       const std::array<ChannelUiSnapshot, NUM_CHANNELS>& chans,
-                      int active_gps, int active_waas) 
+                      int active_gps, int active_waas,
+                      const PvtSolution& pvt, double tow_sec) 
     {
-        erase(); // Safe, non-flickering virtual buffer wipe when explicitly switching to Page 3
-
+        erase(); 
         attron(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
         mvprintw(1, 2, "=== rxsh | Constellation Sky Map & Acquisition State ===");
         attroff(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
 
         mvprintw(3, 2, "Tracking: %d GPS | %d WAAS", active_gps, active_waas);
         
-        mvprintw(5, 2, "PRN |   Type   | SNR (dB) | Doppler (Hz) | Acq Status");
-        mvprintw(6, 2, "----+----------+----------+--------------+--------------------");
+        mvprintw(5, 2, "PRN | Type     | SNR   | Dop (Hz)|  Az  |  El  | A | E | Acq Status");
+        mvprintw(6, 2, "----+----------+-------+---------+------+------+---+---+------------------");
 
+        auto& cm = ConstellationManager::getInstance();
         int row = 7;
         for (const auto& t : targets) {
             if (row > 20) break;
@@ -213,15 +214,33 @@ public:
 
             for (const auto& ch : chans) {
                 if (ch.state_str != "IDLE  " && ch.prn == t.prn) {
-                    status = "TRACKING CH " + std::to_string(ch.ch_idx);
+                    status = "TRACK CH " + std::to_string(ch.ch_idx);
                     color = ch.eph_locked ? PAIR_VALID_GREEN : PAIR_NEUTRAL;
                     break;
                 }
             }
 
+            char az_str[8] = "---";
+            char el_str[8] = "---";
+            
+            if (pvt.valid && t.prn <= 32) {
+                double az, el;
+                // Predict Az/El using EEPROM Almanac or Ephemeris
+                if (PvtSolver::compute_az_el(t.prn, pvt, tow_sec, az, el)) {
+                    snprintf(az_str, sizeof(az_str), "%3.0f", az);
+                    snprintf(el_str, sizeof(el_str), "%3.0f", el);
+                }
+            }
+
+            bool has_alm = cm.hasValidAlmanac(t.prn);
+            bool has_eph = cm.hasValidEphemeris(t.prn);
+
             attron(COLOR_PAIR(color));
-            mvprintw(row++, 2, "%3d | %s |  %6.2f  |  %9.1f   | %s", 
-                     t.prn, type.c_str(), t.snr, t.doppler_hz, status.c_str());
+            mvprintw(row++, 2, "%3d | %s | %5.1f | %7.1f | %4s | %4s | %c | %c | %s", 
+                     t.prn, type.c_str(), t.snr, t.doppler_hz, 
+                     az_str, el_str, 
+                     has_alm ? 'Y' : 'N', has_eph ? 'Y' : 'N', 
+                     status.c_str());
             attroff(COLOR_PAIR(color));
         }
 
