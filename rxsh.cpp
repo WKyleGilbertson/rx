@@ -156,8 +156,8 @@ int main() {
                         char pvt_log[160];
                         double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
                         snprintf(pvt_log, sizeof(pvt_log),
-                            "PVT 3D FIX (%d SVs, PDOP %.2f): Lat %.6f, Lon %.6f, Alt %.1f m | ClkBias: %+.4f ms",
-                            last_pvt.num_sats, last_pvt.pdop,
+                            "PVT 3D FIX (%d SVs [%d WAAS], PDOP %.2f): Lat %.6f, Lon %.6f, Alt %.1f m | ClkBias: %+.4f ms",
+                            last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
                             last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m, clk_bias_ms);
                         write_debug_log(pvt_log);
 

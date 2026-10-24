@@ -400,19 +400,18 @@ public:
                 if (is_sbas) {
                     if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris()) {
                         double bit_tx = waas_decoders_[c]->get_current_bit_tx_time_sec();
-                        // If WAAS has not received a standalone TOW, seed it from GPS reference TOW
                         if (bit_tx <= 0.0 && ref_gps_tow > 1000.0) {
-                            // WAAS GEO transit time is ~56 ms longer than MEO GPS (~126ms vs ~70ms)
                             bit_tx = ref_gps_tow - 0.056;
                         }
 
                         if (bit_tx > 0.0) {
                             double sub_ms = (double)ch.epoch_idx / 16368.0;
-                            double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
+                            double tx_sec = bit_tx - (sub_ms * 0.001);
 
                             SatObservation so;
                             so.prn = ch.prn;
                             so.tx_time_sec = tx_sec;
+                            so.sub_ms = sub_ms;
                             so.doppler_hz = ema_doppler_[c];
                             so.cn0_dbhz = ch.c_n0_db_hz;
                             so.is_sbas = true;
@@ -441,6 +440,7 @@ public:
                         SatObservation so;
                         so.prn = ch.prn;
                         so.tx_time_sec = tx_sec;
+                        so.sub_ms = sub_ms;
                         so.doppler_hz = ema_doppler_[c];
                         so.cn0_dbhz = ch.c_n0_db_hz;
                         so.is_sbas = false;
@@ -473,20 +473,19 @@ public:
             for (auto o : pvt_obs) {
                 double diff = std::fabs(o.tx_time_sec - median_tx);
                 double sf_diff = std::fabs(diff - 6.0);
-                // GEO transit time is ~126ms vs ~70ms for MEO GPS (~56ms delta)
                 double geo_diff = std::fabs(diff - 0.056);
 
-                if (diff < 0.018) {
+                if (!o.is_sbas && diff < 0.018) {
                     filtered.push_back(o); // Standard MEO GPS observation
-                } else if (o.is_sbas && geo_diff < 0.030) {
-                    filtered.push_back(o); // Valid WAAS GEO observation using geo_diff!
+                } else if (o.is_sbas && geo_diff < 0.040) {
+                    filtered.push_back(o); // Valid WAAS GEO observation
                 } else if (sf_diff < 0.018 && !o.is_sbas) {
                     if (o.tx_time_sec > median_tx) {
                         o.tx_time_sec -= 6.0;
                     } else {
                         o.tx_time_sec += 6.0;
                     }
-                    filtered.push_back(o); // Sub-millisecond ambiguous GPS wrap corrected
+                    filtered.push_back(o); // Subframe wrap corrected
                 } else {
                     debug_log_cb("[!] Outlier satellite dropped: PRN " +
                                  std::to_string(o.prn) + " (tx=" + std::to_string(o.tx_time_sec) +
@@ -508,7 +507,8 @@ public:
     void soft_resync_all() {
         std::lock_guard<std::mutex> lk(mtx_);
         for (int c = 0; c < NUM_CHANNELS; c++) {
-            if (decoders_[c] && decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.80f) continue;
+            // Keep WAAS Viterbi decoders locked if healthy; re-verify GPS bit/frame sync
+            // (NavDecoder::reset_sync() preserves _ephemeris so EPH-LK is not lost!)
             if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.80f) continue;
             soft_resync_channel_locked(c);
         }
