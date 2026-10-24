@@ -2,6 +2,7 @@
 #include <vector>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include "l1ifutil.h"
 
 struct AcquisitionResult {
@@ -31,5 +32,7 @@ private:
     volatile uint32_t *data_in;
     volatile uint32_t *data_out;
 
-    std::vector<ComplexSample> load_prn_spectrum(int prn);
+    std::unordered_map<int, std::vector<ComplexSample>> prn_spectrum_cache_;
+    std::vector<ComplexSample> get_prn_spectrum(int prn);
+//    std::vector<ComplexSample> load_prn_spectrum(int prn);
 };

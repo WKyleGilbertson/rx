@@ -116,6 +116,45 @@ std::vector<ComplexSample> AcquisitionEngine::capture_baseband(int snap_fd, int 
     return baseband;
 }
 
+std::vector<ComplexSample> AcquisitionEngine::get_prn_spectrum(int prn) {
+    auto it = prn_spectrum_cache_.find(prn);
+    if (it != prn_spectrum_cache_.end()) {
+        return it->second;
+    }
+
+    g2init_t ca_ctx;
+    g2init(&ca_ctx, (uint8_t)prn);
+
+    std::vector<ComplexSample> spectrum(ReceiverConfig::PCS_FFT_SIZE);
+
+    *ctrl_reg = 0x03; // Reset FFT
+    *ctrl_reg = 0x01; // Forward FFT mode
+
+    for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
+        int16_t chip_val = 0;
+        if (i < ReceiverConfig::SAMPLES_PER_MS) {
+            int chip_idx = i / ReceiverConfig::SAMPLES_PER_CHIP; // i / 16
+            // Scale the +1/-1 chips to match previous offline scaling amplitude
+            chip_val = (int16_t)(ca_ctx.CODE[chip_idx] * 2048);
+        }
+        *data_in = ((uint32_t)0 << 16) | (uint16_t)chip_val;
+    }
+
+    wait_fft_complete(ctrl_reg);
+
+    for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
+        uint32_t out_val = *data_out;
+        int16_t re = (int16_t)(out_val & 0xFFFF);
+        int16_t im = (int16_t)((out_val >> 16) & 0xFFFF);
+        
+        spectrum[i].i = re;
+        spectrum[i].q = -im; // Store complex conjugate for correlation
+    }
+
+    prn_spectrum_cache_[prn] = spectrum;
+    return spectrum;
+}
+/*
 std::vector<ComplexSample> AcquisitionEngine::load_prn_spectrum(int prn) {
     std::vector<ComplexSample> spectrum(ReceiverConfig::PCS_FFT_SIZE);
     char prn_file[128];
@@ -131,13 +170,14 @@ std::vector<ComplexSample> AcquisitionEngine::load_prn_spectrum(int prn) {
         fclose(fp);
     }
     return spectrum;
-}
+} */
 
 AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int max_bin, const std::vector<ComplexSample>& baseband, int ms_to_process) {
     AcquisitionResult res = {false, prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
     if (map_base == MAP_FAILED) return res;
 
-    std::vector<ComplexSample> prn_fft = load_prn_spectrum(prn);
+    std::vector<ComplexSample> prn_fft = get_prn_spectrum(prn);
+    //std::vector<ComplexSample> prn_fft = load_prn_spectrum(prn);
     if (prn_fft[0].i == 0 && prn_fft[0].q == 0) return res;
     flock(uio_fd, LOCK_EX);
 
