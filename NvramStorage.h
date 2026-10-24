@@ -50,7 +50,6 @@ public:
     static bool purge() {
         HotStartNavState empty_state = {};
         empty_state.magic = 0x00000000;
-        empty_state.nav_state = static_cast<uint32_t>(StartMode::COLD);
         std::string path = find_nvram_path();
         int fd = open(path.c_str(), O_WRONLY | O_TRUNC);
         if (fd < 0) return false;
