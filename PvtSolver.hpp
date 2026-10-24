@@ -7,8 +7,8 @@
 
 struct SatObservation {
     int prn;
-    double tx_time_sec;
-    double sub_ms;        // Fractional millisecond code phase [0..1) from hardware epoch_idx
+    double tx_time_sec;   
+    double sub_ms;
     double doppler_hz;
     double cn0_dbhz;
     bool is_sbas;
@@ -105,21 +105,10 @@ public:
     static void compute_waas_pos_clock(const WaasEphemeris& e, double t_tx, 
                                        double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec) 
     {
-        // Reconcile WAAS Time-of-Day (0..86400s) to GPS Time-of-Week
-        double sec_in_day = std::fmod(t_tx, 86400.0);
-        if (sec_in_day < 0.0) sec_in_day += 86400.0;
-        double day_start_tow = t_tx - sec_in_day;
-        double toa_tow = day_start_tow + (double)e.toa;
-
-        double dt = t_tx - toa_tow;
-        if (dt > 43200.0) dt -= 86400.0;
-        if (dt < -43200.0) dt += 86400.0;
-
-        // DO-229D Section A.4.4.10.1 GEO orbit propagation
+        double dt = t_tx - e.toa;
         sv_x = e.x + e.vx * dt;
         sv_y = e.y + e.vy * dt;
         sv_z = e.z + e.vz * dt;
-
         sv_clk_sec = e.af0 + e.af1 * dt;
     }
 
@@ -139,6 +128,29 @@ public:
             lat = std::atan2(z, p * (1.0 - WGS84_E2 * (N / (N + alt_m))));
         }
         lat_deg = lat * (180.0 / M_PI);
+    }
+
+    static void compute_az_el(double sv_x, double sv_y, double sv_z,
+                              double rx_x, double rx_y, double rx_z,
+                              double lat_deg, double lon_deg,
+                              double& az_deg, double& el_deg) 
+    {
+        double dx = sv_x - rx_x;
+        double dy = sv_y - rx_y;
+        double dz = sv_z - rx_z;
+
+        double phi = lat_deg * M_PI / 180.0;
+        double lam = lon_deg * M_PI / 180.0;
+        double sin_phi = std::sin(phi), cos_phi = std::cos(phi);
+        double sin_lam = std::sin(lam), cos_lam = std::cos(lam);
+
+        double e = -sin_lam * dx + cos_lam * dy;
+        double n = -sin_phi * cos_lam * dx - sin_phi * sin_lam * dy + cos_phi * dz;
+        double u =  cos_phi * cos_lam * dx + cos_phi * sin_lam * dy + sin_phi * dz;
+
+        az_deg = std::atan2(e, n) * 180.0 / M_PI;
+        if (az_deg < 0.0) az_deg += 360.0;
+        el_deg = std::asin(u / std::sqrt(e*e + n*n + u*u)) * 180.0 / M_PI;
     }
 
     static bool solve_4x4(double A[4][4], double b[4], double x[4]) {
@@ -173,74 +185,19 @@ public:
         return true;
     }
 
-    static bool compute_az_el(int prn, const PvtSolution& pvt, double t_tx, double& az, double& el) {
-        if (!pvt.valid || prn > 32) return false; // Restrict to GPS for now
-        
-        auto& cm = ConstellationManager::getInstance();
-        double sv_x = 0, sv_y = 0, sv_z = 0, clk = 0;
-        
-        if (cm.hasValidEphemeris(prn)) {
-            compute_sat_pos_clock(cm.getEphemeris(prn), t_tx, sv_x, sv_y, sv_z, clk);
-        } else if (cm.hasValidAlmanac(prn)) {
-            AlmanacEntry alm = cm.getAlmanac(prn);
-            Ephemeris e_alm = {};
-            e_alm.sqrta = alm.sqrta;
-            e_alm.ecc = alm.ecc;
-            e_alm.i0 = alm.i0;
-            e_alm.omega0 = alm.omega0;
-            e_alm.omega = alm.omega;
-            e_alm.m0 = alm.m0;
-            e_alm.omegaDot = alm.omegaDot;
-            e_alm.toe = alm.toa;
-            e_alm.toc = alm.toa;
-            compute_sat_pos_clock(e_alm, t_tx, sv_x, sv_y, sv_z, clk);
-        } else {
-            return false; // No orbit data in EEPROM
-        }
-        
-        // ECEF vector from Receiver to Satellite
-        double dx = sv_x - pvt.x_ecef;
-        double dy = sv_y - pvt.y_ecef;
-        double dz = sv_z - pvt.z_ecef;
-
-        // Convert LLA to Radians
-        double phi = pvt.lat_deg * M_PI / 180.0;
-        double lam = pvt.lon_deg * M_PI / 180.0;
-        double sin_phi = std::sin(phi), cos_phi = std::cos(phi);
-        double sin_lam = std::sin(lam), cos_lam = std::cos(lam);
-
-        // Rotate into local East-North-Up (ENU) frame
-        double e = -sin_lam * dx + cos_lam * dy;
-        double n = -sin_phi * cos_lam * dx - sin_phi * sin_lam * dy + cos_phi * dz;
-        double u =  cos_phi * cos_lam * dx + cos_phi * sin_lam * dy + sin_phi * dz;
-
-        az = std::atan2(e, n) * 180.0 / M_PI;
-        if (az < 0.0) az += 360.0;
-        el = std::asin(u / std::sqrt(e*e + n*n + u*u)) * 180.0 / M_PI;
-        
-        return true;
-    }
-
     static PvtSolution solve(const std::vector<SatObservation>& obs, const PvtSolution& last_fix = PvtSolution()) {
         PvtSolution sol;
         sol.num_sats = (int)obs.size();
         if (obs.size() < 4) return sol;
 
-        // Compute median transmit time from MEO GPS observations
-        std::vector<double> gps_tx_list;
-        for (const auto& o : obs) {
-            if (!o.is_sbas) gps_tx_list.push_back(o.tx_time_sec);
-        }
-        if (gps_tx_list.empty()) return sol;
-        std::sort(gps_tx_list.begin(), gps_tx_list.end());
-        double med_tx = gps_tx_list[gps_tx_list.size() / 2];
+        std::vector<double> tx_list;
+        for (const auto& o : obs) tx_list.push_back(o.tx_time_sec);
+        std::sort(tx_list.begin(), tx_list.end());
+        double med_tx = tx_list[tx_list.size() / 2];
 
-        // Allow both MEO GPS (within 18ms of med_tx) AND WAAS GEO observations
         std::vector<SatObservation> coarse_obs;
         for (const auto& o : obs) {
-            if (!o.is_sbas && std::fabs(o.tx_time_sec - med_tx) < 0.018) {
-                coarse_obs.push_back(o);
-            } else if (o.is_sbas) {
+            if (std::fabs(o.tx_time_sec - med_tx) < 0.018) {
                 coarse_obs.push_back(o);
             }
         }
@@ -254,57 +211,28 @@ public:
         const size_t M_coarse = coarse_obs.size();
         std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_clk(M_coarse), c_rx_gps(M_coarse);
 
-        // Pass 1: Evaluate MEO GPS satellites first to establish med_rx_gps
-        std::vector<double> gps_rx_times;
-        for (size_t i = 0; i < M_coarse; ++i) {
-            if (!coarse_obs[i].is_sbas) {
-                compute_sat_pos_clock(coarse_obs[i].eph, coarse_obs[i].tx_time_sec,
-                                      c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
-
-                double dx0 = c_svx[i] - xu, dy0 = c_svy[i] - yu, dz0 = c_svz[i] - zu;
-                double r0  = std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0);
-                double theta = OMEGA_E_DOT * (r0 / C_MPS);
-                double x_rot =  c_svx[i] * std::cos(theta) + c_svy[i] * std::sin(theta);
-                double y_rot = -c_svx[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
-                double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (c_svz[i] - zu)*(c_svz[i] - zu));
-
-                c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + (rho / C_MPS);
-                gps_rx_times.push_back(c_rx_gps[i]);
-            }
-        }
-
-        if (gps_rx_times.empty()) return sol;
-        std::sort(gps_rx_times.begin(), gps_rx_times.end());
-        double med_rx_gps = gps_rx_times[gps_rx_times.size() / 2];
-
-        // Pass 2: Evaluate WAAS GEO satellites and resolve their exact 1ms C/A epoch rollover
-        // while preserving the hardware correlator's sub-millisecond code phase (sub_ms)!
         for (size_t i = 0; i < M_coarse; ++i) {
             if (coarse_obs[i].is_sbas) {
-                compute_waas_pos_clock(coarse_obs[i].waas_eph, med_rx_gps - 0.126,
-                                       c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
-
-                double dx0 = c_svx[i] - xu, dy0 = c_svy[i] - yu, dz0 = c_svz[i] - zu;
-                double r0  = std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0);
-                double theta = OMEGA_E_DOT * (r0 / C_MPS);
-                double x_rot =  c_svx[i] * std::cos(theta) + c_svy[i] * std::sin(theta);
-                double y_rot = -c_svx[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
-                double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (c_svz[i] - zu)*(c_svz[i] - zu));
-
-                // Expected transmit time based on receiver GPS time, GEO geometric range, and WAAS clock
-                double expected_tx = med_rx_gps - (rho / C_MPS) + c_clk[i];
-
-                // Resolve exact 1ms C/A rollover integer N_ms and combine with live hardware sub_ms!
-                double n_ms = std::round(expected_tx * 1000.0 + coarse_obs[i].sub_ms);
-                coarse_obs[i].tx_time_sec = (n_ms - coarse_obs[i].sub_ms) * 0.001;
-
-                // Re-evaluate WAAS position & clock at exact resolved transmit time
                 compute_waas_pos_clock(coarse_obs[i].waas_eph, coarse_obs[i].tx_time_sec,
                                        c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
-
-                c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + (rho / C_MPS);
+            } else {
+                compute_sat_pos_clock(coarse_obs[i].eph, coarse_obs[i].tx_time_sec,
+                                      c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
             }
+
+            double dx0 = c_svx[i] - xu, dy0 = c_svy[i] - yu, dz0 = c_svz[i] - zu;
+            double r0  = std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0);
+            double theta = OMEGA_E_DOT * (r0 / C_MPS);
+            double x_rot =  c_svx[i] * std::cos(theta) + c_svy[i] * std::sin(theta);
+            double y_rot = -c_svx[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
+            double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (c_svz[i] - zu)*(c_svz[i] - zu));
+
+            c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + (rho / C_MPS);
         }
+
+        std::vector<double> sorted_rx = c_rx_gps;
+        std::sort(sorted_rx.begin(), sorted_rx.end());
+        double med_rx_gps = sorted_rx[sorted_rx.size() / 2];
 
         double t_rx_nom = 0.0;
         if (last_fix.valid && last_fix.rx_tow_sec > 0.0) {
@@ -314,9 +242,9 @@ public:
             t_rx_nom = last_fix.rx_tow_sec + dt_hw_ms;
             if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
         } else {
-            double max_tx = med_tx;
+            double max_tx = coarse_obs[0].tx_time_sec;
             for (const auto& o : coarse_obs) {
-                if (!o.is_sbas && o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
+                if (o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
             }
             t_rx_nom = max_tx + 0.075;
         }
@@ -344,6 +272,9 @@ public:
         for (int iter = 0; iter < 10; ++iter) {
             double HT_H[4][4] = {{0}};
             double HT_dy[4]   = {0};
+            
+            double cur_lat, cur_lon, cur_alt;
+            ecef_to_lla(xu, yu, zu, cur_lat, cur_lon, cur_alt);
 
             for (size_t i = 0; i < N; ++i) {
                 double dx0 = sv_x[i] - xu;
@@ -354,7 +285,7 @@ public:
 
                 double theta = OMEGA_E_DOT * tau;
                 double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
-                double y_rot = -sv_x[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
+                double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
                 double z_rot =  sv_z[i];
 
                 double dx = x_rot - xu;
@@ -362,9 +293,19 @@ public:
                 double dz = z_rot - zu;
                 double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
                 if (rho_hat < 1.0) continue;
+                
+                double az_deg, el_deg;
+                compute_az_el(x_rot, y_rot, z_rot, xu, yu, zu, cur_lat, cur_lon, az_deg, el_deg);
+                double el_rad = el_deg * M_PI / 180.0;
+                
+                // Simplified Saastamoinen Tropospheric Delay (Removes ~20m vertical error)
+                double tropo_m = 0.0;
+                if (el_rad > 0.05) {
+                    tropo_m = 2.47 / (std::sin(el_rad) + 0.0121);
+                }
 
                 double h[4] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0 };
-                double res  = pr_m[i] - (rho_hat + cdt);
+                double res  = pr_m[i] - (rho_hat + cdt + tropo_m);
 
                 for (int r = 0; r < 4; ++r) {
                     HT_dy[r] += h[r] * res;
@@ -430,7 +371,14 @@ public:
             double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
             double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
             double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (sv_z[i] - zu)*(sv_z[i] - zu));
-            double err = std::fabs(pr_m[i] - (rho + cdt));
+            
+            double cur_lat, cur_lon, cur_alt;
+            ecef_to_lla(xu, yu, zu, cur_lat, cur_lon, cur_alt);
+            double az_deg, el_deg, tropo_m = 0.0;
+            compute_az_el(x_rot, y_rot, sv_z[i], xu, yu, zu, cur_lat, cur_lon, az_deg, el_deg);
+            if (el_deg > 2.8) tropo_m = 2.47 / (std::sin(el_deg * M_PI / 180.0) + 0.0121);
+            
+            double err = std::fabs(pr_m[i] - (rho + cdt + tropo_m));
 
             if (err > max_res) {
                 max_res = err;
@@ -456,7 +404,7 @@ public:
             }
         }
 
-        if (step_ok && max_res < 50.0 && sol.pdop < 15.0 &&
+        if (step_ok && max_res < 50.0 && sol.pdop < 10.0 &&
             sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
             sol.valid = true;
         }

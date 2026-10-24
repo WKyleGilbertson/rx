@@ -224,9 +224,33 @@ public:
             char el_str[8] = "---";
             
             if (pvt.valid && t.prn <= 32) {
-                double az, el;
-                // Predict Az/El using EEPROM Almanac or Ephemeris
-                if (PvtSolver::compute_az_el(t.prn, pvt, tow_sec, az, el)) {
+                double sv_x = 0, sv_y = 0, sv_z = 0, clk = 0;
+                bool lookup_ok = false;
+                
+                if (cm.hasValidEphemeris(t.prn)) {
+                    PvtSolver::compute_sat_pos_clock(cm.getEphemeris(t.prn), tow_sec, sv_x, sv_y, sv_z, clk);
+                    lookup_ok = true;
+                } else if (cm.hasValidAlmanac(t.prn)) {
+                    AlmanacEntry alm = cm.getAlmanac(t.prn);
+                    Ephemeris e_alm = {};
+                    e_alm.sqrta = alm.sqrta;
+                    e_alm.ecc = alm.ecc;
+                    e_alm.i0 = alm.i0;
+                    e_alm.omega0 = alm.omega0;
+                    e_alm.omega = alm.omega;
+                    e_alm.m0 = alm.m0;
+                    e_alm.omegaDot = alm.omegaDot;
+                    e_alm.toe = alm.toa;
+                    e_alm.toc = alm.toa;
+                    PvtSolver::compute_sat_pos_clock(e_alm, tow_sec, sv_x, sv_y, sv_z, clk);
+                    lookup_ok = true;
+                }
+                
+                if (lookup_ok) {
+                    double az, el;
+                    PvtSolver::compute_az_el(sv_x, sv_y, sv_z, 
+                                             pvt.x_ecef, pvt.y_ecef, pvt.z_ecef, 
+                                             pvt.lat_deg, pvt.lon_deg, az, el);
                     snprintf(az_str, sizeof(az_str), "%3.0f", az);
                     snprintf(el_str, sizeof(el_str), "%3.0f", el);
                 }
