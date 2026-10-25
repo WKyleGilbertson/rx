@@ -35,7 +35,7 @@ public:
         return instance;
     }
 
-    // Asynchronous non-blocking write queued from NavDecoder
+    // Asynchronous non-blocking write queued from NavDecoder (with RAM deduplication)
     void queue_subframe(int prn, int subframe_id, int page_id, const uint32_t words[10]) {
         uint16_t addr = 0;
         if (subframe_id >= 1 && subframe_id <= 3 && prn >= 1 && prn <= 32) {
@@ -46,6 +46,25 @@ public:
             addr = BASE_SF5 + ((page_id - 1) * 64);
         } else {
             return;
+        }
+
+        // Check RAM cache: compare Words 3..10 (indices 2..9) so changing TOW in Word 2 doesn't trigger writes
+        {
+            std::lock_guard<std::mutex> lock(mtx_);
+            auto it = slot_cache_.find(addr);
+            if (it != slot_cache_.end()) {
+                bool identical = true;
+                for (int i = 2; i < 10; ++i) {
+                    if ((it->second[i] & 0xFFFFFFU) != (words[i] & 0xFFFFFFU)) {
+                        identical = false;
+                        break;
+                    }
+                }
+                if (identical) return; // Already in EEPROM! Skip I2C write.
+            }
+            for (int i = 0; i < 10; ++i) {
+                slot_cache_[addr][i] = words[i] & 0xFFFFFFU;
+            }
         }
 
         std::vector<uint8_t> buffer(40);
@@ -100,7 +119,14 @@ public:
 
         // Word 1 (24-bit data) must have 0x8B preamble in its top 8 bits: bits [23:16]
         uint8_t preamble = (uint8_t)((words[0] >> 16) & 0xFFU);
-        return (preamble == 0x8B);
+        if (preamble == 0x8B) {
+            std::lock_guard<std::mutex> lock(mtx_);
+            for (int i = 0; i < 10; ++i) {
+                slot_cache_[mem_addr][i] = words[i] & 0xFFFFFFU;
+            }
+            return true;
+        }
+        return false;
     }
 
     // Wipes a specified memory region on 64-byte page boundaries
@@ -110,6 +136,7 @@ public:
             std::vector<uint8_t> chunk(40, 0x00);
             {
                 std::lock_guard<std::mutex> lock(mtx_);
+                slot_cache_.erase(addr);
                 queue_.push({addr, std::move(chunk)});
             }
         }
@@ -124,6 +151,7 @@ public:
         purge_region(BASE_SF4, 2048);
         purge_region(BASE_SF5, 2048);
     }
+
 
 private:
     EepromStorage() : running_(true) {
@@ -165,6 +193,8 @@ private:
         }
     }
 
+    std::unordered_map<uint16_t, std::array<uint32_t, 10>> slot_cache_;
+    std::queue<EepromWriteTask> queue_;
     std::queue<EepromWriteTask> queue_;
     std::mutex mtx_;
     std::mutex i2c_bus_mtx_;
