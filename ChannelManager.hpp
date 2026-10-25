@@ -87,14 +87,17 @@ public:
             {
                 bool is_sbas = (ch.prn >= 120);
 
-                int rollover_dir = 0;
                 if (has_prev_epoch_[c] && bit_sync_done_[c] && !is_sbas)
                 {
                     int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
                     if (ep_diff > 8184)
-                        rollover_dir = -1; // Negative Doppler: code epoch wrapped 0 -> 16367
+                    {
+                        pending_rollover_[c] += 19; // -1 mod 20
+                    }
                     else if (ep_diff < -8184)
-                        rollover_dir = +1; // Positive Doppler: code epoch wrapped 16367 -> 0
+                    {
+                        pending_rollover_[c] += 1;  // +1 mod 20
+                    }
                 }
                 prev_epoch_idx_[c] = ch.epoch_idx;
                 has_prev_epoch_[c] = true;
@@ -192,6 +195,7 @@ public:
                                 bit_sync_done_[c] = true;
                                 bit_accumulator_[c] = 0;
                                 ms_in_current_bit_[c] = 0;
+                                pending_rollover_[c] = 0;
                                 if (!decoders_[c])
                                     decoders_[c] = new NavDecoder(ch.prn);
                                 // --- HOT START: PRE-LOAD EPHEMERIS ---
@@ -214,8 +218,7 @@ public:
                 }
                 else
                 {
-                    // Use a monotonic 20-ms bit counter that never skips a bit dump on code rollover!
-                    if (ms_in_current_bit_[c] >= 20)
+                    if (bit_sync_idx_[c] == bit_boundary_offset_[c])
                     {
                         int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                         if (decoders_[c])
@@ -226,13 +229,24 @@ public:
                             }
                         }
                         bit_accumulator_[c] = 0;
-                        ms_in_current_bit_[c] = 0;
+                    }
+
+                    ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c])
+                                                ? (bit_sync_idx_[c] - bit_boundary_offset_[c])
+                                                : (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
+
+                    // Apply any code-phase rollover safely when we are in the middle of a 20ms bit (ms 5..15),
+                    // so we NEVER skip a bit dump at bit_boundary_offset_[c]!
+                    if (pending_rollover_[c] != 0 && ms_in_current_bit_[c] >= 5 && ms_in_current_bit_[c] <= 15)
+                    {
+                        bit_boundary_offset_[c] = (bit_boundary_offset_[c] + pending_rollover_[c]) % 20;
+                        pending_rollover_[c] = 0;
+                        ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c])
+                                                    ? (bit_sync_idx_[c] - bit_boundary_offset_[c])
+                                                    : (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
                     }
 
                     bit_accumulator_[c] += ip;
-                    ms_in_current_bit_[c] += 1 + rollover_dir;
-                    if (ms_in_current_bit_[c] < 0)
-                        ms_in_current_bit_[c] = 0;
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
                 }
                 prev_ip_[c] = ip;
@@ -256,7 +270,6 @@ public:
         active_count = 0;
         free_channel = -1;
 
-        // Count locked GPS satellites to enforce channel allocation policy
         int locked_gps = 0;
         for (int c = 0; c < NUM_CHANNELS; c++)
         {
@@ -279,10 +292,6 @@ public:
                 eviction_pending_[c] = false;
                 reset_channel_locked(c, ch.prn);
 
-                // Channel Assignment Policy:
-                // - Channels 0..5: Open to GPS
-                // - Channel 7: Dedicated to WAAS
-                // - Channel 6: Dedicated to WAAS if locked_gps < 7, open to GPS only if locked_gps >= 7
                 if (free_channel == -1)
                 {
                     if (c < 6)
@@ -463,7 +472,6 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         std::vector<SatObservation> pvt_obs;
 
-        // 1. Collect all synced GPS transmit times to form a robust median reference
         std::vector<double> ref_candidates;
         for (int c = 0; c < NUM_CHANNELS; c++)
         {
@@ -506,8 +514,6 @@ public:
                     if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
                     {
                         double sub_ms = (double)ch.epoch_idx / 16368.0;
-                        // Provide coarse GEO transmit time (~55ms extra path delay relative to MEO GPS);
-                        // PvtSolver::solve() resolves the exact integer millisecond from the GEO ephemeris range!
                         double approx_geo_tx = ref_gps_tow - 0.055;
                         double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
                         double tx_sec = (n_ms - sub_ms) * 0.001;
@@ -616,7 +622,6 @@ public:
                     {
                         for (int c = 0; c < NUM_CHANNELS; c++)
                         {
-                            // Only resync if the channel actually has parity errors or is grossly desynced (> 1.0s)
                             if (snap.channels[c].prn == o.prn && (diff > 1.0 || (decoders_[c] && decoders_[c]->get_parity_fail_count() > 0)))
                             {
                                 soft_resync_channel_locked(c);
@@ -653,6 +658,7 @@ private:
         bit_sync_done_[c] = false;
         bit_epochs_[c] = 0;
         ms_in_current_bit_[c] = 0;
+        pending_rollover_[c] = 0;
         bit_accumulator_[c] = 0;
         has_prev_epoch_[c] = false;
         sbas_sym_count_[c] = 0;
@@ -669,6 +675,7 @@ private:
         bit_sync_done_[c] = false;
         bit_epochs_[c] = 0;
         ms_in_current_bit_[c] = 0;
+        pending_rollover_[c] = 0;
         eph_logged_[c] = false;
         has_prev_epoch_[c] = false;
         sbas_sym_count_[c] = 0;
@@ -708,6 +715,7 @@ private:
     int bit_sync_idx_[NUM_CHANNELS] = {0};
     int bit_epochs_[NUM_CHANNELS] = {0};
     int ms_in_current_bit_[NUM_CHANNELS] = {0};
+    int pending_rollover_[NUM_CHANNELS] = {0};
     bool bit_sync_done_[NUM_CHANNELS] = {false};
     int bit_boundary_offset_[NUM_CHANNELS] = {0};
     int32_t bit_accumulator_[NUM_CHANNELS] = {0};
