@@ -5,6 +5,7 @@
 #include <vector>
 #include <queue>
 #include <thread>
+#include <pthread.h>
 #include <mutex>
 #include <condition_variable>
 #include <atomic>
@@ -167,6 +168,7 @@ private:
     }
 
     void writer_thread() {
+        pthread_setname_np(pthread_self(), "EEPROM_Write");
         while (running_) {
             EepromWriteTask task;
             {
@@ -180,16 +182,27 @@ private:
             std::lock_guard<std::mutex> io_lock(i2c_bus_mtx_);
             int fd = open(I2C_DEV, O_RDWR);
             if (fd >= 0) {
-                if (ioctl(fd, I2C_SLAVE, I2C_ADDR) >= 0) {
-                    std::vector<uint8_t> i2c_buf(2 + task.data.size());
-                    i2c_buf[0] = (task.mem_addr >> 8) & 0xFF;
-                    i2c_buf[1] = task.mem_addr & 0xFF;
-                    std::copy(task.data.begin(), task.data.end(), i2c_buf.begin() + 2);
+                std::vector<uint8_t> i2c_buf(2 + task.data.size());
+                i2c_buf[0] = static_cast<uint8_t>((task.mem_addr >> 8) & 0xFF);
+                i2c_buf[1] = static_cast<uint8_t>(task.mem_addr & 0xFF);
+                std::copy(task.data.begin(), task.data.end(), i2c_buf.begin() + 2);
 
-                    ssize_t w_ret = write(fd, i2c_buf.data(), i2c_buf.size());
-                    (void)w_ret;
-                    usleep(5500); // 5.5ms EEPROM page write cycle time
+                struct i2c_msg msg = {
+                    .addr  = I2C_ADDR,
+                    .flags = 0,
+                    .len   = static_cast<__u16>(i2c_buf.size()),
+                    .buf   = i2c_buf.data()
+                };
+                struct i2c_rdwr_ioctl_data transfer = { &msg, 1 };
+
+                if (ioctl(fd, I2C_RDWR, &transfer) < 0) {
+                    // Fallback to I2C_SLAVE_FORCE if needed
+                    if (ioctl(fd, I2C_SLAVE_FORCE, I2C_ADDR) >= 0) {
+                        ssize_t w_ret = write(fd, i2c_buf.data(), i2c_buf.size());
+                        (void)w_ret;
+                    }
                 }
+                usleep(6000); // 6.0ms EEPROM page write cycle time
                 close(fd);
             }
         }

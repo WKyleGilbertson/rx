@@ -190,14 +190,21 @@ public:
         sol.num_sats = (int)obs.size();
         if (obs.size() < 4) return sol;
 
+        // Compute median transmit time from MEO GPS if available, else all SVs
         std::vector<double> tx_list;
-        for (const auto& o : obs) tx_list.push_back(o.tx_time_sec);
+        for (const auto& o : obs) {
+            if (!o.is_sbas) tx_list.push_back(o.tx_time_sec);
+        }
+        if (tx_list.empty()) {
+            for (const auto& o : obs) tx_list.push_back(o.tx_time_sec);
+        }
         std::sort(tx_list.begin(), tx_list.end());
         double med_tx = tx_list[tx_list.size() / 2];
 
         std::vector<SatObservation> coarse_obs;
         for (const auto& o : obs) {
-            if (std::fabs(o.tx_time_sec - med_tx) < 0.018) {
+            double max_spread = o.is_sbas ? 0.065 : 0.018;
+            if (std::fabs(o.tx_time_sec - med_tx) < max_spread) {
                 coarse_obs.push_back(o);
             }
         }
@@ -242,24 +249,14 @@ public:
             t_rx_nom = last_fix.rx_tow_sec + dt_hw_ms;
             if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
         } else {
-            // Robust RTC fallback when no valid prior fix exists
-            const int64_t GPS_EPOCH_UNIX = 315964800LL;
-            const int64_t LEAP_SECONDS   = 18LL;
-            int64_t now_unix = (int64_t)std::time(nullptr);
-            if (now_unix > 1700000000L) {
-                int64_t gps_sec = now_unix - GPS_EPOCH_UNIX + LEAP_SECONDS;
-                t_rx_nom = (double)(gps_sec % 604800LL);
-            } else {
-                double max_tx = coarse_obs[0].tx_time_sec;
-                for (const auto& o : coarse_obs) {
-                    if (o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
-                }
-                t_rx_nom = max_tx + 0.075;
-            }
+            // Anchor initial receiver clock to median GPS arrival time so ClkBias starts near 0 ms
+            t_rx_nom = med_rx_gps;
         }
         sol.rx_tow_sec = t_rx_nom;
 
-        double gate_sec = (last_fix.valid ? 250.0 : 25000.0) / C_MPS;
+        bool has_live_prior = (last_fix.valid && last_fix.rx_tow_sec > 0.0);
+        double gate_sec = (has_live_prior ? 250.0 : 25000.0) / C_MPS;
+        //double gate_sec = (last_fix.valid ? 250.0 : 25000.0) / C_MPS;
         std::vector<SatObservation> clean_obs;
         std::vector<double> sv_x, sv_y, sv_z, pr_m;
 
@@ -404,7 +401,7 @@ public:
         }
 
         bool step_ok = true;
-        if (last_fix.valid) {
+        if (last_fix.valid && last_fix.rx_tow_sec > 0.0) {
             double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
                                         (yu - last_fix.y_ecef)*(yu - last_fix.y_ecef) +
                                         (zu - last_fix.z_ecef)*(zu - last_fix.z_ecef));
