@@ -242,11 +242,20 @@ public:
             t_rx_nom = last_fix.rx_tow_sec + dt_hw_ms;
             if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
         } else {
-            double max_tx = coarse_obs[0].tx_time_sec;
-            for (const auto& o : coarse_obs) {
-                if (o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
+            // Robust RTC fallback when no valid prior fix exists
+            const int64_t GPS_EPOCH_UNIX = 315964800LL;
+            const int64_t LEAP_SECONDS   = 18LL;
+            int64_t now_unix = (int64_t)std::time(nullptr);
+            if (now_unix > 1700000000L) {
+                int64_t gps_sec = now_unix - GPS_EPOCH_UNIX + LEAP_SECONDS;
+                t_rx_nom = (double)(gps_sec % 604800LL);
+            } else {
+                double max_tx = coarse_obs[0].tx_time_sec;
+                for (const auto& o : coarse_obs) {
+                    if (o.tx_time_sec > max_tx) max_tx = o.tx_time_sec;
+                }
+                t_rx_nom = max_tx + 0.075;
             }
-            t_rx_nom = max_tx + 0.075;
         }
         sol.rx_tow_sec = t_rx_nom;
 
