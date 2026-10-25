@@ -43,6 +43,7 @@ public:
             ctx.initial_pvt_seed.lat_deg = ctx.nvram.last_lat_deg;
             ctx.initial_pvt_seed.lon_deg = ctx.nvram.last_lon_deg;
             ctx.initial_pvt_seed.alt_m   = alt_m;
+            ctx.initial_pvt_seed.valid   = true;
         }
 
         std::time_t now_unix = std::time(nullptr);
@@ -57,12 +58,12 @@ public:
         auto& eeprom = EepromStorage::getInstance();
         uint32_t words[10];
 
-        // Restore SF 1-3
+       // Restore SF 1-3
         for (int prn = 1; prn <= 32; ++prn) {
             NavDecoder temp_dec(prn);
             bool all_three = true;
             for (int sf = 1; sf <= 3; ++sf) {
-                uint16_t addr = EepromStorage::BASE_SF123 + ((prn - 1) * 120) + ((sf - 1) * 40);
+                uint16_t addr = EepromStorage::BASE_SF123 + ((prn - 1) * 192) + ((sf - 1) * 64);
                 if (eeprom.read_subframe_words(addr, words)) {
                     temp_dec.ingest_stored_subframe(sf, words);
                 } else {
@@ -87,12 +88,12 @@ public:
 
         // Restore SF 4-5
         NavDecoder alm_dec(0);
-        for (int page = 1; page <= 25; ++page) {
-            uint16_t addr4 = EepromStorage::BASE_SF4 + ((page - 1) * 40);
+        for (int page = 1; page <= 32; ++page) {
+            uint16_t addr4 = EepromStorage::BASE_SF4 + ((page - 1) * 64);
             if (eeprom.read_subframe_words(addr4, words)) {
                 alm_dec.ingest_stored_subframe(4, words);
             }
-            uint16_t addr5 = EepromStorage::BASE_SF5 + ((page - 1) * 40);
+            uint16_t addr5 = EepromStorage::BASE_SF5 + ((page - 1) * 64);
             if (eeprom.read_subframe_words(addr5, words)) {
                 alm_dec.ingest_stored_subframe(5, words);
             }

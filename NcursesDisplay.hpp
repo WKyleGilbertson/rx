@@ -223,6 +223,97 @@ public:
             char az_str[8] = "---";
             char el_str[8] = "---";
             
+            if ((pvt.valid || pvt.lat_deg != 0.0) && t.prn <= 32) {
+                double sv_x = 0, sv_y = 0, sv_z = 0, clk = 0;
+                bool lookup_ok = false;
+                
+                // If we don't have a valid TOW from the live bitstream yet, estimate it 
+                // using the RTC Unix time so we can still draw the sky map!
+                double eval_tow = tow_sec;
+                if (eval_tow <= 0.0) {
+                    eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + 18.0, 604800.0);
+                }
+                
+                if (cm.hasValidEphemeris(t.prn)) {
+                    PvtSolver::compute_sat_pos_clock(cm.getEphemeris(t.prn), eval_tow, sv_x, sv_y, sv_z, clk);
+                    lookup_ok = true;
+                } else if (cm.hasValidAlmanac(t.prn)) {
+                    AlmanacEntry alm = cm.getAlmanac(t.prn);
+                    Ephemeris e_alm = {};
+                    e_alm.sqrta = alm.sqrta;
+                    e_alm.ecc = alm.ecc;
+                    e_alm.i0 = alm.i0;
+                    e_alm.omega0 = alm.omega0;
+                    e_alm.omega = alm.omega;
+                    e_alm.m0 = alm.m0;
+                    e_alm.omegaDot = alm.omegaDot;
+                    e_alm.toe = alm.toa;
+                    e_alm.toc = alm.toa;
+                    PvtSolver::compute_sat_pos_clock(e_alm, eval_tow, sv_x, sv_y, sv_z, clk);
+                    lookup_ok = true;
+                }
+                
+                if (lookup_ok) {
+                    double az, el;
+                    PvtSolver::compute_az_el(sv_x, sv_y, sv_z, 
+                                             pvt.x_ecef, pvt.y_ecef, pvt.z_ecef, 
+                                             pvt.lat_deg, pvt.lon_deg, az, el);
+                    snprintf(az_str, sizeof(az_str), "%3.0f", az);
+                    snprintf(el_str, sizeof(el_str), "%3.0f", el);
+                }
+            }
+
+            bool has_alm = cm.hasValidAlmanac(t.prn);
+            bool has_eph = cm.hasValidEphemeris(t.prn);
+
+            attron(COLOR_PAIR(color));
+            mvprintw(row++, 2, "%3d | %s | %5.1f | %7.1f | %4s | %4s | %c | %c | %s", 
+                     t.prn, type.c_str(), t.snr, t.doppler_hz, 
+                     az_str, el_str, 
+                     has_alm ? 'Y' : 'N', has_eph ? 'Y' : 'N', 
+                     status.c_str());
+            attroff(COLOR_PAIR(color));
+        }
+
+        mvprintw(22, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'q' Quit]");
+        refresh();
+    }
+   /*
+   void render_page3(const std::vector<SeedTarget>& targets, 
+                      const std::array<ChannelUiSnapshot, NUM_CHANNELS>& chans,
+                      int active_gps, int active_waas,
+                      const PvtSolution& pvt, double tow_sec) 
+    {
+        erase(); 
+        attron(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
+        mvprintw(1, 2, "=== rxsh | Constellation Sky Map & Acquisition State ===");
+        attroff(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
+
+        mvprintw(3, 2, "Tracking: %d GPS | %d WAAS", active_gps, active_waas);
+        
+        mvprintw(5, 2, "PRN | Type     | SNR   | Dop (Hz)|  Az  |  El  | A | E | Acq Status");
+        mvprintw(6, 2, "----+----------+-------+---------+------+------+---+---+------------------");
+
+        auto& cm = ConstellationManager::getInstance();
+        int row = 7;
+        for (const auto& t : targets) {
+            if (row > 20) break;
+            
+            std::string type = (t.prn >= 120) ? "WAAS GEO" : "GPS MEO ";
+            std::string status = "AVAILABLE";
+            short color = PAIR_NEUTRAL;
+
+            for (const auto& ch : chans) {
+                if (ch.state_str != "IDLE  " && ch.prn == t.prn) {
+                    status = "TRACK CH " + std::to_string(ch.ch_idx);
+                    color = ch.eph_locked ? PAIR_VALID_GREEN : PAIR_NEUTRAL;
+                    break;
+                }
+            }
+
+            char az_str[8] = "---";
+            char el_str[8] = "---";
+            
             if (pvt.valid && t.prn <= 32) {
                 double sv_x = 0, sv_y = 0, sv_z = 0, clk = 0;
                 bool lookup_ok = false;
@@ -270,7 +361,7 @@ public:
 
         mvprintw(22, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'q' Quit]");
         refresh();
-    }
+    } */
 
 private:
     FILE* tty_fp_ = nullptr;

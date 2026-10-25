@@ -25,10 +25,10 @@ public:
     static constexpr const char* I2C_DEV = "/dev/i2c-0";
     static constexpr uint8_t I2C_ADDR = 0x50; // 24CS256 256-Kbit (32 KB) EEPROM
 
-    // Memory Map Defines
-    static constexpr uint16_t BASE_SF123 = 0x0000; // 32 PRNs * 3 SFs * 40B = 3840 bytes (0x0000..0x0EFF)
-    static constexpr uint16_t BASE_SF4   = 0x1000; // 25 pages * 40B = 1000 bytes        (0x1000..0x13E7)
-    static constexpr uint16_t BASE_SF5   = 0x1800; // 25 pages * 40B = 1000 bytes        (0x1800..0x1BE7)
+    // Memory Map Defines (64-byte page aligned so 40B writes NEVER wrap across 64B EEPROM pages)
+    static constexpr uint16_t BASE_SF123 = 0x0000; // 32 PRNs * 3 SFs * 64B = 6144 bytes (0x0000..0x17FF)
+    static constexpr uint16_t BASE_SF4   = 0x1800; // 32 pages * 64B = 2048 bytes        (0x1800..0x1FFF)
+    static constexpr uint16_t BASE_SF5   = 0x2000; // 32 pages * 64B = 2048 bytes        (0x2000..0x27FF)
 
     static EepromStorage& getInstance() {
         static EepromStorage instance;
@@ -39,11 +39,11 @@ public:
     void queue_subframe(int prn, int subframe_id, int page_id, const uint32_t words[10]) {
         uint16_t addr = 0;
         if (subframe_id >= 1 && subframe_id <= 3 && prn >= 1 && prn <= 32) {
-            addr = BASE_SF123 + ((prn - 1) * 120) + ((subframe_id - 1) * 40);
-        } else if (subframe_id == 4 && page_id >= 1 && page_id <= 25) {
-            addr = BASE_SF4 + ((page_id - 1) * 40);
-        } else if (subframe_id == 5 && page_id >= 1 && page_id <= 25) {
-            addr = BASE_SF5 + ((page_id - 1) * 40);
+            addr = BASE_SF123 + ((prn - 1) * 192) + ((subframe_id - 1) * 64);
+        } else if (subframe_id == 4 && page_id >= 1 && page_id <= 32) {
+            addr = BASE_SF4 + ((page_id - 1) * 64);
+        } else if (subframe_id == 5 && page_id >= 1 && page_id <= 32) {
+            addr = BASE_SF5 + ((page_id - 1) * 64);
         } else {
             return;
         }
@@ -103,11 +103,9 @@ public:
         return (preamble == 0x8B);
     }
 
-    // Wipes a specified memory region
+    // Wipes a specified memory region on 64-byte page boundaries
     void purge_region(uint16_t start_addr, size_t length) {
-        std::vector<uint8_t> zeros(length, 0x00);
-        // Break into 40-byte page writes to reuse your existing async queue logic
-        for (size_t offset = 0; offset < length; offset += 40) {
+        for (size_t offset = 0; offset < length; offset += 64) {
             uint16_t addr = start_addr + offset;
             std::vector<uint8_t> chunk(40, 0x00);
             {
@@ -119,14 +117,12 @@ public:
     }
 
     void purge_ephemeris() {
-        // Wipes SF 1-3 for all 32 PRNs (32 * 120 bytes)
-        purge_region(BASE_SF123, 3840);
+        purge_region(BASE_SF123, 6144);
     }
 
     void purge_almanac() {
-        // Wipes SF 4 & 5 (25 pages * 40 bytes each)
-        purge_region(BASE_SF4, 1000);
-        purge_region(BASE_SF5, 1000);
+        purge_region(BASE_SF4, 2048);
+        purge_region(BASE_SF5, 2048);
     }
 
 private:

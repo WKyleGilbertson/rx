@@ -171,6 +171,7 @@ bool NavDecoder::handle_word(int wordNum) {
         int page_id = 0;
         if (_subframeID == 4 || _subframeID == 5) {
             page_id = (int)((_subframeWords[2] >> 16) & 0x3FU);
+            if (_subframeID == 4 && page_id == 56) page_id = 25; // Map Iono page into slot 25
         }
         
         // Asynchronously save this fully validated subframe to NVRAM
