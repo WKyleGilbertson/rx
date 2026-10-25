@@ -7,6 +7,7 @@
 #include <chrono>
 #include <mutex>
 #include <thread>
+#include <pthread.h>
 #include <atomic>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -125,6 +126,7 @@ public:
         debug_log_cb("[*] Starting Native C++ Open-Sky Scan (" + std::to_string(search_ms_) + " ms window)...");
 
         std::thread([this, ui_log_cb, debug_log_cb]() {
+            pthread_setname_np(pthread_self(), "PCS");
             static std::mutex acq_hardware_mutex;
             std::lock_guard<std::mutex> hw_lock(acq_hardware_mutex);
 
