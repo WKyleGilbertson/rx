@@ -9,6 +9,8 @@
 #include <condition_variable>
 #include <atomic>
 #include <cstring>
+#include <unordered_map>
+#include <array>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -194,7 +196,6 @@ private:
     }
 
     std::unordered_map<uint16_t, std::array<uint32_t, 10>> slot_cache_;
-    std::queue<EepromWriteTask> queue_;
     std::queue<EepromWriteTask> queue_;
     std::mutex mtx_;
     std::mutex i2c_bus_mtx_;
