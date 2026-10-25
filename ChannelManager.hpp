@@ -230,7 +230,9 @@ public:
                         bit_accumulator_[c] = 0;
                     }
 
-                    ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c]) ? (bit_sync_idx_[c] - bit_boundary_offset_[c]) : (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
+                    ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c])
+                                                ? (bit_sync_idx_[c] - bit_boundary_offset_[c])
+                                                : (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
 
                     bit_accumulator_[c] += ip;
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
@@ -393,7 +395,9 @@ public:
                                       .count();
 
                 bool is_masked = masked_prns.count(ch.prn) > 0;
-                bool has_locked_nav = is_sbas ? (waas_decoders_[c] && (waas_decoders_[c]->is_synced() || waas_decoders_[c]->has_ephemeris())) : (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
+                bool has_locked_nav = is_sbas
+                                          ? (waas_decoders_[c] && (waas_decoders_[c]->is_synced() || waas_decoders_[c]->has_ephemeris()))
+                                          : (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
 
                 int timeout = is_sbas ? 120000 : 22000;
                 bool failed_to_sync = (!has_locked_nav && elapsed_ms > timeout);
@@ -461,8 +465,8 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         std::vector<SatObservation> pvt_obs;
 
-        // 1. First find reference GPS TOW from any synced GPS satellite
-        double ref_gps_tow = 0.0;
+        // 1. Collect all synced GPS transmit times (including ms_in_current_bit_) to form a robust median reference
+        std::vector<double> ref_candidates;
         for (int c = 0; c < NUM_CHANNELS; c++)
         {
             if (snap.channels[c].state == TrackingState::NARROW_TRACKING && snap.channels[c].prn <= 32)
@@ -472,11 +476,19 @@ public:
                     double t = decoders_[c]->get_current_bit_tx_time_sec();
                     if (t > 1000.0)
                     {
-                        ref_gps_tow = t;
-                        break;
+                        double sub_ms = (double)snap.channels[c].epoch_idx / 16368.0;
+                        double full_tx = t + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
+                        ref_candidates.push_back(full_tx);
                     }
                 }
             }
+        }
+
+        double ref_gps_tow = 0.0;
+        if (!ref_candidates.empty())
+        {
+            std::sort(ref_candidates.begin(), ref_candidates.end());
+            ref_gps_tow = ref_candidates[ref_candidates.size() / 2];
         }
 
         for (int c = 0; c < NUM_CHANNELS; c++)
@@ -495,17 +507,25 @@ public:
                 {
                     if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris())
                     {
+                        double sub_ms = (double)ch.epoch_idx / 16368.0;
                         double bit_tx = waas_decoders_[c]->get_current_bit_tx_time_sec();
-                        if (bit_tx <= 0.0 && ref_gps_tow > 1000.0)
+                        double tx_sec = 0.0;
+
+                        if (ref_gps_tow > 1000.0)
                         {
-                            bit_tx = ref_gps_tow - 0.056;
+                            // Anchor WAAS integer millisecond to the GPS constellation arrival time (~55ms extra GEO path delay)
+                            // while preserving the exact hardware C/A code phase (sub_ms)
+                            double approx_geo_tx = ref_gps_tow - 0.055;
+                            double int_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0) * 0.001;
+                            tx_sec = int_ms - (sub_ms * 0.001);
+                        }
+                        else if (bit_tx > 0.0)
+                        {
+                            tx_sec = bit_tx - (sub_ms * 0.001);
                         }
 
-                        if (bit_tx > 0.0)
+                        if (tx_sec > 0.0)
                         {
-                            double sub_ms = (double)ch.epoch_idx / 16368.0;
-                            double tx_sec = bit_tx - (sub_ms * 0.001);
-
                             SatObservation so;
                             so.prn = ch.prn;
                             so.tx_time_sec = tx_sec;
@@ -586,13 +606,13 @@ public:
             {
                 double diff = std::fabs(o.tx_time_sec - median_tx);
                 double sf_diff = std::fabs(diff - 6.0);
-                double geo_diff = std::fabs(diff - 0.056);
+                double geo_diff = std::fabs(diff - 0.055);
 
                 if (!o.is_sbas && diff < 0.018)
                 {
                     filtered.push_back(o); // Standard MEO GPS observation
                 }
-                else if (o.is_sbas && geo_diff < 0.040)
+                else if (o.is_sbas && geo_diff < 0.045)
                 {
                     filtered.push_back(o); // Valid WAAS GEO observation
                 }
@@ -635,9 +655,10 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         for (int c = 0; c < NUM_CHANNELS; c++)
         {
-            // Keep WAAS Viterbi decoders locked if healthy; re-verify GPS bit/frame sync
-            // (NavDecoder::reset_sync() preserves _ephemeris so EPH-LK is not lost!)
-            if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.80f)
+            // NEVER reset a GPS or WAAS channel that is actively synced and passing parity/CRC checks!
+            if (decoders_[c] && decoders_[c]->is_synced() && decoders_[c]->get_parity_fail_count() == 0 && chan_pli_[c] > 0.70f)
+                continue;
+            if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.70f)
                 continue;
             soft_resync_channel_locked(c);
         }
