@@ -87,17 +87,14 @@ public:
             {
                 bool is_sbas = (ch.prn >= 120);
 
+                int rollover_dir = 0;
                 if (has_prev_epoch_[c] && bit_sync_done_[c] && !is_sbas)
                 {
                     int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
                     if (ep_diff > 8184)
-                    {
-                        bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 19) % 20;
-                    }
+                        rollover_dir = -1; // Negative Doppler: code epoch wrapped 0 -> 16367
                     else if (ep_diff < -8184)
-                    {
-                        bit_boundary_offset_[c] = (bit_boundary_offset_[c] + 1) % 20;
-                    }
+                        rollover_dir = +1; // Positive Doppler: code epoch wrapped 16367 -> 0
                 }
                 prev_epoch_idx_[c] = ch.epoch_idx;
                 has_prev_epoch_[c] = true;
@@ -217,7 +214,8 @@ public:
                 }
                 else
                 {
-                    if (bit_sync_idx_[c] == bit_boundary_offset_[c])
+                    // Use a monotonic 20-ms bit counter that never skips a bit dump on code rollover!
+                    if (ms_in_current_bit_[c] >= 20)
                     {
                         int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                         if (decoders_[c])
@@ -228,13 +226,13 @@ public:
                             }
                         }
                         bit_accumulator_[c] = 0;
+                        ms_in_current_bit_[c] = 0;
                     }
 
-                    ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c])
-                                                ? (bit_sync_idx_[c] - bit_boundary_offset_[c])
-                                                : (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
-
                     bit_accumulator_[c] += ip;
+                    ms_in_current_bit_[c] += 1 + rollover_dir;
+                    if (ms_in_current_bit_[c] < 0)
+                        ms_in_current_bit_[c] = 0;
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
                 }
                 prev_ip_[c] = ip;
@@ -465,7 +463,7 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         std::vector<SatObservation> pvt_obs;
 
-        // 1. Collect all synced GPS transmit times (including ms_in_current_bit_) to form a robust median reference
+        // 1. Collect all synced GPS transmit times to form a robust median reference
         std::vector<double> ref_candidates;
         for (int c = 0; c < NUM_CHANNELS; c++)
         {
@@ -505,37 +503,24 @@ public:
 
                 if (is_sbas)
                 {
-                    if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris())
+                    if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
                     {
                         double sub_ms = (double)ch.epoch_idx / 16368.0;
-                        double bit_tx = waas_decoders_[c]->get_current_bit_tx_time_sec();
-                        double tx_sec = 0.0;
+                        // Provide coarse GEO transmit time (~55ms extra path delay relative to MEO GPS);
+                        // PvtSolver::solve() resolves the exact integer millisecond from the GEO ephemeris range!
+                        double approx_geo_tx = ref_gps_tow - 0.055;
+                        double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
+                        double tx_sec = (n_ms - sub_ms) * 0.001;
 
-                        if (ref_gps_tow > 1000.0)
-                        {
-                            // Anchor WAAS integer millisecond to the GPS constellation arrival time (~55ms extra GEO path delay)
-                            // while preserving the exact hardware C/A code phase (sub_ms)
-                            double approx_geo_tx = ref_gps_tow - 0.055;
-                            double int_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0) * 0.001;
-                            tx_sec = int_ms - (sub_ms * 0.001);
-                        }
-                        else if (bit_tx > 0.0)
-                        {
-                            tx_sec = bit_tx - (sub_ms * 0.001);
-                        }
-
-                        if (tx_sec > 0.0)
-                        {
-                            SatObservation so;
-                            so.prn = ch.prn;
-                            so.tx_time_sec = tx_sec;
-                            so.sub_ms = sub_ms;
-                            so.doppler_hz = ema_doppler_[c];
-                            so.cn0_dbhz = ch.c_n0_db_hz;
-                            so.is_sbas = true;
-                            so.waas_eph = waas_decoders_[c]->get_ephemeris();
-                            pvt_obs.push_back(so);
-                        }
+                        SatObservation so;
+                        so.prn = ch.prn;
+                        so.tx_time_sec = tx_sec;
+                        so.sub_ms = sub_ms;
+                        so.doppler_hz = ema_doppler_[c];
+                        so.cn0_dbhz = ch.c_n0_db_hz;
+                        so.is_sbas = true;
+                        so.waas_eph = waas_decoders_[c]->get_ephemeris();
+                        pvt_obs.push_back(so);
                     }
                 }
                 else
@@ -578,7 +563,6 @@ public:
 
         if (pvt_obs.size() >= 4)
         {
-            // Compute median transmit time exclusively from MEO GPS satellites
             std::vector<double> gps_txs;
             for (const auto &o : pvt_obs)
             {
@@ -606,27 +590,22 @@ public:
             {
                 double diff = std::fabs(o.tx_time_sec - median_tx);
                 double sf_diff = std::fabs(diff - 6.0);
-                double geo_diff = std::fabs(diff - 0.055);
 
                 if (!o.is_sbas && diff < 0.018)
                 {
-                    filtered.push_back(o); // Standard MEO GPS observation
+                    filtered.push_back(o);
                 }
-                else if (o.is_sbas && geo_diff < 0.045)
+                else if (o.is_sbas)
                 {
-                    filtered.push_back(o); // Valid WAAS GEO observation
+                    filtered.push_back(o);
                 }
                 else if (sf_diff < 0.018 && !o.is_sbas)
                 {
                     if (o.tx_time_sec > median_tx)
-                    {
                         o.tx_time_sec -= 6.0;
-                    }
                     else
-                    {
                         o.tx_time_sec += 6.0;
-                    }
-                    filtered.push_back(o); // Subframe wrap corrected
+                    filtered.push_back(o);
                 }
                 else
                 {
@@ -637,7 +616,8 @@ public:
                     {
                         for (int c = 0; c < NUM_CHANNELS; c++)
                         {
-                            if (snap.channels[c].prn == o.prn)
+                            // Only resync if the channel actually has parity errors or is grossly desynced (> 1.0s)
+                            if (snap.channels[c].prn == o.prn && (diff > 1.0 || (decoders_[c] && decoders_[c]->get_parity_fail_count() > 0)))
                             {
                                 soft_resync_channel_locked(c);
                             }
@@ -655,7 +635,6 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         for (int c = 0; c < NUM_CHANNELS; c++)
         {
-            // NEVER reset a GPS or WAAS channel that is actively synced and passing parity/CRC checks!
             if (decoders_[c] && decoders_[c]->is_synced() && decoders_[c]->get_parity_fail_count() == 0 && chan_pli_[c] > 0.70f)
                 continue;
             if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.70f)
