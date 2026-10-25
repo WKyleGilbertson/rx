@@ -404,7 +404,7 @@ public:
             }
         }
 
-        if (step_ok && max_res < 50.0 && sol.pdop < 10.0 &&
+        if (step_ok && max_res < 50.0 && sol.pdop < 15.0 &&
             sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
             sol.valid = true;
         }
