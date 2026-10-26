@@ -131,8 +131,8 @@ public:
         clrtoeol();
 
         // Rows 5-6: Table Header
-        mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  |  Code ϕ  | Mag < ° |  SF | P/F ");
-        mvprintw(6, 2, "---+-----+--------+------+-------+----------+----------+---------+-----+-----");
+        mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  | Code Phs | Mag < A° |  SF | P/F ");
+        mvprintw(6, 2, "---+-----+--------+------+-------+----------+----------+----------+-----+-----");
 
         // Rows 7-14: All 8 Channels (0..7)
         for (int c = 0; c < NUM_CHANNELS; c++) {
