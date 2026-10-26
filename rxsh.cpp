@@ -275,7 +275,8 @@ int main(int argc, char* argv[]) {
                             if (prn_cooldowns.count(t.prn)) {
                                 auto el = std::chrono::duration_cast<std::chrono::seconds>(
                                     std::chrono::steady_clock::now() - prn_cooldowns[t.prn]).count();
-                                if (el < 60) continue; 
+                                //if (el < 60) continue; 
+                                if (el < 25) continue; 
                             }
 
                             bool already_tracked = false;

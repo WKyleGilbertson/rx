@@ -183,6 +183,7 @@ public:
             paradigm_ = SearchParadigm::ALMANAC_TARGETED;
             ui_log_cb("[+] Almanac & Pos valid! Shifting to ALMANAC TARGETED acquisition.");
             debug_log_cb("[+] Almanac & Pos valid! Shifting to ALMANAC TARGETED acquisition.");
+            last_scan_time_ = std::chrono::steady_clock::now() - std::chrono::seconds(SCAN_INTERVAL_SEC);
         } else if (!alm_ready) {
             paradigm_ = SearchParadigm::OPEN_SKY_SCAN;
         }
@@ -197,7 +198,8 @@ public:
         }
 
         // Scan faster (every 45s) when we have fewer than 6 satellites locked, or every 120s if < 8
-        int interval = (tracked_cnt < 6) ? 45 : SCAN_INTERVAL_SEC;
+        int interval = (tracked_cnt < 6) ? 20 : 35;
+        //int interval = (tracked_cnt < 6) ? 45 : SCAN_INTERVAL_SEC;
         if (!scan_in_progress_.load() && elapsed >= interval) {
             last_scan_time_ = now;
             if (tracked_cnt < 8) {
