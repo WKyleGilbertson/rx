@@ -25,6 +25,8 @@ struct ChannelUiSnapshot
     double code_phase = 0.0;
     int32_t i_prompt = 0;
     int32_t q_prompt = 0;
+    float smooth_mag = 0.0f;
+    float smooth_angle_deg = 0.0f;
     std::string sf_str = "---";
     int parity_pass = 0;
     int parity_fail = 0;
@@ -97,7 +99,7 @@ public:
                     }
                     else if (ep_diff < -8184)
                     {
-                        pending_rollover_[c] += 1;  // +1 mod 20
+                        pending_rollover_[c] += 1; // +1 mod 20
                     }
                 }
                 prev_epoch_idx_[c] = ch.epoch_idx;
@@ -453,6 +455,31 @@ public:
             u.i_prompt = ch.i_prompt;
             u.q_prompt = ch.q_prompt;
 
+            // --- ADD EMA AND POLAR CONVERSION HERE ---
+            const float alpha = 0.002f;
+            if (prev_state_[c] == TrackingState::IDLE)
+            {
+                ema_i_[c] = (float)ch.i_prompt;
+                ema_q_[c] = (float)ch.q_prompt;
+            }
+            else
+            {
+                ema_i_[c] = (alpha * (float)ch.i_prompt) + ((1.0f - alpha) * ema_i_[c]);
+                ema_q_[c] = (alpha * (float)ch.q_prompt) + ((1.0f - alpha) * ema_q_[c]);
+            }
+
+            u.smooth_mag = std::sqrt(ema_i_[c] * ema_i_[c] + ema_q_[c] * ema_q_[c]);
+            float angle_deg = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / M_PI);
+
+            // Wrap negative angles into 0 -> 360 range
+            if (angle_deg < 0.0f)
+            {
+                angle_deg += 360.0f;
+            }
+
+            u.smooth_angle_deg = angle_deg;
+            // ------------------------------------------
+
             if (decoders_[c] && !is_sbas)
             {
                 char sf[4] = "---";
@@ -725,4 +752,6 @@ private:
     uint16_t prev_epoch_idx_[NUM_CHANNELS] = {0};
     bool has_prev_epoch_[NUM_CHANNELS] = {false};
     int sbas_sym_count_[NUM_CHANNELS] = {0};
+    float ema_i_[NUM_CHANNELS] = {0};
+    float ema_q_[NUM_CHANNELS] = {0};
 };

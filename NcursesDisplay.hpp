@@ -131,7 +131,7 @@ public:
         clrtoeol();
 
         // Rows 5-6: Table Header
-        mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  | Code Phs |   I_P   |  SF | P/F ");
+        mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  |  Code ϕ  | Mag < ° |  SF | P/F ");
         mvprintw(6, 2, "---+-----+--------+------+-------+----------+----------+---------+-----+-----");
 
         // Rows 7-14: All 8 Channels (0..7)
@@ -147,9 +147,11 @@ public:
 
             short pair = u.eph_locked ? PAIR_VALID_GREEN : PAIR_INVALID_RED;
             attron(COLOR_PAIR(pair) | A_BOLD);
-            mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %7d | %s |%2d/%-2d",
+            //mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %7d | %s |%2d/%-2d",
+            mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %2.0f < %3.0f | %s |%2d/%-2d",
                      c, u.prn, u.state_str.c_str(), u.cn0, u.pli, u.doppler,
-                     u.code_phase, u.i_prompt, u.sf_str.c_str(),
+                     //u.code_phase, u.i_prompt/u.q_prompt, u.sf_str.c_str(),
+                     u.code_phase, u.smooth_mag/100.0, u.smooth_angle_deg, u.sf_str.c_str(),
                      u.parity_pass % 100, u.parity_fail % 100);
             attroff(COLOR_PAIR(pair) | A_BOLD);
             clrtoeol();
