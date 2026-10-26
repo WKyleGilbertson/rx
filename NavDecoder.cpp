@@ -309,13 +309,7 @@ void NavDecoder::decode_subframe(int subframeID) {
             if (ConstellationManager::getInstance().commitIono(iono)) {
                 printf("[IONO] Decoded Klobuchar Iono & UTC (via PRN %02d): a0=%.2e b0=%.2e dTls=%ds\n",
                        _prn, iono.alpha[0], iono.beta[0], (int)dt_ls);
-            /*
-            int8_t dt_ls = (int8_t)extend_sign((_subframeWords[8] >> 16) & 0xFFU, 8);
-            uint16_t addr = EepromStorage::BASE_SF4 + (17 * 64); // Page 18 slot
-            EepromStorage::getInstance().queue_subframe(_prn, 4, 18, _subframeWords);
-            if (ConstellationManager::getInstance().commitIono(iono)) {
-                printf("[IONO] Decoded Klobuchar Iono & UTC (via PRN %02d): a0=%.2e b0=%.2e dTls=%ds\n",
-                       _prn, iono.alpha[0], iono.beta[0], (int)dt_ls); */
+
             }
         }
     }
