@@ -6,9 +6,12 @@
 #include <algorithm>
 #include <chrono>
 #include <mutex>
+#include <map>
 #include <thread>
 #include <pthread.h>
 #include <atomic>
+#include <cmath>
+#include <ctime>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -16,12 +19,15 @@
 #include <functional>
 #include "NavTypes.hpp"
 #include "AcqEng.h"
+#include "PvtSolver.hpp"
+#include "ConstellationManager.hpp"
 
 class SearchManager {
 public:
     static constexpr const char* ACQ_DIR  = "/tmp/l1if";
     static constexpr const char* ACQ_FILE = "/tmp/l1if/acq_results.txt";
     static constexpr int SCAN_INTERVAL_SEC = 300; // 5 minutes
+    static constexpr double L1_WAVELENGTH_M = 299792458.0 / 1575420000.0; // ~0.19029367 m
 
     SearchManager() {
         mkdir(ACQ_DIR, 0777);
@@ -61,10 +67,12 @@ public:
                 std::getline(ss, token, ','); t.doppler_hz = std::stod(token);
                 std::getline(ss, token, ','); // Bin
                 std::getline(ss, token, ','); // Idx
-                std::getline(ss, token, ','); // Phase
+                std::getline(ss, token, ','); double code_phase = std::stod(token);
                 std::getline(ss, token, ','); // CodeNCO
-                std::getline(ss, token, ','); t.chip_phase = std::stod(token);
+                std::getline(ss, token, ','); double ca_chip = std::stod(token);
                 std::getline(ss, token, ','); t.snr = std::stod(token);
+
+                t.chip_phase = (code_phase > 0.0) ? code_phase : ca_chip;
 
                 if (t.snr > 9.0 && t.snr < 105.0) {
                     newly_loaded.push_back(t);
@@ -98,14 +106,77 @@ public:
         return !targets_.empty();
     }
 
-    void update_paradigm(bool has_almanac, 
+    // Feed current or prior seed PVT into SearchManager so Almanac targeting knows our ECEF/LLA!
+    void set_receiver_state(const PvtSolution& pvt) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (pvt.valid || pvt.lat_deg != 0.0) {
+            rx_pvt_ = pvt;
+            has_rx_pos_ = true;
+        }
+    }
+
+    // Predicts Azimuth, Elevation, and Line-of-Sight Doppler from Ephemeris or Almanac
+    static bool predict_az_el_doppler(uint8_t prn, double eval_tow, const PvtSolution& rx_pvt,
+                                      double& az_deg, double& el_deg, double& doppler_hz)
+    {
+        if (prn > 32) return false;
+        auto& cm = ConstellationManager::getInstance();
+        Ephemeris eph = {};
+        if (cm.hasValidEphemeris(prn)) {
+            eph = cm.getEphemeris(prn);
+        } else if (cm.hasValidAlmanac(prn)) {
+            AlmanacEntry alm = cm.getAlmanac(prn);
+            eph.sqrta = alm.sqrta;
+            eph.ecc = alm.ecc;
+            eph.i0 = alm.i0;
+            eph.omega0 = alm.omega0;
+            eph.omega = alm.omega;
+            eph.m0 = alm.m0;
+            eph.omegaDot = alm.omegaDot;
+            eph.toe = alm.toa;
+            eph.toc = alm.toa;
+        } else {
+            return false;
+        }
+
+        double x1, y1, z1, clk1;
+        double x2, y2, z2, clk2;
+        PvtSolver::compute_sat_pos_clock(eph, eval_tow - 0.5, x1, y1, z1, clk1);
+        PvtSolver::compute_sat_pos_clock(eph, eval_tow + 0.5, x2, y2, z2, clk2);
+
+        double sv_x = 0.5 * (x1 + x2);
+        double sv_y = 0.5 * (y1 + y2);
+        double sv_z = 0.5 * (z1 + z2);
+
+        double vx = x2 - x1;
+        double vy = y2 - y1;
+        double vz = z2 - z1;
+
+        PvtSolver::compute_az_el(sv_x, sv_y, sv_z,
+                                 rx_pvt.x_ecef, rx_pvt.y_ecef, rx_pvt.z_ecef,
+                                 rx_pvt.lat_deg, rx_pvt.lon_deg, az_deg, el_deg);
+
+        double dx = sv_x - rx_pvt.x_ecef;
+        double dy = sv_y - rx_pvt.y_ecef;
+        double dz = sv_z - rx_pvt.z_ecef;
+        double range = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (range < 1.0) return false;
+
+        // Radial velocity (m/s) along line-of-sight vector from receiver to satellite
+        double v_radial = (vx * dx + vy * dy + vz * dz) / range;
+        doppler_hz = -v_radial / L1_WAVELENGTH_M;
+        return true;
+    }
+
+    void update_paradigm(bool has_almanac_or_fix, 
                          std::function<void(const std::string&)> ui_log_cb,
                          std::function<void(const std::string&)> debug_log_cb) {
-        if (has_almanac && paradigm_ != SearchParadigm::ALMANAC_TARGETED) {
+        bool alm_ready = (ConstellationManager::getInstance().getAlmanacCount() >= 4) || has_almanac_or_fix;
+        if (alm_ready && has_rx_pos_ && paradigm_ != SearchParadigm::ALMANAC_TARGETED) {
             paradigm_ = SearchParadigm::ALMANAC_TARGETED;
-            ui_log_cb("[+] Almanac available. Maintaining continuous open-sky sweeps.");
-            debug_log_cb("[+] Almanac available. Maintaining continuous open-sky sweeps.");
-        } else if (!has_almanac) {
+            ui_log_cb("[+] Almanac & Pos valid! Shifting to ALMANAC TARGETED acquisition.");
+            debug_log_cb("[+] Almanac & Pos valid! Shifting to ALMANAC TARGETED acquisition.");
+        } else if (!alm_ready) {
             paradigm_ = SearchParadigm::OPEN_SKY_SCAN;
         }
 
@@ -122,13 +193,15 @@ public:
                                std::function<void(const std::string&)> debug_log_cb) {
         if (scan_in_progress_.load()) return;
         scan_in_progress_.store(true);
-        ui_log_cb("[*] Starting Native C++ Open-Sky Scan (" + std::to_string(search_ms_) + " ms window)...");
-        debug_log_cb("[*] Starting Native C++ Open-Sky Scan (" + std::to_string(search_ms_) + " ms window)...");
 
-        std::thread([this, ui_log_cb, debug_log_cb]() {
+        bool use_targeted = (paradigm_ == SearchParadigm::ALMANAC_TARGETED && has_rx_pos_);
+        std::string scan_title = use_targeted ? "Almanac-Targeted Scan" : "Open-Sky Scan";
+        ui_log_cb("[*] Starting Native C++ " + scan_title + " (" + std::to_string(search_ms_) + " ms window)...");
+        debug_log_cb("[*] Starting Native C++ " + scan_title + " (" + std::to_string(search_ms_) + " ms window)...");
+
+        std::thread([this, ui_log_cb, debug_log_cb, use_targeted]() {
             pthread_setname_np(pthread_self(), "PCS");
-            static std::mutex acq_hardware_mutex;
-            std::lock_guard<std::mutex> hw_lock(acq_hardware_mutex);
+            std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
 
             int snap_fd = open("/dev/uio_snap", O_RDWR);
             if (snap_fd < 0) {
@@ -150,26 +223,29 @@ public:
             }
 
             std::ofstream f(ACQ_FILE);
-            if (!f.is_open()) {
-                ui_log_cb("[-] Native Scan failed: Could not write to " + std::string(ACQ_FILE));
-                debug_log_cb("[-] Native Scan failed: Could not write to " + std::string(ACQ_FILE));
-                scan_in_progress_.store(false);
-                return;
+            if (f.is_open()) {
+                f << "PRN,Doppler,Bin,Index,CodePhase,CodeNCO,CAChip,SNR\n";
             }
-
-            f << "PRN,Doppler,Bin,Index,CodePhase,CodeNCO,CAChip,SNR\n";
 
             const char* tbl_hdr = "PRN | Dop(Hz) | Bin  | Idx   | Phase   | Code NCO    | Chip | SNR";
             const char* tbl_div = "----+---------+------+-------+---------+-------------+------+------";
             ui_log_cb(tbl_hdr);
             ui_log_cb(tbl_div);
-
             debug_log_cb(tbl_hdr);
             debug_log_cb(tbl_div);
 
+            PvtSolution local_pvt;
+            {
+                std::lock_guard<std::mutex> lk(mtx_);
+                local_pvt = rx_pvt_;
+            }
+            double eval_tow = local_pvt.rx_tow_sec;
+            if (eval_tow <= 0.0) {
+                eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + 18.0, 604800.0);
+            }
+
             int valid_count = 0;
 
-            // Scan GPS PRNs 1..32 plus North American WAAS GEOs (131, 133, 135, 138)
             std::vector<int> scan_prns;
             for (int p = 1; p <= 32; ++p) scan_prns.push_back(p);
             scan_prns.push_back(131);
@@ -178,17 +254,58 @@ public:
             scan_prns.push_back(138);
 
             for (int prn : scan_prns) {
-                int min_b = (prn >= 120) ? -4 : -20; // WAAS GEOs have near-zero Doppler
-                int max_b = (prn >= 120) ?  4 :  20;
+                int min_b = (prn >= 120) ? -3 : -20;
+                int max_b = (prn >= 120) ?  3 :  20;
+
+                if (use_targeted && prn <= 32) {
+                    double az = 0.0, el = 0.0, pred_dop = 0.0;
+                    if (predict_az_el_doppler((uint8_t)prn, eval_tow, local_pvt, az, el, pred_dop)) {
+                        if (el < 5.0) {
+                            // Satellite is below the horizon! Skip it completely!
+                            continue;
+                        }
+                        int center_bin = (int)std::round(pred_dop / 500.0);
+                        min_b = std::max(-20, center_bin - 2);
+                        max_b = std::min( 20, center_bin + 2);
+                    }
+                }
+
                 AcquisitionResult res = acq_eng.acquire_target(prn, min_b, max_b, baseband, search_ms_);
                 if (res.found && res.snr > 10.5f) {
                     valid_count++;
                     int bin = (int)std::round(res.doppler_hz / 500.0);
                     double phase = (double)res.sample_idx / 16.0;
                     
-                    f << prn << "," << res.doppler_hz << "," << bin << "," 
-                      << res.sample_idx << "," << phase << "," 
-                      << res.code_nco << "," << res.optimal_chip << "," << res.snr << "\n";
+                    if (f.is_open()) {
+                        f << prn << "," << res.doppler_hz << "," << bin << "," 
+                          << res.sample_idx << "," << phase << "," 
+                          << res.code_nco << "," << res.optimal_chip << "," << res.snr << "\n";
+                        f.flush();
+                    }
+
+                    // --- ZERO-WAIT CANDIDATE STREAMING ---
+                    // Push candidate into targets_ immediately so rxsh can hand it off to an idle channel NOW!
+                    {
+                        std::lock_guard<std::mutex> lk(mtx_);
+                        SeedTarget nt{};
+                        nt.prn = (uint8_t)prn;
+                        nt.doppler_hz = res.doppler_hz;
+                        nt.chip_phase = res.code_phase;
+                        nt.snr = res.snr;
+
+                        auto it = std::find_if(targets_.begin(), targets_.end(), [prn](const SeedTarget& existing) {
+                            return existing.prn == (uint8_t)prn;
+                        });
+                        if (it != targets_.end()) {
+                            *it = nt;
+                        } else {
+                            targets_.push_back(nt);
+                        }
+                        std::sort(targets_.begin(), targets_.end(), [](const SeedTarget& a, const SeedTarget& b) {
+                            return a.snr > b.snr;
+                        });
+                        target_timestamps_[(uint8_t)prn] = std::chrono::steady_clock::now();
+                    }
 
                     char line_buf[128];
                     std::snprintf(line_buf, sizeof(line_buf), "%3d | %7.0f | %4d | %5d | %7.2f | %11.2f | %4d | %5.2f",
@@ -198,13 +315,13 @@ public:
                     debug_log_cb(std::string(line_buf));
                 }
             }
-            f.close();
+            if (f.is_open()) f.close();
 
             ui_log_cb(tbl_div);
             debug_log_cb(tbl_div);
 
-            if (load_targets()) {
-                std::string ok_msg = "[+] Native Scan Complete. Loaded " + std::to_string(valid_count) + " high-SNR targets.";
+            if (valid_count > 0) {
+                std::string ok_msg = "[+] Native Scan Complete. Streamed " + std::to_string(valid_count) + " high-SNR targets.";
                 ui_log_cb(ok_msg);
                 debug_log_cb(ok_msg);
             } else {
@@ -214,6 +331,21 @@ public:
             }
             scan_in_progress_.store(false);
         }).detach();
+    }
+
+    // Returns true if this PRN was freshly measured by the background scanner within the last `max_age_ms`
+    bool is_target_fresh(uint8_t prn, int max_age_ms = 2500) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        auto it = target_timestamps_.find(prn);
+        if (it == target_timestamps_.end()) return false;
+        auto age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - it->second).count();
+        return age_ms <= max_age_ms;
+    }
+
+    static std::mutex& get_hw_mutex() {
+        static std::mutex m;
+        return m;
     }
 
     void cycle_search_ms() {
@@ -241,6 +373,9 @@ public:
 private:
     std::mutex mtx_;
     std::vector<SeedTarget> targets_;
+    std::map<uint8_t, std::chrono::steady_clock::time_point> target_timestamps_;
+    PvtSolution rx_pvt_{};
+    bool has_rx_pos_ = false;
     SearchParadigm paradigm_ = SearchParadigm::OPEN_SKY_SCAN;
     std::chrono::steady_clock::time_point last_scan_time_;
     std::atomic<bool> scan_in_progress_{false};

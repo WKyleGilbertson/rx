@@ -146,7 +146,11 @@ int main(int argc, char* argv[]) {
     std::function<void(const std::string&)> push_log_func = push_log;
     std::function<void(const std::string&)> write_debug_func = write_debug_log;
 
+    // Seed SearchManager with our NVRAM position right at boot!
+    search_mgr.set_receiver_state(last_pvt);
+
     while (g_running) {
+        search_mgr.set_receiver_state(last_pvt);
         bool has_stable_fix = last_pvt.valid && (last_pvt.num_sats >= 5);
         search_mgr.update_paradigm(has_stable_fix, push_log_func, write_debug_func);
 
@@ -173,7 +177,7 @@ int main(int argc, char* argv[]) {
                     PvtSolution candidate = PvtSolver::solve(pvt_obs, last_pvt);
                     if (candidate.valid) {
                         consecutive_pvt_rejections = 0;
-                        bool first_fix = !last_pvt.valid;
+                        bool first_fix = !(last_pvt.valid && last_pvt.rx_tow_sec > 0.0);
                         last_pvt = candidate;
 
                         char pvt_log[160];
@@ -200,7 +204,7 @@ int main(int argc, char* argv[]) {
                         last_pvt.num_sats = (int)pvt_obs.size();
                         if (consecutive_pvt_rejections >= 8) {
                             consecutive_pvt_rejections = 0;
-                            last_pvt.valid = false;
+                            last_pvt.rx_tow_sec = 0.0; // Revert to prior position seed without erasing seed Lat/Lon
                             push_log("[!] PVT diverged. Re-aligning bit/frame sync...");
                             chan_mgr.soft_resync_all();
                         }
@@ -232,9 +236,9 @@ int main(int argc, char* argv[]) {
                 }
             }
 
-            // 5. Dynamic 8-Channel Re-Acquisition
+            // 5. Dynamic 8-Channel Re-Acquisition (Supports Zero-Wait Streaming during scans!)
             auto targets = search_mgr.get_targets();
-            if (!search_mgr.is_scanning() && active_channels < NUM_CHANNELS && !targets.empty() && free_channel != -1) {
+            if (active_channels < NUM_CHANNELS && !targets.empty() && free_channel != -1) {
                 if (g_acquisition_mutex.try_lock()) {
                     int active_gps = 0;
                     int active_waas = 0;
@@ -248,6 +252,7 @@ int main(int argc, char* argv[]) {
                     SeedTarget t{};
                     bool eligible = false;
                     int assigned_ch = -1;
+                    bool is_fresh_stream = false;
 
                     for (size_t i = 0; i < targets.size(); i++) {
                         t = targets[next_target_idx % targets.size()];
@@ -269,14 +274,20 @@ int main(int argc, char* argv[]) {
                         }
                         if (already_tracked) continue;
 
+                        bool fresh = search_mgr.is_target_fresh(t.prn, 2500);
+                        // If a scan is currently holding /dev/uio_snap, only hand off freshly streamed targets!
+                        if (search_mgr.is_scanning() && !fresh) continue;
+
                         if (t.prn >= 120) {
                             if (snap.channels[7].state == TrackingState::IDLE) {
                                 assigned_ch = 7;
                                 eligible = true;
+                                is_fresh_stream = fresh;
                                 break;
                             } else if (snap.channels[6].state == TrackingState::IDLE && (active_gps < 7 || active_waas < 1)) {
                                 assigned_ch = 6;
                                 eligible = true;
+                                is_fresh_stream = fresh;
                                 break;
                             }
                         } else {
@@ -284,6 +295,7 @@ int main(int argc, char* argv[]) {
                                 if (snap.channels[c].state == TrackingState::IDLE) {
                                     assigned_ch = c;
                                     eligible = true;
+                                    is_fresh_stream = fresh;
                                     break;
                                 }
                             }
@@ -292,6 +304,7 @@ int main(int argc, char* argv[]) {
                             if (active_gps >= 5 && snap.channels[6].state == TrackingState::IDLE) {
                                 assigned_ch = 6;
                                 eligible = true;
+                                is_fresh_stream = fresh;
                                 break;
                             }
                         }
@@ -299,34 +312,51 @@ int main(int argc, char* argv[]) {
 
                     if (eligible && assigned_ch != -1) {
                         prn_cooldowns[t.prn] = std::chrono::steady_clock::now();
-                        push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
 
-                        std::thread([t, assigned_ch, &acq_eng, cmd_queue, push_log_func]() {
-                            int snap_fd = open("/dev/uio_snap", O_RDWR);
-                            if (snap_fd >= 0) {
-                                auto bb = acq_eng.capture_baseband(snap_fd, 2);
-                                close(snap_fd);
-
-                                int c_bin = std::round(t.doppler_hz / 500.0);
-                                auto fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
-
-                                if (fft_res.found) {
-                                    ChannelControlCommand cmd = {
-                                        .channel_idx           = (uint8_t)assigned_ch,
-                                        .target_prn            = t.prn,
-                                        .enable                = true,
-                                        .seed_doppler_hz       = fft_res.doppler_hz,
-                                        .seed_code_phase_chips = fft_res.code_phase,
-                                        .force_reacquire       = true
-                                    };
-                                    ipc_queue_send(cmd_queue, &cmd, 100);
-                                    push_log_func("[+] Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
-                                } else {
-                                    push_log_func("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
-                                }
-                            }
+                        if (is_fresh_stream) {
+                            // ZERO-WAIT STREAMING HANDOFF: Candidate was just found by the active scan!
+                            ChannelControlCommand cmd = {
+                                .channel_idx           = (uint8_t)assigned_ch,
+                                .target_prn            = t.prn,
+                                .enable                = true,
+                                .seed_doppler_hz       = t.doppler_hz,
+                                .seed_code_phase_chips = t.chip_phase,
+                                .force_reacquire       = true
+                            };
+                            ipc_queue_send(cmd_queue, &cmd, 100);
+                            push_log("[+] Zero-Wait Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
                             g_acquisition_mutex.unlock();
-                        }).detach();
+                        } else {
+                            push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
+
+                            std::thread([t, assigned_ch, &acq_eng, cmd_queue, push_log_func]() {
+                                std::lock_guard<std::mutex> hw_lock(SearchManager::get_hw_mutex());
+                                int snap_fd = open("/dev/uio_snap", O_RDWR);
+                                if (snap_fd >= 0) {
+                                    auto bb = acq_eng.capture_baseband(snap_fd, 2);
+                                    close(snap_fd);
+
+                                    int c_bin = std::round(t.doppler_hz / 500.0);
+                                    auto fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
+
+                                    if (fft_res.found) {
+                                        ChannelControlCommand cmd = {
+                                            .channel_idx           = (uint8_t)assigned_ch,
+                                            .target_prn            = t.prn,
+                                            .enable                = true,
+                                            .seed_doppler_hz       = fft_res.doppler_hz,
+                                            .seed_code_phase_chips = fft_res.code_phase,
+                                            .force_reacquire       = true
+                                        };
+                                        ipc_queue_send(cmd_queue, &cmd, 100);
+                                        push_log_func("[+] Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+                                    } else {
+                                        push_log_func("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
+                                    }
+                                }
+                                g_acquisition_mutex.unlock();
+                            }).detach();
+                        }
                     } else {
                         g_acquisition_mutex.unlock();
                     }
