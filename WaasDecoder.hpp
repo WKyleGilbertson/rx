@@ -37,6 +37,7 @@ public:
         bits_since_lock_ = 0;
         crc_pass_count_ = 0;
         crc_fail_count_ = 0;
+        consec_crc_fails_ = 0;
         current_msg_start_tow_ = 0.0;
     }
 
@@ -169,19 +170,20 @@ private:
                     }
                 }
             }
-        } else if (phase == locked_phase_) {
+       } else if (phase == locked_phase_) {
             bits_since_lock_++;
             if (ring.size() >= 250) {
                 if (check_crc24(ring.data(), locked_inv_)) {
-                    crc_fail_count_ = 0;
                     crc_pass_count_++;
+                    consec_crc_fails_ = 0; // <-- Reset consecutive fail counter on pass
                     bits_since_lock_ = 0;
                     if (current_msg_start_tow_ > 0.0) current_msg_start_tow_ += 1.0;
                     handle_valid_frame(ring.data(), locked_inv_, false);
                 } else {
                     crc_fail_count_++;
-                    if (crc_fail_count_ >= 3) {
+                    if (++consec_crc_fails_ >= 3) { // <-- Only drop sync on 3 CONSECUTIVE fails
                         sync_locked_ = false;
+                        consec_crc_fails_ = 0;
                     }
                 }
                 ring.clear();
@@ -300,6 +302,7 @@ private:
     int bits_since_lock_ = 0;
     int crc_pass_count_ = 0;
     int crc_fail_count_ = 0;
+    int consec_crc_fails_ = 0;
 
     double current_msg_start_tow_ = 0.0;
     WaasEphemeris eph_;

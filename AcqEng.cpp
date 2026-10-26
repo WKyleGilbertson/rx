@@ -159,9 +159,12 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
     AcquisitionResult res = {false, prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
     if (map_base == MAP_FAILED) return res;
 
-    std::vector<ComplexSample> prn_fft = get_prn_spectrum(prn);
-    if (prn_fft[0].i == 0 && prn_fft[0].q == 0) return res;
     flock(uio_fd, LOCK_EX);
+    std::vector<ComplexSample> prn_fft = get_prn_spectrum(prn);
+    if (prn_fft[0].i == 0 && prn_fft[0].q == 0) {
+        flock(uio_fd, LOCK_UN);
+        return res;
+    }
 
     float best_snr = 0.0f;
     int best_doppler = 0;
