@@ -264,7 +264,13 @@ public:
             }
             double eval_tow = local_pvt.rx_tow_sec;
             if (eval_tow <= 0.0) {
-                eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + 18.0, 604800.0);
+            int leap_secs = 18; // Safe fallback
+                auto utc = ConstellationManager::getInstance().getUtc();
+                if (utc.isValid) {
+                    leap_secs = utc.dt_ls;
+                }
+                eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + leap_secs, 604800.0);
+            //    eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + 18.0, 604800.0);
             }
 
             int valid_count = 0;

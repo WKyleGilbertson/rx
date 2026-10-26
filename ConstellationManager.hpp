@@ -76,6 +76,18 @@ public:
         return _iono;
     }
 
+    bool commitUtc(const UtcParams &utc) {
+        std::lock_guard<std::mutex> lock(_mtx);
+        bool first = !_utc.isValid;
+        _utc = utc;
+        return first;
+    }
+
+    UtcParams getUtc() {
+        std::lock_guard<std::mutex> lock(_mtx);
+        return _utc;
+    }
+
     void printEphemerisSanityCheck(int prn)
     {
         std::lock_guard<std::mutex> lock(_mtx);
@@ -111,5 +123,6 @@ private:
     std::unordered_map<int, Ephemeris> _ephemerisDB;
     std::unordered_map<int, AlmanacEntry> _almanacDB;
     IonoParams _iono;
+    UtcParams _utc;
     std::mutex _mtx;
 };

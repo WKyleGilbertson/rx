@@ -300,15 +300,32 @@ void NavDecoder::decode_subframe(int subframeID) {
             iono.beta[2]  = (double)extend_sign((_subframeWords[4] >> 8) & 0xFFU, 8) * pow(2, 16);
             iono.beta[3]  = (double)extend_sign(_subframeWords[4] & 0xFFU, 8)        * pow(2, 16);
             iono.isValid  = true;
-
-            int8_t dt_ls = (int8_t)extend_sign((_subframeWords[8] >> 16) & 0xFFU, 8);
+            // --- DECODE UTC PARAMETERS (IS-GPS-200 Section 20.3.3.5.2.4) ---
+            UtcParams utc = {};
+            utc.A1 = (double)extend_sign(_subframeWords[5] & 0xFFFFFFU, 24) * pow(2, -50);
             
+            uint32_t a0_msb = _subframeWords[6] & 0xFFFFFFU;
+            uint32_t a0_lsb = (_subframeWords[7] >> 16) & 0xFFU;
+            uint32_t a0_raw = (a0_msb << 8) | a0_lsb;
+            utc.A0 = (double)extend_sign(a0_raw, 32) * pow(2, -30);
+            
+            utc.tot = ((_subframeWords[7] >> 8) & 0xFFU) * 4096;
+            utc.WNt = _subframeWords[7] & 0xFFU;
+            
+            utc.dt_ls  = (int8_t)extend_sign((_subframeWords[8] >> 16) & 0xFFU, 8);
+            utc.wn_lsf = (_subframeWords[8] >> 8) & 0xFFU;
+            utc.dn     = _subframeWords[8] & 0xFFU;
+            utc.dt_lsf = (int8_t)extend_sign((_subframeWords[9] >> 16) & 0xFFU, 8);
+            utc.isValid = true;
+            // ---------------------------------------------------------------
+            
+            //int8_t dt_ls = (int8_t)extend_sign((_subframeWords[8] >> 16) & 0xFFU, 8);
             // Queue Subframe 4, Page 18 to be written to EEPROM
             EepromStorage::getInstance().queue_subframe(_prn, 4, 18, _subframeWords);
             
             if (ConstellationManager::getInstance().commitIono(iono)) {
                 printf("[IONO] Decoded Klobuchar Iono & UTC (via PRN %02d): a0=%.2e b0=%.2e dTls=%ds\n",
-                       _prn, iono.alpha[0], iono.beta[0], (int)dt_ls);
+                       _prn, iono.alpha[0], iono.beta[0], (int)utc.dt_ls);
 
             }
         }

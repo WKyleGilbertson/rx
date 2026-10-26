@@ -208,8 +208,30 @@ int main(int argc, char* argv[]) {
                         nvs.last_lat_deg = last_pvt.lat_deg;
                         nvs.last_lon_deg = last_pvt.lon_deg;
                         nvs.last_alt_m   = (float)last_pvt.alt_m;
-                        nvs.rtc_unix_sec = (uint32_t)std::time(nullptr);
+                        
+                        // --- CALCULATE TRUE UNIX TIME USING LIVE LEAP SECONDS ---
+                        int leap_secs = 18;
+                        auto utc = ConstellationManager::getInstance().getUtc();
+                        if (utc.isValid) leap_secs = utc.dt_ls;
+                        
+                        if (latest_gps_week > 0) {
+                            // GPS Epoch is Jan 6, 1980 (315964800 Unix Time)
+                            nvs.rtc_unix_sec = (uint32_t)((latest_gps_week * 604800) + last_pvt.rx_tow_sec + 315964800 - leap_secs);
+                        } else {
+                            nvs.rtc_unix_sec = (uint32_t)std::time(nullptr);
+                        }
+                        // --------------------------------------------------------
+                        
                         NvramStorage::save(nvs);
+                        /*
+                        // Auto-save good fix to NVRAM
+                        HotStartNavState nvs = {};
+                        nvs.magic = 0x484F5453;
+                        nvs.last_lat_deg = last_pvt.lat_deg;
+                        nvs.last_lon_deg = last_pvt.lon_deg;
+                        nvs.last_alt_m   = (float)last_pvt.alt_m;
+                        nvs.rtc_unix_sec = (uint32_t)std::time(nullptr);
+                        NvramStorage::save(nvs); */
 
                     } else {
                         consecutive_pvt_rejections++;

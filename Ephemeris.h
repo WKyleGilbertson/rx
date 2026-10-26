@@ -69,3 +69,15 @@ struct IonoParams {
     double alpha[4] = {0.0, 0.0, 0.0, 0.0};
     double beta[4]  = {0.0, 0.0, 0.0, 0.0};
 };
+
+struct UtcParams {
+    bool isValid = false;
+    double A0 = 0.0;
+    double A1 = 0.0;
+    int tot = 0;
+    int WNt = 0;
+    int dt_ls = 18;    // Current leap seconds
+    int dt_lsf = 18;   // Future leap seconds
+    int wn_lsf = 0;
+    int dn = 0;
+};
