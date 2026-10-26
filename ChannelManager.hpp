@@ -24,6 +24,7 @@ struct ChannelUiSnapshot
     float doppler = 0.0f;
     double code_phase = 0.0;
     int32_t i_prompt = 0;
+    int32_t q_prompt = 0;
     std::string sf_str = "---";
     int parity_pass = 0;
     int parity_fail = 0;
@@ -450,6 +451,7 @@ public:
             u.doppler = ema_doppler_[c];
             u.code_phase = (double)ch.epoch_idx / 16.0;
             u.i_prompt = ch.i_prompt;
+            u.q_prompt = ch.q_prompt;
 
             if (decoders_[c] && !is_sbas)
             {
