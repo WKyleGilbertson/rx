@@ -319,7 +319,6 @@ void NavDecoder::decode_subframe(int subframeID) {
             utc.isValid = true;
             // ---------------------------------------------------------------
             
-            //int8_t dt_ls = (int8_t)extend_sign((_subframeWords[8] >> 16) & 0xFFU, 8);
             // Queue Subframe 4, Page 18 to be written to EEPROM
             EepromStorage::getInstance().queue_subframe(_prn, 4, 18, _subframeWords);
             
