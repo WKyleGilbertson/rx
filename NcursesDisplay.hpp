@@ -139,7 +139,7 @@ public:
             const auto& u = chans[c];
             if (u.state_str == "IDLE  ") {
                 attron(COLOR_PAIR(PAIR_NEUTRAL));
-                mvprintw(7 + c, 2, "%2d | %3d | IDLE   |  0.0 |  0.00 |      0.0 |    0.000 |       0 | --- | 0/0  ", c, u.prn);
+                mvprintw(7 + c, 2, "%2d | %3d | IDLE   |  0.0 |  0.00 |      0.0 |    0.000 |   ---    | --- | 0/0  ", c, u.prn);
                 attroff(COLOR_PAIR(PAIR_NEUTRAL));
                 clrtoeol();
                 continue;
