@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <algorithm>
 #include "Ephemeris.h"
+#include "ConstellationManager.hpp"
 
 struct SatObservation {
     int prn;
@@ -161,6 +162,58 @@ public:
         el_deg = std::asin(u / std::sqrt(e*e + n*n + u*u)) * 180.0 / M_PI;
     }
 
+    // Computes IS-GPS-200 Section 20.3.3.5.2.5 Klobuchar Ionospheric + Saastamoinen Tropospheric delay (meters)
+    static double compute_atmos_delay_m(double sv_x, double sv_y, double sv_z,
+                                        double rx_x, double rx_y, double rx_z,
+                                        double t_gps_sec)
+    {
+        double r_rx = std::sqrt(rx_x * rx_x + rx_y * rx_y + rx_z * rx_z);
+        if (r_rx < 6000000.0) return 0.0; // Receiver position not yet converged
+
+        double lat_deg = 0.0, lon_deg = 0.0, alt_m = 0.0;
+        ecef_to_lla(rx_x, rx_y, rx_z, lat_deg, lon_deg, alt_m);
+
+        double az_deg = 0.0, el_deg = 0.0;
+        compute_az_el(sv_x, sv_y, sv_z, rx_x, rx_y, rx_z, lat_deg, lon_deg, az_deg, el_deg);
+        if (el_deg < 2.0) return 0.0;
+
+        // 1. Saastamoinen / Hopfield Tropospheric Delay (scaled for receiver altitude)
+        double el_rad = el_deg * (M_PI / 180.0);
+        double h_km = std::clamp(alt_m * 0.001, 0.0, 10.0);
+        double tropo_m = (2.312 * std::exp(-h_km / 7.0)) / (std::sin(el_rad) + 0.0121);
+
+        // 2. IS-GPS-200 Klobuchar Ionospheric Delay (in semicircles)
+        double iono_m = 0.0;
+        IonoParams iono = ConstellationManager::getInstance().getIono();
+        if (iono.isValid) {
+            double el_sc  = el_deg / 180.0;
+            double az_rad = az_deg * (M_PI / 180.0);
+            double phi_u  = lat_deg / 180.0;
+            double lam_u  = lon_deg / 180.0;
+
+            double psi = (0.0137 / (el_sc + 0.11)) - 0.022;
+            double phi_i = std::clamp(phi_u + psi * std::cos(az_rad), -0.416, 0.416);
+            double lam_i = lam_u + (psi * std::sin(az_rad)) / std::cos(phi_i * M_PI);
+            double phi_m = phi_i + 0.064 * std::cos((lam_i - 1.616) * M_PI);
+
+            double t_local = std::fmod(43200.0 * lam_i + t_gps_sec, 86400.0);
+            if (t_local < 0.0) t_local += 86400.0;
+
+            double amp = iono.alpha[0] + phi_m * (iono.alpha[1] + phi_m * (iono.alpha[2] + phi_m * iono.alpha[3]));
+            if (amp < 0.0) amp = 0.0;
+            double per = iono.beta[0]  + phi_m * (iono.beta[1]  + phi_m * (iono.beta[2]  + phi_m * iono.beta[3]));
+            if (per < 72000.0) per = 72000.0;
+
+            double x_i = 2.0 * M_PI * (t_local - 50400.0) / per;
+            double F   = 1.0 + 16.0 * std::pow(0.53 - el_sc, 3.0);
+            double t_iono_sec = F * ((std::fabs(x_i) < 1.57)
+                ? (5.0e-9 + amp * (1.0 - (x_i * x_i) / 2.0 + std::pow(x_i, 4.0) / 24.0))
+                : 5.0e-9);
+            iono_m = t_iono_sec * C_MPS;
+        }
+        return tropo_m + iono_m;
+    }
+
     static bool solve_4x4(double A[4][4], double b[4], double x[4]) {
         double M[4][5];
         for (int r = 0; r < 4; ++r) {
@@ -267,17 +320,17 @@ public:
                 double y_rot = -c_svx[i] * std::sin(theta) + c_svy[i] * std::cos(theta);
                 double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (c_svz[i] - zu)*(c_svz[i] - zu));
 
-                // Expected transmit time based on med_rx_gps and geometric range:
-                double expected_tx = med_rx_gps - (rho / C_MPS) + c_clk[i];
+                double atmos_m = compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i], xu, yu, zu, coarse_obs[i].tx_time_sec);
+                // Expected transmit time based on med_rx_gps and geometric range (including atmospheric delay):
+                double expected_tx = med_rx_gps - ((rho + atmos_m) / C_MPS) + c_clk[i];
                 // Snap integer millisecond N so that (N*0.001 - sub_ms*0.001) is closest to expected_tx:
                 double n_ms = std::round((expected_tx + coarse_obs[i].sub_ms * 0.001) * 1000.0);
                 coarse_obs[i].tx_time_sec = (n_ms - coarse_obs[i].sub_ms) * 0.001;
-
                 // Recompute GEO state at exact transmit time
                 compute_waas_pos_clock(coarse_obs[i].waas_eph, coarse_obs[i].tx_time_sec,
                                        c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
-
-                c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + (rho / C_MPS);
+                // Final receiver time calculation with atmospheric delay included
+                c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + ((rho + atmos_m) / C_MPS);
             }
         }
 
@@ -306,7 +359,9 @@ public:
                 sv_x.push_back(c_svx[i]);
                 sv_y.push_back(c_svy[i]);
                 sv_z.push_back(c_svz[i]);
-                pr_m.push_back(((t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * C_MPS);
+                // Calculate and subtract the atmospheric delay from the measured pseudorange
+                double atmos_m = compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i], xu, yu, zu, coarse_obs[i].tx_time_sec);
+                pr_m.push_back(((t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * C_MPS - atmos_m);
             }
         }
 
