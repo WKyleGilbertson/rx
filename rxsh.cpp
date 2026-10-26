@@ -126,6 +126,7 @@ int main(int argc, char* argv[]) {
 
     std::set<uint8_t> masked_prns;
     std::map<uint8_t, std::chrono::steady_clock::time_point> prn_cooldowns;
+    std::mutex cooldown_mtx;
     size_t next_target_idx = 0;
 
     TrackingEpochSnapshot snap = {};
@@ -171,9 +172,13 @@ int main(int argc, char* argv[]) {
             int active_channels = 0;
             int free_channel = -1;
             
-            auto ui_chans = chan_mgr.update_and_get_ui(
-                snap, masked_prns, prn_cooldowns, cmd_queue, active_channels, free_channel,
-                latest_gps_week, push_log_func, write_debug_func);
+            std::array<ChannelUiSnapshot, NUM_CHANNELS> ui_chans;
+            {
+                std::lock_guard<std::mutex> cd_lk(cooldown_mtx);
+                ui_chans = chan_mgr.update_and_get_ui(
+                    snap, masked_prns, prn_cooldowns, cmd_queue, active_channels, free_channel,
+                    latest_gps_week, push_log_func, write_debug_func);
+            }
 
             // 1 Hz PVT Solver & NVRAM Auto-save
             if (snap.epoch_counter_ms - last_pvt_epoch >= 1000) {
@@ -260,87 +265,111 @@ int main(int argc, char* argv[]) {
                     bool eligible = false;
                     int assigned_ch = -1;
 
-                    for (size_t i = 0; i < targets.size(); i++) {
-                        t = targets[next_target_idx % targets.size()];
-                        next_target_idx = (next_target_idx + 1) % targets.size();
+                    {
+                        std::lock_guard<std::mutex> cd_lk(cooldown_mtx);
+                        for (size_t i = 0; i < targets.size(); i++) {
+                            t = targets[next_target_idx % targets.size()];
+                            next_target_idx = (next_target_idx + 1) % targets.size();
 
-                        if (masked_prns.count(t.prn)) continue;
-                        if (prn_cooldowns.count(t.prn)) {
-                            auto el = std::chrono::duration_cast<std::chrono::seconds>(
-                                std::chrono::steady_clock::now() - prn_cooldowns[t.prn]).count();
-                            if (el < 180) continue; 
-                        }
-
-                        bool already_tracked = false;
-                        for (int c = 0; c < NUM_CHANNELS; c++) {
-                            if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn == t.prn) {
-                                already_tracked = true;
-                                break;
+                            if (masked_prns.count(t.prn)) continue;
+                            if (prn_cooldowns.count(t.prn)) {
+                                auto el = std::chrono::duration_cast<std::chrono::seconds>(
+                                    std::chrono::steady_clock::now() - prn_cooldowns[t.prn]).count();
+                                if (el < 60) continue; 
                             }
-                        }
-                        if (already_tracked) continue;
 
-                        if (t.prn >= 120) {
-                            if (snap.channels[7].state == TrackingState::IDLE) {
-                                assigned_ch = 7;
-                                eligible = true;
-                                break;
-                            } else if (snap.channels[6].state == TrackingState::IDLE && (active_gps < 7 || active_waas < 1)) {
-                                assigned_ch = 6;
-                                eligible = true;
-                                break;
+                            bool already_tracked = false;
+                            for (int c = 0; c < NUM_CHANNELS; c++) {
+                                if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn == t.prn) {
+                                    already_tracked = true;
+                                    break;
+                                }
                             }
-                        } else {
-                            for (int c = 0; c < 6; c++) {
-                                if (snap.channels[c].state == TrackingState::IDLE) {
-                                    assigned_ch = c;
+                            if (already_tracked) continue;
+
+                            if (t.prn >= 120) {
+                                if (snap.channels[7].state == TrackingState::IDLE) {
+                                    assigned_ch = 7;
+                                    eligible = true;
+                                    break;
+                                } else if (snap.channels[6].state == TrackingState::IDLE && (active_gps < 7 || active_waas < 1)) {
+                                    assigned_ch = 6;
+                                    eligible = true;
+                                    break;
+                                }
+                            } else {
+                                for (int c = 0; c < 6; c++) {
+                                    if (snap.channels[c].state == TrackingState::IDLE) {
+                                        assigned_ch = c;
+                                        eligible = true;
+                                        break;
+                                    }
+                                }
+                                if (eligible) break;
+
+                                if (active_gps >= 5 && snap.channels[6].state == TrackingState::IDLE) {
+                                    assigned_ch = 6;
                                     eligible = true;
                                     break;
                                 }
                             }
-                            if (eligible) break;
+                        }
 
-                            if (active_gps >= 5 && snap.channels[6].state == TrackingState::IDLE) {
-                                assigned_ch = 6;
-                                eligible = true;
-                                break;
-                            }
+                        if (eligible && assigned_ch != -1) {
+                            prn_cooldowns[t.prn] = std::chrono::steady_clock::now();
                         }
                     }
 
                     if (eligible && assigned_ch != -1) {
-                        prn_cooldowns[t.prn] = std::chrono::steady_clock::now();
                         push_log("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
 
-                        std::thread([t, assigned_ch, &acq_eng, cmd_queue, push_log_func]() {
-                            std::vector<ComplexSample> bb;
+                        std::thread([t, assigned_ch, &acq_eng, cmd_queue, push_log_func, &prn_cooldowns, &cooldown_mtx]() {
+                            AcquisitionResult fft_res = {false, t.prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
                             {
-                                std::lock_guard<std::mutex> snap_lock(SearchManager::get_hw_mutex());
+                                // Hold get_hw_mutex() across BOTH /dev/uio_snap capture AND /dev/uio0 FFT
+                                // so rxsh and SearchManager never collide on the hardware FFT registers!
+                                std::lock_guard<std::mutex> hw_lock(SearchManager::get_hw_mutex());
                                 int snap_fd = open("/dev/uio_snap", O_RDWR);
                                 if (snap_fd >= 0) {
-                                    bb = acq_eng.capture_baseband(snap_fd, 2);
+                                    auto bb = acq_eng.capture_baseband(snap_fd, 2);
                                     close(snap_fd);
+
+                                    if (!bb.empty()) {
+                                        int c_bin = std::round(t.doppler_hz / 500.0);
+                                        // 1. Try center bin with 100 Hz Vernier refinement
+                                        fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
+                                        // 2. If satellite Doppler drifted by 1 bin since scan, check adjacent bins with Vernier!
+                                        if (!fft_res.found) {
+                                            auto r_minus = acq_eng.acquire_target(t.prn, c_bin - 1, c_bin - 1, bb, 2);
+                                            auto r_plus  = acq_eng.acquire_target(t.prn, c_bin + 1, c_bin + 1, bb, 2);
+                                            if (r_minus.found && (!r_plus.found || r_minus.snr >= r_plus.snr)) {
+                                                fft_res = r_minus;
+                                            } else if (r_plus.found) {
+                                                fft_res = r_plus;
+                                            }
+                                        }
+                                    }
                                 }
                             }
 
-                            if (!bb.empty()) {
-                                int c_bin = std::round(t.doppler_hz / 500.0);
-                                auto fft_res = acq_eng.acquire_target(t.prn, c_bin, c_bin, bb, 2);
-
-                                if (fft_res.found) {
-                                    ChannelControlCommand cmd = {
-                                        .channel_idx           = (uint8_t)assigned_ch,
-                                        .target_prn            = t.prn,
-                                        .enable                = true,
-                                        .seed_doppler_hz       = fft_res.doppler_hz,
-                                        .seed_code_phase_chips = fft_res.code_phase,
-                                        .force_reacquire       = true
-                                    };
-                                    ipc_queue_send(cmd_queue, &cmd, 100);
-                                    push_log_func("[+] Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
-                                } else {
-                                    push_log_func("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
+                            if (fft_res.found) {
+                                ChannelControlCommand cmd = {
+                                    .channel_idx           = (uint8_t)assigned_ch,
+                                    .target_prn            = t.prn,
+                                    .enable                = true,
+                                    .seed_doppler_hz       = fft_res.doppler_hz,
+                                    .seed_code_phase_chips = fft_res.code_phase,
+                                    .force_reacquire       = true
+                                };
+                                ipc_queue_send(cmd_queue, &cmd, 100);
+                                push_log_func("[+] Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+                            } else {
+                                // Only cooldown for 15s (instead of 60s) if verification missed so we retry soon
+                                {
+                                    std::lock_guard<std::mutex> cd_lk(cooldown_mtx);
+                                    prn_cooldowns[t.prn] = std::chrono::steady_clock::now() - std::chrono::seconds(45);
                                 }
+                                push_log_func("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
                             }
                             g_acquisition_mutex.unlock();
                         }).detach();

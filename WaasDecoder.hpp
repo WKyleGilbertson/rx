@@ -173,6 +173,7 @@ private:
             bits_since_lock_++;
             if (ring.size() >= 250) {
                 if (check_crc24(ring.data(), locked_inv_)) {
+                    crc_fail_count_ = 0;
                     crc_pass_count_++;
                     bits_since_lock_ = 0;
                     if (current_msg_start_tow_ > 0.0) current_msg_start_tow_ += 1.0;

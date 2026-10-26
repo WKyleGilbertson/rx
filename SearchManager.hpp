@@ -27,7 +27,7 @@ class SearchManager {
 public:
     static constexpr const char* ACQ_DIR  = "/tmp/l1if";
     static constexpr const char* ACQ_FILE = "/tmp/l1if/acq_results.txt";
-    static constexpr int SCAN_INTERVAL_SEC = 300; // 5 minutes
+    static constexpr int SCAN_INTERVAL_SEC = 120; // Check every 2 minutes if channels are open
     static constexpr double L1_WAVELENGTH_M = 299792458.0 / 1575420000.0; // ~0.19029367 m
 
     SearchManager() {
@@ -117,13 +117,15 @@ public:
 
     // Predicts Azimuth, Elevation, and Line-of-Sight Doppler from Ephemeris or Almanac
     static bool predict_az_el_doppler(uint8_t prn, double eval_tow, const PvtSolution& rx_pvt,
-                                      double& az_deg, double& el_deg, double& doppler_hz)
+                                      double& az_deg, double& el_deg, double& doppler_hz, bool& from_eph)
     {
+        from_eph = false;
         if (prn > 32) return false;
         auto& cm = ConstellationManager::getInstance();
         Ephemeris eph = {};
         if (cm.hasValidEphemeris(prn)) {
             eph = cm.getEphemeris(prn);
+            from_eph = true;
         } else if (cm.hasValidAlmanac(prn)) {
             AlmanacEntry alm = cm.getAlmanac(prn);
             if (alm.health != 0) return false;
@@ -168,8 +170,8 @@ public:
 
         // Radial velocity (m/s) along line-of-sight vector from receiver to satellite
         double v_radial = (vx * dx + vy * dy + vz * dz) / range;
-        // Include ~ -280 Hz nominal TCXO offset observed on L1IFCape
-        doppler_hz = (-v_radial / L1_WAVELENGTH_M) - 280.0;
+        // Include ~ -275 Hz nominal TCXO offset observed on L1IFCape
+        doppler_hz = (-v_radial / L1_WAVELENGTH_M) - 275.0;
         return true;
     }
 
@@ -188,14 +190,16 @@ public:
         auto now = std::chrono::steady_clock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - last_scan_time_).count();
 
-        if (!scan_in_progress_.load() && elapsed >= SCAN_INTERVAL_SEC) {
+        size_t tracked_cnt = 0;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            tracked_cnt = tracked_prns_.size();
+        }
+
+        // Scan faster (every 45s) when we have fewer than 6 satellites locked, or every 120s if < 8
+        int interval = (tracked_cnt < 6) ? 45 : SCAN_INTERVAL_SEC;
+        if (!scan_in_progress_.load() && elapsed >= interval) {
             last_scan_time_ = now;
-            size_t tracked_cnt = 0;
-            {
-                std::lock_guard<std::mutex> lk(mtx_);
-                tracked_cnt = tracked_prns_.size();
-            }
-            // Only trigger periodic background scan if we have at least one open channel
             if (tracked_cnt < 8) {
                 trigger_open_sky_scan(ui_log_cb, debug_log_cb);
             }
@@ -218,9 +222,7 @@ public:
             AcquisitionEngine acq_eng;
             std::vector<ComplexSample> baseband;
             {
-                // Only hold snap_mutex while capturing from /dev/uio_snap (a few ms),
-                // so rxsh can freely use /dev/uio_snap to verify & hand off targets during the scan!
-                std::lock_guard<std::mutex> snap_lock(get_hw_mutex());
+                std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
                 int snap_fd = open("/dev/uio_snap", O_RDWR);
                 if (snap_fd < 0) {
                     ui_log_cb("[-] Native Scan failed: Could not open /dev/uio_snap");
@@ -265,7 +267,6 @@ public:
 
             int valid_count = 0;
 
-            // Prioritize visible satellites by elevation when Almanac/Ephemeris is available
             struct ScanCandidate {
                 int prn;
                 int min_b;
@@ -281,27 +282,27 @@ public:
                 double el = 90.0;
                 if (use_targeted) {
                     double az = 0.0, pred_el = 0.0, pred_dop = 0.0;
-                    if (predict_az_el_doppler((uint8_t)prn, eval_tow, local_pvt, az, pred_el, pred_dop)) {
-                        if (pred_el < 5.0) {
+                    bool from_eph = false;
+                    if (predict_az_el_doppler((uint8_t)prn, eval_tow, local_pvt, az, pred_el, pred_dop, from_eph)) {
+                        if (pred_el < 0.0) {
                             continue; // Below horizon — skip!
                         }
                         el = pred_el;
                         int center_bin = (int)std::round(pred_dop / 500.0);
-                        min_b = std::max(-20, center_bin - 4);
-                        max_b = std::min( 20, center_bin + 4);
+                        int half_span = from_eph ? 4 : 8; // +/- 2000 Hz for Eph, +/- 4000 Hz for Alm
+                        min_b = std::max(-20, center_bin - half_span);
+                        max_b = std::min( 20, center_bin + half_span);
                     }
                 }
                 scan_list.push_back({prn, min_b, max_b, el});
             }
 
-            // Sort GPS candidates highest-elevation first so the strongest satellites lock first!
             if (use_targeted) {
                 std::sort(scan_list.begin(), scan_list.end(), [](const ScanCandidate& a, const ScanCandidate& b) {
                     return a.el > b.el;
                 });
             }
 
-            // Append WAAS GEOs (if not already tracked)
             for (int w_prn : {131, 133, 135, 138}) {
                 if (!currently_tracked.count((uint8_t)w_prn)) {
                     scan_list.push_back({w_prn, -3, 3, 45.0});
@@ -310,7 +311,14 @@ public:
 
             for (const auto& item : scan_list) {
                 int prn = item.prn;
-                AcquisitionResult res = acq_eng.acquire_target(prn, item.min_b, item.max_b, baseband, search_ms_);
+                AcquisitionResult res;
+                {
+                    // Lock get_hw_mutex() per PRN so rxsh's verification thread never collides
+                    // with get_prn_spectrum() on /dev/uio0, while allowing rxsh to interleave between PRNs!
+                    std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
+                    res = acq_eng.acquire_target(prn, item.min_b, item.max_b, baseband, search_ms_);
+                }
+
                 if (res.found && res.snr > 10.5f) {
                     valid_count++;
                     int bin = (int)std::round(res.doppler_hz / 500.0);
@@ -323,7 +331,6 @@ public:
                         f.flush();
                     }
 
-                    // Stream candidate into targets_ immediately so rxsh can verify & hand it off NOW!
                     {
                         std::lock_guard<std::mutex> lk(mtx_);
                         SeedTarget nt{};
