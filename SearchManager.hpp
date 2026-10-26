@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include <set>
 #include <string>
 #include <fstream>
 #include <sstream>
@@ -67,12 +68,10 @@ public:
                 std::getline(ss, token, ','); t.doppler_hz = std::stod(token);
                 std::getline(ss, token, ','); // Bin
                 std::getline(ss, token, ','); // Idx
-                std::getline(ss, token, ','); double code_phase = std::stod(token);
+                std::getline(ss, token, ','); // Phase (sample_idx / 16.0)
                 std::getline(ss, token, ','); // CodeNCO
-                std::getline(ss, token, ','); double ca_chip = std::stod(token);
+                std::getline(ss, token, ','); t.chip_phase = std::stod(token); // CAChip (optimal_chip)
                 std::getline(ss, token, ','); t.snr = std::stod(token);
-
-                t.chip_phase = (code_phase > 0.0) ? code_phase : ca_chip;
 
                 if (t.snr > 9.0 && t.snr < 105.0) {
                     newly_loaded.push_back(t);
@@ -106,13 +105,14 @@ public:
         return !targets_.empty();
     }
 
-    // Feed current or prior seed PVT into SearchManager so Almanac targeting knows our ECEF/LLA!
-    void set_receiver_state(const PvtSolution& pvt) {
+    // Feed current or prior seed PVT and currently tracked PRNs into SearchManager
+    void set_receiver_state(const PvtSolution& pvt, const std::set<uint8_t>& tracked_prns = {}) {
         std::lock_guard<std::mutex> lk(mtx_);
         if (pvt.valid || pvt.lat_deg != 0.0) {
             rx_pvt_ = pvt;
             has_rx_pos_ = true;
         }
+        tracked_prns_ = tracked_prns;
     }
 
     // Predicts Azimuth, Elevation, and Line-of-Sight Doppler from Ephemeris or Almanac
@@ -126,6 +126,8 @@ public:
             eph = cm.getEphemeris(prn);
         } else if (cm.hasValidAlmanac(prn)) {
             AlmanacEntry alm = cm.getAlmanac(prn);
+            if (alm.health != 0) return false;
+            eph.isValid = true;
             eph.sqrta = alm.sqrta;
             eph.ecc = alm.ecc;
             eph.i0 = alm.i0;
@@ -135,6 +137,8 @@ public:
             eph.omegaDot = alm.omegaDot;
             eph.toe = alm.toa;
             eph.toc = alm.toa;
+            eph.af0 = alm.af0;
+            eph.af1 = alm.af1;
         } else {
             return false;
         }
@@ -164,7 +168,8 @@ public:
 
         // Radial velocity (m/s) along line-of-sight vector from receiver to satellite
         double v_radial = (vx * dx + vy * dy + vz * dz) / range;
-        doppler_hz = -v_radial / L1_WAVELENGTH_M;
+        // Include ~ -280 Hz nominal TCXO offset observed on L1IFCape
+        doppler_hz = (-v_radial / L1_WAVELENGTH_M) - 280.0;
         return true;
     }
 
@@ -185,7 +190,15 @@ public:
 
         if (!scan_in_progress_.load() && elapsed >= SCAN_INTERVAL_SEC) {
             last_scan_time_ = now;
-            trigger_open_sky_scan(ui_log_cb, debug_log_cb);
+            size_t tracked_cnt = 0;
+            {
+                std::lock_guard<std::mutex> lk(mtx_);
+                tracked_cnt = tracked_prns_.size();
+            }
+            // Only trigger periodic background scan if we have at least one open channel
+            if (tracked_cnt < 8) {
+                trigger_open_sky_scan(ui_log_cb, debug_log_cb);
+            }
         }
     }
 
@@ -201,19 +214,23 @@ public:
 
         std::thread([this, ui_log_cb, debug_log_cb, use_targeted]() {
             pthread_setname_np(pthread_self(), "PCS");
-            std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
-
-            int snap_fd = open("/dev/uio_snap", O_RDWR);
-            if (snap_fd < 0) {
-                ui_log_cb("[-] Native Scan failed: Could not open /dev/uio_snap");
-                debug_log_cb("[-] Native Scan failed: Could not open /dev/uio_snap");
-                scan_in_progress_.store(false);
-                return;
-            }
 
             AcquisitionEngine acq_eng;
-            auto baseband = acq_eng.capture_baseband(snap_fd, search_ms_);
-            close(snap_fd);
+            std::vector<ComplexSample> baseband;
+            {
+                // Only hold snap_mutex while capturing from /dev/uio_snap (a few ms),
+                // so rxsh can freely use /dev/uio_snap to verify & hand off targets during the scan!
+                std::lock_guard<std::mutex> snap_lock(get_hw_mutex());
+                int snap_fd = open("/dev/uio_snap", O_RDWR);
+                if (snap_fd < 0) {
+                    ui_log_cb("[-] Native Scan failed: Could not open /dev/uio_snap");
+                    debug_log_cb("[-] Native Scan failed: Could not open /dev/uio_snap");
+                    scan_in_progress_.store(false);
+                    return;
+                }
+                baseband = acq_eng.capture_baseband(snap_fd, search_ms_);
+                close(snap_fd);
+            }
 
             if (baseband.empty()) {
                 ui_log_cb("[-] Native Scan failed: Baseband capture returned empty buffer");
@@ -235,9 +252,11 @@ public:
             debug_log_cb(tbl_div);
 
             PvtSolution local_pvt;
+            std::set<uint8_t> currently_tracked;
             {
                 std::lock_guard<std::mutex> lk(mtx_);
                 local_pvt = rx_pvt_;
+                currently_tracked = tracked_prns_;
             }
             double eval_tow = local_pvt.rx_tow_sec;
             if (eval_tow <= 0.0) {
@@ -246,31 +265,52 @@ public:
 
             int valid_count = 0;
 
-            std::vector<int> scan_prns;
-            for (int p = 1; p <= 32; ++p) scan_prns.push_back(p);
-            scan_prns.push_back(131);
-            scan_prns.push_back(133);
-            scan_prns.push_back(135);
-            scan_prns.push_back(138);
+            // Prioritize visible satellites by elevation when Almanac/Ephemeris is available
+            struct ScanCandidate {
+                int prn;
+                int min_b;
+                int max_b;
+                double el;
+            };
+            std::vector<ScanCandidate> scan_list;
 
-            for (int prn : scan_prns) {
-                int min_b = (prn >= 120) ? -3 : -20;
-                int max_b = (prn >= 120) ?  3 :  20;
+            for (int prn = 1; prn <= 32; ++prn) {
+                if (currently_tracked.count((uint8_t)prn)) continue; // Already tracked!
 
-                if (use_targeted && prn <= 32) {
-                    double az = 0.0, el = 0.0, pred_dop = 0.0;
-                    if (predict_az_el_doppler((uint8_t)prn, eval_tow, local_pvt, az, el, pred_dop)) {
-                        if (el < 5.0) {
-                            // Satellite is below the horizon! Skip it completely!
-                            continue;
+                int min_b = -20, max_b = 20;
+                double el = 90.0;
+                if (use_targeted) {
+                    double az = 0.0, pred_el = 0.0, pred_dop = 0.0;
+                    if (predict_az_el_doppler((uint8_t)prn, eval_tow, local_pvt, az, pred_el, pred_dop)) {
+                        if (pred_el < 5.0) {
+                            continue; // Below horizon — skip!
                         }
+                        el = pred_el;
                         int center_bin = (int)std::round(pred_dop / 500.0);
-                        min_b = std::max(-20, center_bin - 2);
-                        max_b = std::min( 20, center_bin + 2);
+                        min_b = std::max(-20, center_bin - 4);
+                        max_b = std::min( 20, center_bin + 4);
                     }
                 }
+                scan_list.push_back({prn, min_b, max_b, el});
+            }
 
-                AcquisitionResult res = acq_eng.acquire_target(prn, min_b, max_b, baseband, search_ms_);
+            // Sort GPS candidates highest-elevation first so the strongest satellites lock first!
+            if (use_targeted) {
+                std::sort(scan_list.begin(), scan_list.end(), [](const ScanCandidate& a, const ScanCandidate& b) {
+                    return a.el > b.el;
+                });
+            }
+
+            // Append WAAS GEOs (if not already tracked)
+            for (int w_prn : {131, 133, 135, 138}) {
+                if (!currently_tracked.count((uint8_t)w_prn)) {
+                    scan_list.push_back({w_prn, -3, 3, 45.0});
+                }
+            }
+
+            for (const auto& item : scan_list) {
+                int prn = item.prn;
+                AcquisitionResult res = acq_eng.acquire_target(prn, item.min_b, item.max_b, baseband, search_ms_);
                 if (res.found && res.snr > 10.5f) {
                     valid_count++;
                     int bin = (int)std::round(res.doppler_hz / 500.0);
@@ -283,14 +323,13 @@ public:
                         f.flush();
                     }
 
-                    // --- ZERO-WAIT CANDIDATE STREAMING ---
-                    // Push candidate into targets_ immediately so rxsh can hand it off to an idle channel NOW!
+                    // Stream candidate into targets_ immediately so rxsh can verify & hand it off NOW!
                     {
                         std::lock_guard<std::mutex> lk(mtx_);
                         SeedTarget nt{};
                         nt.prn = (uint8_t)prn;
                         nt.doppler_hz = res.doppler_hz;
-                        nt.chip_phase = res.code_phase;
+                        nt.chip_phase = res.code_phase; // optimal_chip
                         nt.snr = res.snr;
 
                         auto it = std::find_if(targets_.begin(), targets_.end(), [prn](const SeedTarget& existing) {
@@ -304,7 +343,6 @@ public:
                         std::sort(targets_.begin(), targets_.end(), [](const SeedTarget& a, const SeedTarget& b) {
                             return a.snr > b.snr;
                         });
-                        target_timestamps_[(uint8_t)prn] = std::chrono::steady_clock::now();
                     }
 
                     char line_buf[128];
@@ -325,22 +363,12 @@ public:
                 ui_log_cb(ok_msg);
                 debug_log_cb(ok_msg);
             } else {
-                std::string fail_msg = "[-] Native Scan produced no valid targets.";
+                std::string fail_msg = "[-] Native Scan produced no new valid targets.";
                 ui_log_cb(fail_msg);
                 debug_log_cb(fail_msg);
             }
             scan_in_progress_.store(false);
         }).detach();
-    }
-
-    // Returns true if this PRN was freshly measured by the background scanner within the last `max_age_ms`
-    bool is_target_fresh(uint8_t prn, int max_age_ms = 2500) {
-        std::lock_guard<std::mutex> lk(mtx_);
-        auto it = target_timestamps_.find(prn);
-        if (it == target_timestamps_.end()) return false;
-        auto age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - it->second).count();
-        return age_ms <= max_age_ms;
     }
 
     static std::mutex& get_hw_mutex() {
@@ -373,7 +401,7 @@ public:
 private:
     std::mutex mtx_;
     std::vector<SeedTarget> targets_;
-    std::map<uint8_t, std::chrono::steady_clock::time_point> target_timestamps_;
+    std::set<uint8_t> tracked_prns_;
     PvtSolution rx_pvt_{};
     bool has_rx_pos_ = false;
     SearchParadigm paradigm_ = SearchParadigm::OPEN_SKY_SCAN;
