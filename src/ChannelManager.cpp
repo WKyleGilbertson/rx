@@ -306,13 +306,16 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             bool failed_to_sync = (!has_locked_nav && elapsed_ms > timeout);
 
             bool bad_signal = (!has_locked_nav && elapsed_ms > 8000 && (chan_pli_[c] < 0.15f || ch.c_n0_db_hz < 29.0f)) ||
-                              (has_locked_nav && (chan_pli_[c] < 0.0f || ch.c_n0_db_hz < 25.0f));
+                                  (has_locked_nav && (chan_pli_[c] < 0.25f || ch.c_n0_db_hz < 31.0f));
 
-            if (std::isnan(ch.c_n0_db_hz) || bad_signal) {
-                chan_fault_count_[c]++;
-            } else if (chan_fault_count_[c] > 0) {
-                chan_fault_count_[c]--;
-            }
+                if (std::isnan(ch.c_n0_db_hz) || bad_signal)
+                {
+                    chan_fault_count_[c] += 3;
+                }
+                else if (chan_fault_count_[c] > 0)
+                {
+                    chan_fault_count_[c]--;
+                }
 
             if (is_masked || failed_to_sync || chan_fault_count_[c] > 250) {
                 eviction_pending_[c] = true;

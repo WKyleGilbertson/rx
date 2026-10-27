@@ -53,15 +53,25 @@ void trk_chan_init(channel_tracker_t *trk, float initial_doppler_hz)
 
 static void update_state_machine(channel_tracker_t *trk)
 {
-    if (trk->use_fll) {
+    if (trk->use_fll)
+    {
         calculate_loop_coeffs(trk, 40.0f, 2.0f);
-        if (trk->tracked_ms > 250) {
+        // Switch to PLL after initial 250ms pull-in, or once phase lock recovers (> 0.35)
+        if ((trk->tracked_ms == 250) || (trk->tracked_ms > 250 && trk->filtered_pli > 0.35f))
+        {
             trk->use_fll = false;
         }
-    } else {
-        if (trk->filtered_pli > 0.65f) calculate_loop_coeffs(trk, 8.0f, 2.0f);
-        else if (trk->filtered_pli > 0.25f) calculate_loop_coeffs(trk, 12.0f, 5.0f);
-        else calculate_loop_coeffs(trk, 15.0f, 10.0f);
+    }
+    else
+    {
+        if (trk->filtered_pli > 0.65f)
+            calculate_loop_coeffs(trk, 8.0f, 2.0f);
+        else if (trk->filtered_pli > 0.25f)
+            calculate_loop_coeffs(trk, 12.0f, 5.0f);
+        else if (trk->filtered_pli > 0.15f)
+            calculate_loop_coeffs(trk, 15.0f, 10.0f);
+        else
+            trk->use_fll = true; // Momentary cycle slip / fade: re-engage FLL pull-in!
     }
 }
 
