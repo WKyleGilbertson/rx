@@ -16,6 +16,10 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
+#include <linux/rtc.h>
+
+#include "spc.h"
 
 #include "tracking_ipc.h"
 #include "version.hpp"
@@ -157,6 +161,84 @@ int main(int argc, char* argv[]) {
                     if (candidate.valid) {
                         consecutive_pvt_rejections = 0;
                         bool first_fix = !(last_pvt.valid && last_pvt.rx_tow_sec > 0.0);
+
+                        // --- 1. Estimate Live TCXO Clock Drift (ppb) ---
+                        candidate.clock_drift_ppb = last_pvt.clock_drift_ppb;
+                        if (!first_fix) {
+                            double dt_tow = PvtSolver::wrap_week_crossover(candidate.rx_tow_sec - last_pvt.rx_tow_sec);
+                            if (dt_tow >= 0.5 && dt_tow <= 5.0) {
+                                double d_bias_m = candidate.clock_bias_m - last_pvt.clock_bias_m;
+                                double inst_drift_ppb = ((d_bias_m / dt_tow) / PvtSolver::C_MPS) * 1e9;
+                                // Sanity gate: only integrate smooth crystal drift within +/- 2000 ppb
+                                if (std::fabs(inst_drift_ppb) < 2000.0) {
+                                    candidate.clock_drift_ppb = 0.95 * last_pvt.clock_drift_ppb + 0.05 * inst_drift_ppb;
+                                }
+                            }
+                        }
+                        last_pvt = candidate;
+
+                        // --- 2. Discipline System Clock & MAX31343 RTC to GPS UTC ---
+                        if (latest_gps_week > 0 && last_pvt.rx_tow_sec > 0.0) {
+                            int leap_secs = 18;
+                            auto utc_params = ConstellationManager::getInstance().getUtc();
+                            if (utc_params.isValid && utc_params.dt_ls > 0) leap_secs = utc_params.dt_ls;
+
+                            // True GPS time = nominal rx_tow_sec - clock_bias_sec
+                            double exact_gps_tow = last_pvt.rx_tow_sec - (last_pvt.clock_bias_m / PvtSolver::C_MPS);
+                            double exact_unix_sec = 315964800.0 + (double)latest_gps_week * 604800.0 + exact_gps_tow - (double)leap_secs;
+
+                            struct timespec ts_now{};
+                            clock_gettime(CLOCK_REALTIME, &ts_now);
+                            double sys_unix_sec = (double)ts_now.tv_sec + (double)ts_now.tv_nsec * 1e-9;
+                            double time_err_sec = exact_unix_sec - sys_unix_sec;
+
+                            // If system clock is off by > 20 ms, step CLOCK_REALTIME and sync MAX31343 RTC
+                            if (std::fabs(time_err_sec) > 0.020) {
+                                struct timespec ts_set{};
+                                ts_set.tv_sec  = (time_t)std::floor(exact_unix_sec);
+                                ts_set.tv_nsec = (long)((exact_unix_sec - (double)ts_set.tv_sec) * 1e9);
+                                if (clock_settime(CLOCK_REALTIME, &ts_set) == 0) {
+                                    // Sync whole second to MAX31343 (/dev/rtc1)
+                                    std::time_t rtc_t = ts_set.tv_sec;
+                                    struct tm tm_utc{};
+                                    gmtime_r(&rtc_t, &tm_utc);
+                                    int rtc_fd = open("/dev/rtc1", O_WRONLY);
+                                    if (rtc_fd >= 0) {
+                                        ioctl(rtc_fd, RTC_SET_TIME, &tm_utc);
+                                        close(rtc_fd);
+                                    }
+                                    char t_msg[128];
+                                    snprintf(t_msg, sizeof(t_msg), "[+] Steered System & RTC Clock by %+.3f s to GPS UTC", time_err_sec);
+                                    push_log(t_msg);
+                                    write_debug_log(t_msg);
+                                }
+                            }
+                        }
+
+                        char pvt_log[180];
+                        double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
+                        snprintf(pvt_log, sizeof(pvt_log),
+                            "PVT 3D FIX (%d SVs [%d WAAS], PDOP %.2f): Lat %.6f, Lon %.6f, Alt %.1f m | ClkBias: %+.4f ms | Drift: %+.1f ppb",
+                            last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
+                            last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m, clk_bias_ms, last_pvt.clock_drift_ppb);
+                        write_debug_log(pvt_log);
+
+                        if (first_fix) push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
+
+                        // --- 3. Auto-save good fix + live TCXO drift to NVRAM ---
+                        HotStartNavState nvs = {};
+                        nvs.magic = 0x484F5453;
+                        nvs.last_lat_deg   = last_pvt.lat_deg;
+                        nvs.last_lon_deg   = last_pvt.lon_deg;
+                        nvs.last_alt_m     = (float)last_pvt.alt_m;
+                        nvs.rtc_unix_sec   = (uint32_t)std::time(nullptr);
+                        nvs.tcxo_drift_ppb = (float)last_pvt.clock_drift_ppb;
+                        NvramStorage::save(nvs);
+                    /*
+                    PvtSolution candidate = PvtSolver::solve(pvt_obs, last_pvt);
+                    if (candidate.valid) {
+                        consecutive_pvt_rejections = 0;
+                        bool first_fix = !(last_pvt.valid && last_pvt.rx_tow_sec > 0.0);
                         last_pvt = candidate;
 
                         char pvt_log[160];
@@ -173,7 +255,7 @@ int main(int argc, char* argv[]) {
                         nvs.magic = 0x484F5453;
                         nvs.last_lat_deg = last_pvt.lat_deg;
                         nvs.last_lon_deg = last_pvt.lon_deg;
-                        nvs.last_alt_m   = (float)last_pvt.alt_m;
+                        nvs.last_alt_m   = (float)last_pvt.alt_m; */
 
                         int leap_secs = 18;
                         auto utc = ConstellationManager::getInstance().getUtc();

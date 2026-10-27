@@ -44,6 +44,9 @@ public:
             ctx.initial_pvt_seed.lon_deg = ctx.nvram.last_lon_deg;
             ctx.initial_pvt_seed.alt_m   = alt_m;
             ctx.initial_pvt_seed.valid   = true;
+            if (std::fabs(ctx.nvram.tcxo_drift_ppb) > 1.0f && std::fabs(ctx.nvram.tcxo_drift_ppb) < 5000.0f) {
+                ctx.initial_pvt_seed.clock_drift_ppb = (double)ctx.nvram.tcxo_drift_ppb;
+            }
         }
 
         std::time_t now_unix = std::time(nullptr);

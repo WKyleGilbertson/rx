@@ -76,7 +76,8 @@ bool SearchManager::predict_az_el_doppler(uint8_t prn, double eval_tow, const Pv
     if (range < 1.0) return false;
 
     double v_radial = (vx * dx + vy * dy + vz * dz) / range;
-    doppler_hz = (-v_radial / L1_WAVELENGTH_M) - 275.0;
+    double tcxo_offset_hz = rx_pvt.clock_drift_ppb * 1.57542; // 1.57542 GHz * 1e-9
+    doppler_hz = (-v_radial / L1_WAVELENGTH_M) - tcxo_offset_hz;
     return true;
 }
 

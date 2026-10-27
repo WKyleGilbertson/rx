@@ -25,6 +25,7 @@ struct PvtSolution {
     double y_ecef = 0.0;
     double z_ecef = 0.0;
     double clock_bias_m = 0.0;
+    double clock_drift_ppb = 175.0;
     double lat_deg = 0.0;
     double lon_deg = 0.0;
     double alt_m = 0.0;
