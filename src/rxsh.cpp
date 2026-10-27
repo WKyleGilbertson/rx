@@ -127,7 +127,7 @@ int main(int argc, char* argv[]) {
     std::set<uint8_t> masked_prns;
     std::map<uint8_t, std::chrono::steady_clock::time_point> prn_cooldowns;
     std::mutex cooldown_mtx;
-    size_t next_target_idx = 0;
+    //size_t next_target_idx = 0;
 
     TrackingEpochSnapshot snap = {};
     chan_mgr.sync_on_startup(ring_buffer, snap);
@@ -280,14 +280,12 @@ int main(int argc, char* argv[]) {
                     {
                         std::lock_guard<std::mutex> cd_lk(cooldown_mtx);
                         for (size_t i = 0; i < targets.size(); i++) {
-                            t = targets[next_target_idx % targets.size()];
-                            next_target_idx = (next_target_idx + 1) % targets.size();
+                            t = targets[i];
 
                             if (masked_prns.count(t.prn)) continue;
                             if (prn_cooldowns.count(t.prn)) {
                                 auto el = std::chrono::duration_cast<std::chrono::seconds>(
                                     std::chrono::steady_clock::now() - prn_cooldowns[t.prn]).count();
-                                //if (el < 60) continue; 
                                 if (el < 25) continue; 
                             }
 
