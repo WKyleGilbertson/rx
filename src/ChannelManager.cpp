@@ -339,6 +339,62 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             }
         }
 
+        active_count++;
+        
+        // --- Smooth Doppler ---
+        if (ema_doppler_[c] == 0.0f)
+            ema_doppler_[c] = ch.doppler_hz;
+        else
+            ema_doppler_[c] = 0.92f * ema_doppler_[c] + 0.08f * ch.doppler_hz;
+
+        // --- Smooth C/N0 ---
+        if (ema_cn0_[c] == 0.0f)
+            ema_cn0_[c] = ch.c_n0_db_hz;
+        else
+            ema_cn0_[c] = 0.95f * ema_cn0_[c] + 0.05f * ch.c_n0_db_hz;
+
+        // --- Smooth Code Phase ---
+        double inst_code_phase = (double)ch.epoch_idx / 16.0;
+        if (smooth_code_phase_[c] == 0.0)
+            smooth_code_phase_[c] = inst_code_phase;
+        else
+            smooth_code_phase_[c] = 0.90f * smooth_code_phase_[c] + 0.10f * inst_code_phase;
+
+        prev_state_[c] = ch.state;
+        u.cn0 = ema_cn0_[c];
+        u.pli = chan_pli_[c];
+        u.doppler = ema_doppler_[c];
+        u.code_phase = smooth_code_phase_[c];
+        u.i_prompt = ch.i_prompt;
+        u.q_prompt = ch.q_prompt;
+
+        // --- Heavy EMA for I and Q ---
+        const float alpha = 0.05f; // Heavy smoothing factor
+        if (prev_state_[c] == TrackingState::IDLE) {
+            ema_i_[c] = (float)ch.i_prompt;
+            ema_q_[c] = (float)ch.q_prompt;
+        } else {
+            ema_i_[c] = (alpha * (float)ch.i_prompt) + ((1.0f - alpha) * ema_i_[c]);
+            ema_q_[c] = (alpha * (float)ch.q_prompt) + ((1.0f - alpha) * ema_q_[c]);
+        }
+
+        // --- Gated & Quantized Magnitude & Angle ---
+        ui_update_counter_[c]++;
+        if (ui_update_counter_[c] >= 15) { // Update display values every 15 ms
+            ui_update_counter_[c] = 0;
+
+            float raw_mag = std::sqrt(ema_i_[c] * ema_i_[c] + ema_q_[c] * ema_q_[c]);
+            float raw_angle = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / (float)M_PI);
+            if (raw_angle < 0.0f) raw_angle += 360.0f;
+
+            // Round magnitude to nearest 100 and angle to nearest whole degree
+            display_mag_[c] = std::round(raw_mag / 100.0f) * 100.0f;
+            display_angle_[c] = std::round(raw_angle);
+        }
+
+        u.smooth_mag = display_mag_[c];
+        u.smooth_angle_deg = display_angle_[c];
+        /*
         prev_state_[c] = ch.state;
         u.cn0 = ch.c_n0_db_hz;
         u.pli = chan_pli_[c];
@@ -360,6 +416,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
         float angle_deg = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / M_PI);
         if (angle_deg < 0.0f) angle_deg += 360.0f;
         u.smooth_angle_deg = angle_deg;
+        */
 
         if (decoders_[c] && !is_sbas) {
             char sf[4] = "---";

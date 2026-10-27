@@ -93,6 +93,12 @@ private:
     uint16_t prev_epoch_idx_[NUM_CHANNELS] = {0};
     bool has_prev_epoch_[NUM_CHANNELS] = {false};
     int sbas_sym_count_[NUM_CHANNELS] = {0};
-    float ema_i_[NUM_CHANNELS] = {0};
-    float ema_q_[NUM_CHANNELS] = {0};
+
+    int ui_update_counter_[NUM_CHANNELS] = {0};
+    float display_mag_[NUM_CHANNELS] = {0.0f};
+    float display_angle_[NUM_CHANNELS] = {0.0f};
+    float ema_cn0_[NUM_CHANNELS] = {0.0f};
+    double smooth_code_phase_[NUM_CHANNELS] = {0.0};
+    float ema_i_[NUM_CHANNELS] = {0.0f};
+    float ema_q_[NUM_CHANNELS] = {0.0f};
 };
