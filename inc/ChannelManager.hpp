@@ -456,7 +456,7 @@ public:
             u.q_prompt = ch.q_prompt;
 
             // --- ADD EMA AND POLAR CONVERSION HERE ---
-            const float alpha = 0.002f;
+            const float alpha = 0.02f;
             if (prev_state_[c] == TrackingState::IDLE)
             {
                 ema_i_[c] = (float)ch.i_prompt;

@@ -3,3 +3,12 @@ l1iftrkd
 *.o
 *.log
 archive/
+build/
+archive/
+src_rx.txt
+rxsh
+l1iftrkd
+seed_nvram
+*.log
+*.csv
+*.png

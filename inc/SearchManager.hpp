@@ -25,19 +25,19 @@
 
 class SearchManager {
 public:
-    static constexpr const char* ACQ_DIR  = "/tmp/l1if";
-    static constexpr const char* ACQ_FILE = "/tmp/l1if/acq_results.txt";
+///   static constexpr const char* ACQ_DIR  = "/tmp/l1if";
+//    static constexpr const char* ACQ_FILE = "/tmp/l1if/acq_results.txt";
     static constexpr int SCAN_INTERVAL_SEC = 120; // Check every 2 minutes if channels are open
     static constexpr double L1_WAVELENGTH_M = 299792458.0 / 1575420000.0; // ~0.19029367 m
 
-    SearchManager() {
+ /*  SearchManager() {
         mkdir(ACQ_DIR, 0777);
         if (!load_targets()) {
             last_scan_time_ = std::chrono::steady_clock::now() - std::chrono::seconds(SCAN_INTERVAL_SEC);
         } else {
             last_scan_time_ = std::chrono::steady_clock::now();
         }
-    }
+    } *
 
     bool load_targets() {
         std::vector<std::string> paths = {
@@ -45,7 +45,7 @@ public:
             "acq_results.txt",
             "/home/beagle/lab/rx/acq_results.txt",
             "/home/beagle/lab/trk/acq_results.txt"
-        };
+        }; 
 
         std::ifstream f;
         for (const auto& p : paths) {
@@ -103,7 +103,7 @@ public:
         });
 
         return !targets_.empty();
-    }
+    } */
 
     // Feed current or prior seed PVT and currently tracked PRNs into SearchManager
     void set_receiver_state(const PvtSolution& pvt, const std::set<uint8_t>& tracked_prns = {}) {
@@ -113,7 +113,7 @@ public:
             has_rx_pos_ = true;
         }
         tracked_prns_ = tracked_prns;
-    }
+    } 
 
     // Predicts Azimuth, Elevation, and Line-of-Sight Doppler from Ephemeris or Almanac
     static bool predict_az_el_doppler(uint8_t prn, double eval_tow, const PvtSolution& rx_pvt,
@@ -243,10 +243,11 @@ public:
                 return;
             }
 
+            /*
             std::ofstream f(ACQ_FILE);
             if (f.is_open()) {
                 f << "PRN,Doppler,Bin,Index,CodePhase,CodeNCO,CAChip,SNR\n";
-            }
+            } */
 
             const char* tbl_hdr = "PRN | Dop(Hz) | Bin  | Idx   | Phase   | Code NCO    | Chip | SNR";
             const char* tbl_div = "----+---------+------+-------+---------+-------------+------+------";
@@ -331,12 +332,13 @@ public:
                     int bin = (int)std::round(res.doppler_hz / 500.0);
                     double phase = (double)res.sample_idx / 16.0;
                     
+                    /*
                     if (f.is_open()) {
                         f << prn << "," << res.doppler_hz << "," << bin << "," 
                           << res.sample_idx << "," << phase << "," 
                           << res.code_nco << "," << res.optimal_chip << "," << res.snr << "\n";
                         f.flush();
-                    }
+                    } */
 
                     {
                         std::lock_guard<std::mutex> lk(mtx_);
@@ -367,7 +369,7 @@ public:
                     debug_log_cb(std::string(line_buf));
                 }
             }
-            if (f.is_open()) f.close();
+            //if (f.is_open()) f.close();
 
             ui_log_cb(tbl_div);
             debug_log_cb(tbl_div);
