@@ -26,7 +26,8 @@ C_LIB_OBJ = $(BUILD_DIR)/osal_linux.o \
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/AcqEng.o \
             $(BUILD_DIR)/NavDecoder.o \
-						$(BUILD_DIR)/SearchManager.o
+						$(BUILD_DIR)/SearchManager.o \
+						$(BUILD_DIR)/PvtSolver.o
 
 # 2. Tracking Daemon (100% Pure C)
 TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
