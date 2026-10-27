@@ -13,4 +13,3 @@ for f in Makefile inc/*.h inc/*.hpp src/*.c src/*.cpp ../irq/spc.c; do
 done
 
 echo "Flattened cleanly to $OUT"
-EOF
