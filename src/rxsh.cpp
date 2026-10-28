@@ -229,6 +229,18 @@ int main(int argc, char* argv[]) {
                             }
                         }
 
+                        char pvt_log[256];
+                        double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
+                        std::string iso_time = SystemUtils::gps_to_iso8601_ms(latest_gps_week, last_pvt.rx_tow_sec);
+                        snprintf(pvt_log, sizeof(pvt_log),
+                            "PVT 3D FIX (%d SVs [%d WAAS], PDOP %.2f) [%s]: Lat %.6f, Lon %.6f, Alt %.1f m | Spd: %.2f m/s, Hdg: %.1f°, VUp: %.2f m/s | ClkBias: %+.4f ms | Drift: %+.1f ppb",
+                            last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
+                            iso_time.c_str(),
+                            last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m,
+                            last_pvt.speed_mps, last_pvt.heading_deg, last_pvt.v_up_mps,
+                            clk_bias_ms, last_pvt.clock_drift_ppb);
+                        write_debug_log(pvt_log);
+                        /*
                         char pvt_log[220];
                         double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
                         snprintf(pvt_log, sizeof(pvt_log),
@@ -236,7 +248,7 @@ int main(int argc, char* argv[]) {
                             last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
                             last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m,
                             last_pvt.speed_mps, clk_bias_ms, last_pvt.clock_drift_ppb);
-                        write_debug_log(pvt_log);
+                        write_debug_log(pvt_log); */
                         /*
                         char pvt_log[180];
                         double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
