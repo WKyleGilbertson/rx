@@ -167,15 +167,17 @@ int main(int argc, char* argv[]) {
                         if (!first_fix) {
                             double dt_tow = PvtSolver::wrap_week_crossover(candidate.rx_tow_sec - last_pvt.rx_tow_sec);
                             if (dt_tow >= 0.5 && dt_tow <= 5.0) {
-                                double d_bias_m = candidate.clock_bias_m - last_pvt.clock_bias_m;
-                                double inst_drift_ppb = ((d_bias_m / dt_tow) / PvtSolver::C_MPS) * 1e9;
+                                double d_bias_sec = (candidate.clock_bias_m - last_pvt.clock_bias_m) / PvtSolver::C_MPS;
+                                // Unwrap any 1ms virtual clock steering handover
+                                d_bias_sec -= std::round(d_bias_sec * 1000.0) * 0.001;
+                                double inst_drift_ppb = (d_bias_sec / dt_tow) * 1e9;
                                 // Sanity gate: only integrate smooth crystal drift within +/- 2000 ppb
                                 if (std::fabs(inst_drift_ppb) < 2000.0) {
                                     candidate.clock_drift_ppb = 0.95 * last_pvt.clock_drift_ppb + 0.05 * inst_drift_ppb;
                                 }
                             }
                         }
-                        last_pvt = candidate;
+                        last_pvt = candidate;;
 
                         // --- 2. Discipline System Clock & MAX31343 RTC to GPS UTC ---
                         if (latest_gps_week > 0 && last_pvt.rx_tow_sec > 0.0) {
@@ -233,15 +235,15 @@ int main(int argc, char* argv[]) {
                         nvs.last_lat_deg   = last_pvt.lat_deg;
                         nvs.last_lon_deg   = last_pvt.lon_deg;
                         nvs.last_alt_m     = (float)last_pvt.alt_m;
-                        nvs.rtc_unix_sec   = (uint32_t)std::time(nullptr);
                         nvs.tcxo_drift_ppb = (float)last_pvt.clock_drift_ppb;
 
                         int leap_secs = 18;
                         auto utc = ConstellationManager::getInstance().getUtc();
-                        if (utc.isValid) leap_secs = utc.dt_ls;
+                        if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
 
                         if (latest_gps_week > 0) {
-                            nvs.rtc_unix_sec = (uint32_t)((latest_gps_week * 604800) + last_pvt.rx_tow_sec + 315964800 - leap_secs);
+                            uint32_t full_week = (latest_gps_week < 1024) ? (latest_gps_week + 2048) : latest_gps_week;
+                            nvs.rtc_unix_sec = (uint32_t)(((int64_t)full_week * 604800LL) + (int64_t)last_pvt.rx_tow_sec + 315964800LL - leap_secs);
                         } else {
                             nvs.rtc_unix_sec = (uint32_t)std::time(nullptr);
                         }

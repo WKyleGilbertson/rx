@@ -43,16 +43,16 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
         if (ch.state == TrackingState::NARROW_TRACKING) {
             bool is_sbas = (ch.prn >= 120);
 
-            if (has_prev_epoch_[c] && bit_sync_done_[c] && !is_sbas) {
+            if (has_prev_epoch_[c] && bit_sync_done_[c]) {
                 int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
                 if (ep_diff > 8184) {
-                    pending_rollover_[c] += 19;
+                    pending_rollover_[c] += is_sbas ? 1 : 19;
                 } else if (ep_diff < -8184) {
                     pending_rollover_[c] += 1;
                 }
             }
             prev_epoch_idx_[c] = ch.epoch_idx;
-            has_prev_epoch_[c] = true;
+            has_prev_epoch_[c] = true;;
 
             float i = (float)ch.i_prompt;
             float q = (float)ch.q_prompt;
@@ -100,6 +100,11 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                             waas_decoders_[c]->process_soft_symbol(bit_accumulator_[c]);
                         }
                         bit_accumulator_[c] = 0;
+
+                        if (pending_rollover_[c] != 0) {
+                            bit_boundary_offset_[c] = (bit_boundary_offset_[c] + pending_rollover_[c]) % 2;
+                            pending_rollover_[c] = 0;
+                        }
                     }
                     bit_accumulator_[c] += ip;
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;

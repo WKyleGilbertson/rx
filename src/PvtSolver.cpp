@@ -286,7 +286,17 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double dt_gps = wrap_week_crossover(med_rx_gps - prev_rx_gps);
         double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
         t_rx_nom = last_fix.rx_tow_sec + dt_hw_ms;
+
+        // Virtual Clock Steering: keep clock bias bounded within +/- 0.5 ms
+        double bias_sec = last_fix.clock_bias_m / C_MPS;
+        if (std::fabs(bias_sec) >= 0.0005) {
+            double ms_shift = std::round(bias_sec * 1000.0) * 0.001;
+            t_rx_nom -= ms_shift;
+            cdt      -= ms_shift * C_MPS;
+        }
+
         if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
+        if (t_rx_nom < 0.0)       t_rx_nom += 604800.0;
     } else {
         t_rx_nom = med_rx_gps;
     }
@@ -314,31 +324,45 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     sol.num_sats = (int)N;
     if (N < 4) return sol;
 
+    // Precompute Elevation + C/N0 Measurement Weights (w_i = 1 / sigma_i^2)
+    std::vector<double> w_sat(N, 1.0);
+    double ref_lat = 0.0, ref_lon = 0.0, ref_alt = 0.0;
+    ecef_to_lla(xu, yu, zu, ref_lat, ref_lon, ref_alt);
+    for (size_t i = 0; i < N; ++i) {
+        double az_d = 0.0, el_d = 45.0;
+        compute_az_el(sv_x[i], sv_y[i], sv_z[i], xu, yu, zu, ref_lat, ref_lon, az_d, el_d);
+        double sin_el = std::sin(std::max(el_d, 5.0) * (M_PI / 180.0));
+        double cn0 = std::clamp(clean_obs[i].cn0_dbhz, 30.0, 55.0);
+        // Variance model: atmospheric/multipath (1/sin^2(el)) + thermal DLL tracking noise
+        double var_m2 = (1.0 / (sin_el * sin_el)) + 15000.0 * std::pow(10.0, -cn0 / 10.0);
+        w_sat[i] = (clean_obs[i].is_sbas ? 0.35 : 1.0) / var_m2;
+    }
+
     for (int iter = 0; iter < 10; ++iter) {
-     double HT_H[4][4] = {{0}};
-     double HT_dy[4]   = {0};
+        double HT_H[4][4] = {{0}};
+        double HT_dy[4]   = {0};
 
-     for (size_t i = 0; i < N; ++i) {
-         double dx0 = sv_x[i] - xu;
-         double dy0 = sv_y[i] - yu;
-         double dz0 = sv_z[i] - zu;
-         double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
-         double tau = r0 / C_MPS;
+        for (size_t i = 0; i < N; ++i) {
+            double dx0 = sv_x[i] - xu;
+            double dy0 = sv_y[i] - yu;
+            double dz0 = sv_z[i] - zu;
+            double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
+            double tau = r0 / C_MPS;
 
-         double theta = OMEGA_E_DOT * tau;
-         double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
-         double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
-         double z_rot =  sv_z[i];
+            double theta = OMEGA_E_DOT * tau;
+            double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
+            double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
+            double z_rot =  sv_z[i];
 
-         double dx = x_rot - xu;
-         double dy = y_rot - yu;
-         double dz = z_rot - zu;
-         double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
-         if (rho_hat < 1.0) continue;
+            double dx = x_rot - xu;
+            double dy = y_rot - yu;
+            double dz = z_rot - zu;
+            double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (rho_hat < 1.0) continue;
 
-         double w = clean_obs[i].is_sbas ? 0.35 : 1.0;
-         double h[4] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0 };
-         double res  = pr_m[i] - (rho_hat + cdt);
+            double w = w_sat[i];
+            double h[4] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0 };
+            double res  = pr_m[i] - (rho_hat + cdt);
 
          for (int r = 0; r < 4; ++r) {
              HT_dy[r] += w * h[r] * res;
