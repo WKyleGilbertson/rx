@@ -460,6 +460,82 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     if (step_ok && max_norm_res <= 1.0 && sol.pdop < 15.0 &&
         sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
         sol.valid = true;
+
+        // --- 4x4 Weighted Least Squares Doppler Velocity & Clock Drift Solver ---
+        constexpr double L1_WAVELENGTH_M = C_MPS / 1575420000.0;
+        double HT_Hv[4][4] = {{0}};
+        double HT_zv[4]    = {0};
+
+        for (size_t i = 0; i < N; ++i) {
+            double t0 = clean_obs[i].tx_time_sec;
+            double x_m, y_m, z_m, clk_m, x_p, y_p, z_p, clk_p;
+            if (!clean_obs[i].is_sbas) {
+                compute_sat_pos_clock(clean_obs[i].eph, t0 - 0.05, x_m, y_m, z_m, clk_m);
+                compute_sat_pos_clock(clean_obs[i].eph, t0 + 0.05, x_p, y_p, z_p, clk_p);
+            } else {
+                compute_waas_pos_clock(clean_obs[i].waas_eph, t0 - 0.05, x_m, y_m, z_m, clk_m);
+                compute_waas_pos_clock(clean_obs[i].waas_eph, t0 + 0.05, x_p, y_p, z_p, clk_p);
+            }
+            double vx_sv = (x_p - x_m) * 10.0;
+            double vy_sv = (y_p - y_m) * 10.0;
+            double vz_sv = (z_p - z_m) * 10.0;
+            double clk_drift_sv_mps = ((clk_p - clk_m) * 10.0) * C_MPS;
+
+            double dx0 = sv_x[i] - xu, dy0 = sv_y[i] - yu, dz0 = sv_z[i] - zu;
+            double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
+            double theta = OMEGA_E_DOT * (r0 / C_MPS);
+            double c_th = std::cos(theta), s_th = std::sin(theta);
+
+            // Rotate SV position & velocity into Earth-fixed frame at signal reception
+            double x_rot =  sv_x[i] * c_th + sv_y[i] * s_th;
+            double y_rot = -sv_x[i] * s_th + sv_y[i] * c_th;
+            double z_rot =  sv_z[i];
+
+            double vx_rot =  vx_sv * c_th + vy_sv * s_th;
+            double vy_rot = -vx_sv * s_th + vy_sv * c_th;
+            double vz_rot =  vz_sv;
+
+            double dx = x_rot - xu, dy = y_rot - yu, dz = z_rot - zu;
+            double rho = std::sqrt(dx * dx + dy * dy + dz * dz);
+            if (rho < 1.0) continue;
+
+            double ux = dx / rho, uy = dy / rho, uz = dz / rho;
+            double h[4] = { -ux, -uy, -uz, 1.0 };
+
+            double pr_rate_meas = -clean_obs[i].doppler_hz * L1_WAVELENGTH_M;
+            double sv_los_vel   = ux * vx_rot + uy * vy_rot + uz * vz_rot;
+            double z_obs        = pr_rate_meas - sv_los_vel + clk_drift_sv_mps;
+
+            double w = w_sat[i];
+            for (int r = 0; r < 4; ++r) {
+                HT_zv[r] += w * h[r] * z_obs;
+                for (int c = 0; c < 4; ++c) {
+                    HT_Hv[r][c] += w * h[r] * h[c];
+                }
+            }
+        }
+
+        double v_sol[4] = {0};
+        if (solve_4x4(HT_Hv, HT_zv, v_sol)) {
+            sol.vx_ecef = v_sol[0];
+            sol.vy_ecef = v_sol[1];
+            sol.vz_ecef = v_sol[2];
+            sol.clock_drift_ppb = (v_sol[3] / C_MPS) * 1e9;
+            sol.vel_valid = true;
+
+            double phi = sol.lat_deg * (M_PI / 180.0);
+            double lam = sol.lon_deg * (M_PI / 180.0);
+            double s_p = std::sin(phi), c_p = std::cos(phi);
+            double s_l = std::sin(lam), c_l = std::cos(lam);
+
+            sol.v_east_mps  = -s_l * sol.vx_ecef + c_l * sol.vy_ecef;
+            sol.v_north_mps = -s_p * c_l * sol.vx_ecef - s_p * s_l * sol.vy_ecef + c_p * sol.vz_ecef;
+            sol.v_up_mps    =  c_p * c_l * sol.vx_ecef + c_p * s_l * sol.vy_ecef + s_p * sol.vz_ecef;
+
+            sol.speed_mps   = std::sqrt(sol.v_east_mps * sol.v_east_mps + sol.v_north_mps * sol.v_north_mps);
+            sol.heading_deg = std::atan2(sol.v_east_mps, sol.v_north_mps) * (180.0 / M_PI);
+            if (sol.heading_deg < 0.0) sol.heading_deg += 360.0;
+        }
     }
 
     return sol;

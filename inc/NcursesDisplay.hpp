@@ -192,22 +192,26 @@ public:
         mvprintw(3, 2, "NAV State : %-30s", is_current_fix ? "3D Nav (RAIM Active)" : (pvt.valid ? "Seed Position (Unvalidated)" : "Acquiring / Unvalidated"));
         mvprintw(4, 2, "Position  : Lat: %11.6f deg | Lon: %12.6f deg | Alt: %7.1f m", 
                  pvt.lat_deg, pvt.lon_deg, pvt.alt_m);
-        mvprintw(5, 2, "Precision : PDOP: %4.1f                   | SVs Tracked: %-2d (%d WAAS)", pvt.pdop, pvt.num_sats, pvt.num_waas);
+        mvprintw(5, 2, "Velocity  : Spd: %7.2f m/s     | Hdg: %6.1f deg | V_Up: %+6.2f m/s",
+                 pvt.speed_mps, pvt.heading_deg, pvt.v_up_mps);
+        mvprintw(6, 2, "ENU Vector: V_N: %+7.2f m/s     | V_E: %+7.2f m/s| SVs : %-2d (%d WAAS)",
+                 pvt.v_north_mps, pvt.v_east_mps, pvt.num_sats, pvt.num_waas);
 
         double clk_bias_us = (pvt.clock_bias_m / 299.792458);
-        mvprintw(6, 2, "Clock Bias: %+11.2f m (%+11.3f us)", pvt.clock_bias_m, clk_bias_us);
+        mvprintw(7, 2, "Clock     : Bias: %+9.2f m (%+8.3f us) | Drift: %+7.2f ppb | PDOP: %4.1f",
+                 pvt.clock_bias_m, clk_bias_us, pvt.clock_drift_ppb, pvt.pdop);
 
-        mvprintw(8, 2, "--- SYSTEM INTEGRITY & UNCERTAINTY LIMITS ---");
+        mvprintw(9, 2, "--- SYSTEM INTEGRITY & UNCERTAINTY LIMITS ---");
         
         attron(COLOR_PAIR(is_current_fix ? PAIR_VALID_GREEN : PAIR_INVALID_RED) | A_BOLD);
-        mvprintw(10, 4, "TOF Valid? [ %c ]", is_current_fix ? 'Y' : 'N');
-        mvprintw(10, 24, "Lat/Lon Valid? [ %c ]", is_current_fix ? 'Y' : 'N');
-        mvprintw(10, 50, "Altitude Valid? [ %c ]", is_current_fix ? 'Y' : 'N');
+        mvprintw(11, 4, "TOF Valid? [ %c ]", is_current_fix ? 'Y' : 'N');
+        mvprintw(11, 24, "Lat/Lon Valid? [ %c ]", is_current_fix ? 'Y' : 'N');
+        mvprintw(11, 50, "Velocity Valid? [ %c ]", (is_current_fix && pvt.vel_valid) ? 'Y' : 'N');
 
-        mvprintw(12, 4, "HPL (RAIM) : %6.2f m", 1.5f * pvt.pdop);
-        mvprintw(12, 30, "VPL (RAIM) : %6.2f m", 2.5f * pvt.pdop);
-        mvprintw(14, 4, "HFOM       : %6.2f m", 1.2f * pvt.pdop);
-        mvprintw(14, 30, "VFOM       : %6.2f m", 2.0f * pvt.pdop);
+        mvprintw(13, 4, "HPL (RAIM) : %6.2f m", 1.5f * pvt.pdop);
+        mvprintw(13, 30, "VPL (RAIM) : %6.2f m", 2.5f * pvt.pdop);
+        mvprintw(15, 4, "HFOM       : %6.2f m", 1.2f * pvt.pdop);
+        mvprintw(15, 30, "VFOM       : %6.2f m", 2.0f * pvt.pdop);
         attroff(COLOR_PAIR(is_current_fix ? PAIR_VALID_GREEN : PAIR_INVALID_RED) | A_BOLD);
 
         mvprintw(20, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'q' Quit]");

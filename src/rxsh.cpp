@@ -162,6 +162,16 @@ int main(int argc, char* argv[]) {
                         consecutive_pvt_rejections = 0;
                         bool first_fix = !(last_pvt.valid && last_pvt.rx_tow_sec > 0.0);
 
+                        // --- 1. Smooth Live TCXO Clock Drift (ppb) from Doppler WLS ---
+                        if (candidate.vel_valid && std::fabs(candidate.clock_drift_ppb) < 5000.0) {
+                            if (!first_fix) {
+                                candidate.clock_drift_ppb = 0.85 * last_pvt.clock_drift_ppb + 0.15 * candidate.clock_drift_ppb;
+                            }
+                        } else {
+                            candidate.clock_drift_ppb = last_pvt.clock_drift_ppb;
+                        }
+                        last_pvt = candidate;
+                        /*
                         // --- 1. Estimate Live TCXO Clock Drift (ppb) ---
                         candidate.clock_drift_ppb = last_pvt.clock_drift_ppb;
                         if (!first_fix) {
@@ -177,7 +187,7 @@ int main(int argc, char* argv[]) {
                                 }
                             }
                         }
-                        last_pvt = candidate;;
+                        last_pvt = candidate; */
 
                         // --- 2. Discipline System Clock & MAX31343 RTC to GPS UTC ---
                         if (latest_gps_week > 0 && last_pvt.rx_tow_sec > 0.0) {
@@ -219,13 +229,22 @@ int main(int argc, char* argv[]) {
                             }
                         }
 
+                        char pvt_log[220];
+                        double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
+                        snprintf(pvt_log, sizeof(pvt_log),
+                            "PVT 3D FIX (%d SVs [%d WAAS], PDOP %.2f): Lat %.6f, Lon %.6f, Alt %.1f m | Spd %.2f m/s | ClkBias: %+.4f ms | Drift: %+.1f ppb",
+                            last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
+                            last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m,
+                            last_pvt.speed_mps, clk_bias_ms, last_pvt.clock_drift_ppb);
+                        write_debug_log(pvt_log);
+                        /*
                         char pvt_log[180];
                         double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
                         snprintf(pvt_log, sizeof(pvt_log),
                             "PVT 3D FIX (%d SVs [%d WAAS], PDOP %.2f): Lat %.6f, Lon %.6f, Alt %.1f m | ClkBias: %+.4f ms | Drift: %+.1f ppb",
                             last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
                             last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m, clk_bias_ms, last_pvt.clock_drift_ppb);
-                        write_debug_log(pvt_log);
+                        write_debug_log(pvt_log); */
 
                         if (first_fix) push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
 

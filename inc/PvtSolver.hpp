@@ -19,11 +19,20 @@ struct SatObservation {
 
 struct PvtSolution {
     bool valid = false;
+    bool vel_valid = false;
     int num_sats = 0;
     int num_waas = 0;
     double x_ecef = 0.0;
     double y_ecef = 0.0;
     double z_ecef = 0.0;
+    double vx_ecef = 0.0;
+    double vy_ecef = 0.0;
+    double vz_ecef = 0.0;
+    double v_east_mps = 0.0;
+    double v_north_mps = 0.0;
+    double v_up_mps = 0.0;
+    double speed_mps = 0.0;
+    double heading_deg = 0.0;
     double clock_bias_m = 0.0;
     double clock_drift_ppb = 175.0;
     double lat_deg = 0.0;
@@ -31,7 +40,7 @@ struct PvtSolution {
     double alt_m = 0.0;
     double pdop = 99.9;
     double rx_tow_sec = 0.0;
-};
+};;
 
 class PvtSolver {
 public:
