@@ -20,7 +20,7 @@ ChannelManager::~ChannelManager() {
 }
 
 void ChannelManager::sync_on_startup(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE> *rb,
-                     TrackingEpochSnapshot &latest_snap)
+                                     TrackingEpochSnapshot &latest_snap)
 {
     int drained = 0;
     while (rb->pop(latest_snap)) {
@@ -35,7 +35,7 @@ void ChannelManager::sync_on_startup(SpscRingBuffer<TrackingEpochSnapshot, RING_
 }
 
 void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
-                       std::function<void(const std::string &)> debug_log_cb)
+                                       std::function<void(const std::string &)> debug_log_cb)
 {
     std::lock_guard<std::mutex> lk(mtx_);
     for (int c = 0; c < NUM_CHANNELS; c++) {
@@ -192,14 +192,6 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
     active_count = 0;
     free_channel = -1;
 
-    int locked_gps = 0;
-    for (int c = 0; c < NUM_CHANNELS; c++) {
-        if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn >= 1 && snap.channels[c].prn <= 32) {
-            if (decoders_[c] && decoders_[c]->has_ephemeris())
-                locked_gps++;
-        }
-    }
-
     for (int c = 0; c < NUM_CHANNELS; c++) {
         const auto &ch = snap.channels[c];
         auto &u = out[c];
@@ -211,13 +203,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             reset_channel_locked(c, ch.prn);
 
             if (free_channel == -1) {
-                if (c < 6) {
-                    free_channel = c;
-                } else if (c == 6 && locked_gps >= 7) {
-                    free_channel = c;
-                } else if (c == 7) {
-                    free_channel = c;
-                }
+                free_channel = c;
             }
             continue;
         }
@@ -231,12 +217,6 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             reset_channel_locked(c, last_prn_[c]);
         }
         last_prn_[c] = ch.prn;
-
-        active_count++;
-        if (ema_doppler_[c] == 0.0f)
-            ema_doppler_[c] = ch.doppler_hz;
-        else
-            ema_doppler_[c] = 0.95f * ema_doppler_[c] + 0.05f * ch.doppler_hz;
 
         bool is_sbas = (ch.prn >= 120);
 
@@ -306,16 +286,13 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             bool failed_to_sync = (!has_locked_nav && elapsed_ms > timeout);
 
             bool bad_signal = (!has_locked_nav && elapsed_ms > 8000 && (chan_pli_[c] < 0.15f || ch.c_n0_db_hz < 29.0f)) ||
-                                  (has_locked_nav && (chan_pli_[c] < 0.25f || ch.c_n0_db_hz < 31.0f));
+                              (has_locked_nav && (chan_pli_[c] < 0.25f || ch.c_n0_db_hz < 31.0f));
 
-                if (std::isnan(ch.c_n0_db_hz) || bad_signal)
-                {
-                    chan_fault_count_[c] += 3;
-                }
-                else if (chan_fault_count_[c] > 0)
-                {
-                    chan_fault_count_[c]--;
-                }
+            if (std::isnan(ch.c_n0_db_hz) || bad_signal) {
+                chan_fault_count_[c] += 3;
+            } else if (chan_fault_count_[c] > 0) {
+                chan_fault_count_[c]--;
+            }
 
             if (is_masked || failed_to_sync || chan_fault_count_[c] > 250) {
                 eviction_pending_[c] = true;
@@ -334,13 +311,14 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                 ui_log_cb("[-] EVICTED PRN " + std::to_string(ch.prn));
 
                 reset_channel_locked(c, ch.prn);
-                active_count--;
                 u.state_str = "EVICT ";
+                continue;
             }
         }
 
+        // Increment active_count ONCE for healthy active channels
         active_count++;
-        
+
         // --- Smooth Doppler ---
         if (ema_doppler_[c] == 0.0f)
             ema_doppler_[c] = ch.doppler_hz;
@@ -360,6 +338,16 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
         else
             smooth_code_phase_[c] = 0.90f * smooth_code_phase_[c] + 0.10f * inst_code_phase;
 
+        // --- Heavy EMA for I and Q ---
+        const float alpha = 0.05f;
+        if (prev_state_[c] == TrackingState::IDLE) {
+            ema_i_[c] = (float)ch.i_prompt;
+            ema_q_[c] = (float)ch.q_prompt;
+        } else {
+            ema_i_[c] = (alpha * (float)ch.i_prompt) + ((1.0f - alpha) * ema_i_[c]);
+            ema_q_[c] = (alpha * (float)ch.q_prompt) + ((1.0f - alpha) * ema_q_[c]);
+        }
+
         prev_state_[c] = ch.state;
         u.cn0 = ema_cn0_[c];
         u.pli = chan_pli_[c];
@@ -368,55 +356,21 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
         u.i_prompt = ch.i_prompt;
         u.q_prompt = ch.q_prompt;
 
-        // --- Heavy EMA for I and Q ---
-        const float alpha = 0.05f; // Heavy smoothing factor
-        if (prev_state_[c] == TrackingState::IDLE) {
-            ema_i_[c] = (float)ch.i_prompt;
-            ema_q_[c] = (float)ch.q_prompt;
-        } else {
-            ema_i_[c] = (alpha * (float)ch.i_prompt) + ((1.0f - alpha) * ema_i_[c]);
-            ema_q_[c] = (alpha * (float)ch.q_prompt) + ((1.0f - alpha) * ema_q_[c]);
-        }
-
         // --- Gated & Quantized Magnitude & Angle ---
         ui_update_counter_[c]++;
-        if (ui_update_counter_[c] >= 15) { // Update display values every 15 ms
+        if (ui_update_counter_[c] >= 15 || display_mag_[c] == 0.0f) {
             ui_update_counter_[c] = 0;
 
             float raw_mag = std::sqrt(ema_i_[c] * ema_i_[c] + ema_q_[c] * ema_q_[c]);
             float raw_angle = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / (float)M_PI);
             if (raw_angle < 0.0f) raw_angle += 360.0f;
 
-            // Round magnitude to nearest 100 and angle to nearest whole degree
-            display_mag_[c] = std::round(raw_mag / 100.0f) * 100.0f;
+            display_mag_[c] = std::max(100.0f, std::round(raw_mag / 100.0f) * 100.0f);
             display_angle_[c] = std::round(raw_angle);
         }
 
         u.smooth_mag = display_mag_[c];
         u.smooth_angle_deg = display_angle_[c];
-        /*
-        prev_state_[c] = ch.state;
-        u.cn0 = ch.c_n0_db_hz;
-        u.pli = chan_pli_[c];
-        u.doppler = ema_doppler_[c];
-        u.code_phase = (double)ch.epoch_idx / 16.0;
-        u.i_prompt = ch.i_prompt;
-        u.q_prompt = ch.q_prompt;
-
-        const float alpha = 0.02f;
-        if (prev_state_[c] == TrackingState::IDLE) {
-            ema_i_[c] = (float)ch.i_prompt;
-            ema_q_[c] = (float)ch.q_prompt;
-        } else {
-            ema_i_[c] = (alpha * (float)ch.i_prompt) + ((1.0f - alpha) * ema_i_[c]);
-            ema_q_[c] = (alpha * (float)ch.q_prompt) + ((1.0f - alpha) * ema_q_[c]);
-        }
-
-        u.smooth_mag = std::sqrt(ema_i_[c] * ema_i_[c] + ema_q_[c] * ema_q_[c]);
-        float angle_deg = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / M_PI);
-        if (angle_deg < 0.0f) angle_deg += 360.0f;
-        u.smooth_angle_deg = angle_deg;
-        */
 
         if (decoders_[c] && !is_sbas) {
             char sf[4] = "---";
@@ -570,8 +524,6 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
 void ChannelManager::soft_resync_all() {
     std::lock_guard<std::mutex> lk(mtx_);
     for (int c = 0; c < NUM_CHANNELS; c++) {
-        if (decoders_[c] && decoders_[c]->is_synced() && decoders_[c]->get_parity_fail_count() == 0 && chan_pli_[c] > 0.70f)
-            continue;
         if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && chan_pli_[c] > 0.70f)
             continue;
         soft_resync_channel_locked(c);
@@ -593,6 +545,13 @@ void ChannelManager::soft_resync_channel_locked(int c) {
 
 void ChannelManager::reset_channel_locked(int c, uint8_t old_prn) {
     ema_doppler_[c] = 0.0f;
+    ema_cn0_[c] = 0.0f;
+    smooth_code_phase_[c] = 0.0;
+    ema_i_[c] = 0.0f;
+    ema_q_[c] = 0.0f;
+    ui_update_counter_[c] = 0;
+    display_mag_[c] = 0.0f;
+    display_angle_[c] = 0.0f;
     chan_pli_[c] = 0.0f;
     chan_fault_count_[c] = 0;
     last_seen_bit_tx_[c] = 0.0;

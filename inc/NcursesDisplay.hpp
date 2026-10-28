@@ -151,7 +151,8 @@ public:
             mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %2.0f < %3.0f | %s |%2d/%-2d",
                      c, u.prn, u.state_str.c_str(), u.cn0, u.pli, u.doppler,
                      //u.code_phase, u.i_prompt/u.q_prompt, u.sf_str.c_str(),
-                     u.code_phase, u.smooth_mag/100.0, u.smooth_angle_deg, u.sf_str.c_str(),
+                     //u.code_phase, u.smooth_mag/100.0, u.smooth_angle_deg, u.sf_str.c_str(),
+                     u.code_phase, log(u.smooth_mag), u.smooth_angle_deg, u.sf_str.c_str(),
                      u.parity_pass % 100, u.parity_fail % 100);
             attroff(COLOR_PAIR(pair) | A_BOLD);
             clrtoeol();

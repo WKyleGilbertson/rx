@@ -315,50 +315,38 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     if (N < 4) return sol;
 
     for (int iter = 0; iter < 10; ++iter) {
-        double HT_H[4][4] = {{0}};
-        double HT_dy[4]   = {0};
-        
-        double cur_lat, cur_lon, cur_alt;
-        ecef_to_lla(xu, yu, zu, cur_lat, cur_lon, cur_alt);
+     double HT_H[4][4] = {{0}};
+     double HT_dy[4]   = {0};
 
-        for (size_t i = 0; i < N; ++i) {
-            double dx0 = sv_x[i] - xu;
-            double dy0 = sv_y[i] - yu;
-            double dz0 = sv_z[i] - zu;
-            double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
-            double tau = r0 / C_MPS;
+     for (size_t i = 0; i < N; ++i) {
+         double dx0 = sv_x[i] - xu;
+         double dy0 = sv_y[i] - yu;
+         double dz0 = sv_z[i] - zu;
+         double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
+         double tau = r0 / C_MPS;
 
-            double theta = OMEGA_E_DOT * tau;
-            double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
-            double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
-            double z_rot =  sv_z[i];
+         double theta = OMEGA_E_DOT * tau;
+         double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
+         double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
+         double z_rot =  sv_z[i];
 
-            double dx = x_rot - xu;
-            double dy = y_rot - yu;
-            double dz = z_rot - zu;
-            double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (rho_hat < 1.0) continue;
-            
-            double az_deg, el_deg;
-            compute_az_el(x_rot, y_rot, z_rot, xu, yu, zu, cur_lat, cur_lon, az_deg, el_deg);
-            double el_rad = el_deg * M_PI / 180.0;
-            
-            double tropo_m = 0.0;
-            if (el_rad > 0.05) {
-                tropo_m = 2.47 / (std::sin(el_rad) + 0.0121);
-            }
+         double dx = x_rot - xu;
+         double dy = y_rot - yu;
+         double dz = z_rot - zu;
+         double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
+         if (rho_hat < 1.0) continue;
 
-            double w = clean_obs[i].is_sbas ? 0.35 : 1.0;
-            double h[4] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0 };
-            double res  = pr_m[i] - (rho_hat + cdt + tropo_m);
+         double w = clean_obs[i].is_sbas ? 0.35 : 1.0;
+         double h[4] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0 };
+         double res  = pr_m[i] - (rho_hat + cdt);
 
-            for (int r = 0; r < 4; ++r) {
-                HT_dy[r] += w * h[r] * res;
-                for (int c = 0; c < 4; ++c) {
-                    HT_H[r][c] += w * h[r] * h[c];
-                }
-            }
-        }
+         for (int r = 0; r < 4; ++r) {
+             HT_dy[r] += w * h[r] * res;
+             for (int c = 0; c < 4; ++c) {
+                 HT_H[r][c] += w * h[r] * h[c];
+             }
+         }
+     }
 
         double delta[4] = {0};
         if (!solve_4x4(HT_H, HT_dy, delta)) return sol;
@@ -408,30 +396,24 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     double max_norm_res = 0.0;
     size_t worst_sat_idx = 0;
 
-    for (size_t i = 0; i < N; ++i) {
-        double dx0 = sv_x[i] - xu, dy0 = sv_y[i] - yu, dz0 = sv_z[i] - zu;
-        double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
-        double tau = r0 / C_MPS;
-        double theta = OMEGA_E_DOT * tau;
-        double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
-        double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
-        double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (sv_z[i] - zu)*(sv_z[i] - zu));
-        
-        double cur_lat, cur_lon, cur_alt;
-        ecef_to_lla(xu, yu, zu, cur_lat, cur_lon, cur_alt);
-        double az_deg, el_deg, tropo_m = 0.0;
-        compute_az_el(x_rot, y_rot, sv_z[i], xu, yu, zu, cur_lat, cur_lon, az_deg, el_deg);
-        if (el_deg > 2.8) tropo_m = 2.47 / (std::sin(el_deg * M_PI / 180.0) + 0.0121);
-        
-        double err = std::fabs(pr_m[i] - (rho + cdt + tropo_m));
-        double limit = clean_obs[i].is_sbas ? 150.0 : 65.0;
-        double norm_err = err / limit;
+   for (size_t i = 0; i < N; ++i) {
+     double dx0 = sv_x[i] - xu, dy0 = sv_y[i] - yu, dz0 = sv_z[i] - zu;
+     double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
+     double tau = r0 / C_MPS;
+     double theta = OMEGA_E_DOT * tau;
+     double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
+     double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
+     double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (sv_z[i] - zu)*(sv_z[i] - zu));
 
-        if (norm_err > max_norm_res) {
-            max_norm_res = norm_err;
-            worst_sat_idx = i;
-        }
-    }
+     double err = std::fabs(pr_m[i] - (rho + cdt));
+     double limit = clean_obs[i].is_sbas ? 150.0 : 65.0;
+     double norm_err = err / limit;
+
+     if (norm_err > max_norm_res) {
+         max_norm_res = norm_err;
+         worst_sat_idx = i;
+     }
+ }
 
     if (max_norm_res > 1.0 && N >= 5) {
         std::vector<SatObservation> subset;

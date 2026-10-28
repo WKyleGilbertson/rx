@@ -364,7 +364,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         return;
     }
 
-    ui_log_cb("[*] Verifying target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
+    ui_log_cb("[*] Refining target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
 
     std::thread([this, t, assigned_ch, cmd_queue, ui_log_cb]() {
         AcquisitionResult fft_res = {false, t.prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
@@ -377,38 +377,32 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
                 if (!bb.empty()) {
                     int c_bin = std::round(t.doppler_hz / 500.0);
-                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin, c_bin, bb, 2);
-                    if (!fft_res.found) {
-                        auto r_minus = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin - 1, bb, 2);
-                        auto r_plus  = handoff_acq_eng_.acquire_target(t.prn, c_bin + 1, c_bin + 1, bb, 2);
-                        if (r_minus.found && (!r_plus.found || r_minus.snr >= r_plus.snr)) {
-                            fft_res = r_minus;
-                        } else if (r_plus.found) {
-                            fft_res = r_plus;
-                        }
-                    }
+                    // Search a wider span (±2 bins around target) to absorb any drift
+                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, 2);
                 }
             }
         }
 
+        // If UIO refinement hits a valid peak, seed it. Otherwise, fall back gracefully to the raw scan target!
+        double final_doppler = fft_res.found ? fft_res.doppler_hz : t.doppler_hz;
+        double final_code_phase = fft_res.found ? fft_res.code_phase : t.chip_phase;
+
+        ChannelControlCommand cmd = {
+            .channel_idx           = (uint8_t)assigned_ch,
+            .target_prn            = t.prn,
+            .enable                = true,
+            .seed_doppler_hz       = final_doppler,
+            .seed_code_phase_chips = final_code_phase,
+            .force_reacquire       = true
+        };
+        ipc_queue_send(cmd_queue, &cmd, 100);
+        
         if (fft_res.found) {
-            ChannelControlCommand cmd = {
-                .channel_idx           = (uint8_t)assigned_ch,
-                .target_prn            = t.prn,
-                .enable                = true,
-                .seed_doppler_hz       = fft_res.doppler_hz,
-                .seed_code_phase_chips = fft_res.code_phase,
-                .force_reacquire       = true
-            };
-            ipc_queue_send(cmd_queue, &cmd, 100);
-            ui_log_cb("[+] Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+            ui_log_cb("[+] Refined Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
         } else {
-            {
-                std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);
-                prn_cooldowns_[t.prn] = std::chrono::steady_clock::now() - std::chrono::seconds(45);
-            }
-            ui_log_cb("[-] Verification failed: PRN " + std::to_string(t.prn) + " peak lost");
+            ui_log_cb("[!] Fallback Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
         }
+
         handoff_mtx_.unlock();
     }).detach();
 }
