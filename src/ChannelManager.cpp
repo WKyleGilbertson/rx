@@ -344,7 +344,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             smooth_code_phase_[c] = 0.90f * smooth_code_phase_[c] + 0.10f * inst_code_phase;
 
         // --- Heavy EMA for I and Q ---
-        const float alpha = 0.05f;
+        const float alpha = 0.02f;
         if (prev_state_[c] == TrackingState::IDLE) {
             ema_i_[c] = (float)ch.i_prompt;
             ema_q_[c] = (float)ch.q_prompt;
@@ -367,11 +367,14 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             ui_update_counter_[c] = 0;
 
             float raw_mag = std::sqrt(ema_i_[c] * ema_i_[c] + ema_q_[c] * ema_q_[c]);
-            float raw_angle = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / (float)M_PI);
-            if (raw_angle < 0.0f) raw_angle += 360.0f;
+            /*float raw_angle = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / (float)M_PI);
+            if (raw_angle < 0.0f) raw_angle += 360.0f; */
+            float raw_angle = std::atan2( std::abs(ema_q_[c]), std::abs(ema_i_[c]))
+                             * (180.0f / (float)M_PI);
 
             display_mag_[c] = std::max(100.0f, std::round(raw_mag / 100.0f) * 100.0f);
-            display_angle_[c] = std::round(raw_angle);
+            //display_angle_[c] = std::round(raw_angle);
+            display_angle_[c] = 0.9f * display_angle_[c] + 0.1f * raw_angle;
         }
 
         u.smooth_mag = display_mag_[c];
