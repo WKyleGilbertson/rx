@@ -143,9 +143,31 @@ int main(int argc, char *argv[])
     {
         push_log("[-] UDP Broadcaster failed to initialize");
     }
+    // RTK NTRIP Server Connect
+    if (net_if.connect_ntrip("rtk2go.com", 2101, "Berthoud_CO", "wkyleg@gmail.com"))
+    {
+        push_log("[+] Connected to NTRIP rtk2go.com:2101/Berthoud_CO");
+    }
+    else
+    {
+        push_log("[-] NTRIP connection failed");
+    }
 
     while (g_running)
     {
+        // === INSERT PERIODIC DATA PULL HERE ===
+        std::vector<uint16_t> rtcm_msgs;
+        if (net_if.poll_ntrip(rtcm_msgs) > 0)
+        {
+            for (uint16_t mt : rtcm_msgs)
+            {
+                if (net_if.get_rtcm_frame_count() <= 15)
+                {
+                    push_log("[RTCM] Valid RTCMv3 Message Type " + std::to_string(mt) + 
+                             " (Total: " + std::to_string(net_if.get_rtcm_frame_count()) + ")");
+                }
+            }
+        }
 
         std::set<uint8_t> currently_tracked;
         for (int c = 0; c < NUM_CHANNELS; c++)
@@ -268,16 +290,6 @@ int main(int argc, char *argv[])
 
                         // Fire the EKF state over the network
                         net_if.broadcast_pvt(last_pvt, latest_gps_week);
-
-                        // RTK NTRIP Server Connect
-                        if (net_if.connect_ntrip("rtk2go.com", 2101, "Berthoud_CO", "wkyleg@gmail.com"))
-                        {
-                            push_log("[+] Connected to NTRIP rtk2go.com:2101/Berthoud_CO");
-                        }
-                        else
-                        {
-                            push_log("[-] NTRIP connection failed");
-                        }
 
                         if (first_fix)
                             push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
