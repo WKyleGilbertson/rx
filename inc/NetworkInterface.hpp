@@ -18,8 +18,9 @@ public:
 
     // NTRIP v1 TCP Client (e.g., rtk2go.com:2101)
     bool connect_ntrip(const std::string& host, int port,
-                       const std::string& mountpoint,
-                       const std::string& user_email);
+                   const std::string& mountpoint,
+                   const std::string& username,
+                   const std::string& password);
     int poll_ntrip(std::vector<uint16_t>& new_msg_types);
 
     uint32_t get_rtcm_frame_count() const { return rtcm_frames_ok_; }

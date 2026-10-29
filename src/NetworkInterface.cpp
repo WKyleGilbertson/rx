@@ -67,7 +67,8 @@ std::string NetworkInterface::base64_encode(const std::string& in) {
 
 bool NetworkInterface::connect_ntrip(const std::string& host, int port,
                                      const std::string& mountpoint,
-                                     const std::string& user_email) {
+                                     const std::string& username,
+                                     const std::string& password) {
     if (ntrip_fd_ >= 0) {
         close(ntrip_fd_);
         ntrip_fd_ = -1;
@@ -90,7 +91,6 @@ bool NetworkInterface::connect_ntrip(const std::string& host, int port,
     srv.sin_port = htons(port);
     memcpy(&srv.sin_addr, he->h_addr_list[0], he->h_length);
 
-    // Connect with a short blocking timeout or standard connect to verify reachability first
     struct timeval tv;
     tv.tv_sec = 3;
     tv.tv_usec = 0;
@@ -104,7 +104,7 @@ bool NetworkInterface::connect_ntrip(const std::string& host, int port,
         return false;
     }
 
-    std::string auth = base64_encode(user_email + ":none");
+    std::string auth = base64_encode(username + ":" + password);
     char req[512];
     int len = snprintf(req, sizeof(req),
         "GET /%s HTTP/1.0\r\n"
@@ -114,7 +114,6 @@ bool NetworkInterface::connect_ntrip(const std::string& host, int port,
 
     send(ntrip_fd_, req, len, 0);
 
-    // Switch to non-blocking AFTER sending the request
     int flags = fcntl(ntrip_fd_, F_GETFL, 0);
     fcntl(ntrip_fd_, F_SETFL, flags | O_NONBLOCK);
 
@@ -145,9 +144,20 @@ int NetworkInterface::poll_ntrip(std::vector<uint16_t>& new_msg_types) {
     if (!ntrip_header_done_) {
         header_buf_.append((const char*)tmp, n);
         size_t pos = header_buf_.find("\r\n\r\n");
-        if (pos == std::string::npos) return 0;
+        if (pos == std::string::npos) {
+            // If headers are getting too big and no delimiter yet, print it for debugging
+            if (header_buf_.size() > 512) {
+                fprintf(stderr, "[NTRIP Header Response]: %s\n", header_buf_.c_str());
+            }
+            return 0;
+        }
         ntrip_header_done_ = true;
-        offset = pos + 4;
+        
+        // Print the HTTP/ICY response line to stderr/debug log
+        std::string first_line = header_buf_.substr(0, header_buf_.find("\r\n"));
+        fprintf(stderr, "[NTRIP Status]: %s\n", first_line.c_str());
+
+        size_t offset = pos + 4;
         if (offset < header_buf_.size()) {
             rx_buf_.insert(rx_buf_.end(), header_buf_.begin() + offset, header_buf_.end());
         }
