@@ -40,7 +40,7 @@ struct PvtSolution {
     double alt_m = 0.0;
     double pdop = 99.9;
     double rx_tow_sec = 0.0;
-};;
+};
 
 class PvtSolver {
 public:
@@ -50,6 +50,8 @@ public:
     static constexpr double F_REL        = -4.442807633e-10;
     static constexpr double WGS84_A      = 6378137.0;
     static constexpr double WGS84_E2     = 0.00669437999014;
+
+    static void reset_ekf();
 
     static double wrap_week_crossover(double dt);
     static void compute_sat_pos_clock(const Ephemeris& e, double t_tx,

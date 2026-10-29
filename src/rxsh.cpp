@@ -249,11 +249,17 @@ int main(int argc, char* argv[]) {
                         consecutive_pvt_rejections++;
                         last_pvt.num_sats = (int)pvt_obs.size();
                         if (consecutive_pvt_rejections >= 8) {
+                            last_pvt.valid = false;
+                            PvtSolver::reset_ekf();
+                            push_log("[-] WARNING: PVT Integrity lost. Re-seeding navigation filter.");
+                        }
+                        /*
+                        if (consecutive_pvt_rejections >= 8) {
                             consecutive_pvt_rejections = 0;
                             last_pvt.rx_tow_sec = 0.0;
                             push_log("[!] PVT diverged. Re-aligning bit/frame sync...");
                             chan_mgr.soft_resync_all();
-                        }
+                        } */
                     }
                 } else {
                     last_pvt.num_sats = (int)pvt_obs.size();

@@ -201,6 +201,141 @@ bool PvtSolver::solve_4x4(double A[4][4], double b[4], double x[4]) {
     return true;
 }
 
+namespace {
+
+struct NavEkf {
+    bool initialized = false;
+    double x[8] = {0.0}; // [x, y, z, cdt_m, vx, vy, vz, cdt_dot_mps]
+    double P[8][8] = {{0.0}};
+    double last_tow_sec = -1.0;
+
+    void reset() {
+        initialized = false;
+        last_tow_sec = -1.0;
+    }
+
+    void init(const PvtSolution& sol) {
+        x[0] = sol.x_ecef;
+        x[1] = sol.y_ecef;
+        x[2] = sol.z_ecef;
+        x[3] = sol.clock_bias_m;
+        x[4] = sol.vel_valid ? sol.vx_ecef : 0.0;
+        x[5] = sol.vel_valid ? sol.vy_ecef : 0.0;
+        x[6] = sol.vel_valid ? sol.vz_ecef : 0.0;
+        x[7] = (sol.clock_drift_ppb * 1e-9) * PvtSolver::C_MPS;
+
+        for (int i = 0; i < 8; ++i)
+            for (int j = 0; j < 8; ++j)
+                P[i][j] = 0.0;
+
+        for (int i = 0; i < 3; ++i) P[i][i] = 25.0;   // 5 m initial pos std
+        P[3][3] = 100.0;                              // 10 m initial clk bias std
+        for (int i = 4; i < 7; ++i) P[i][i] = 1.0;    // 1 m/s initial vel std
+        P[7][7] = 4.0;                                // 2 m/s initial clk drift std
+
+        last_tow_sec = sol.rx_tow_sec;
+        initialized = true;
+    }
+
+    void predict(double dt, double wls_cdt_m) {
+        // Synchronize EKF clock bias state across any 1ms virtual clock steering handover
+        double clk_Jump = wls_cdt_m - (x[3] + x[7] * dt);
+        double ms_step = std::round((clk_Jump / PvtSolver::C_MPS) * 1000.0) * 0.001;
+        if (std::fabs(ms_step) >= 0.0009) {
+            x[3] += ms_step * PvtSolver::C_MPS;
+        }
+
+        // State propagation: x_k|k-1 = F * x_k-1
+        for (int i = 0; i < 4; ++i) {
+            x[i] += x[i + 4] * dt;
+        }
+
+        // Covariance propagation: P = F * P * F^T + Q
+        for (int i = 0; i < 4; ++i) {
+            for (int j = 0; j < 8; ++j) {
+                P[i][j] += dt * P[i + 4][j];
+            }
+        }
+        for (int i = 0; i < 8; ++i) {
+            for (int j = 0; j < 4; ++j) {
+                P[i][j] += dt * P[i][j + 4];
+            }
+        }
+
+        // Process noise Q (tuned for Hatch-smoothed code + low-dynamic/quasi-static platform)
+        double q_pos   = 0.02 * dt;   // (m^2) allows smooth trajectory tracking
+        double q_vel   = 0.005 * dt;  // (m^2/s^2) ~7 cm/s/sqrt(s) random walk
+        double q_clk   = 2.0 * dt;    // (m^2) TCXO phase noise
+        double q_drift = 0.05 * dt;   // (m^2/s^2) TCXO frequency random walk
+
+        for (int i = 0; i < 3; ++i) P[i][i] += q_pos;
+        P[3][3] += q_clk;
+        for (int i = 4; i < 7; ++i) P[i][i] += q_vel;
+        P[7][7] += q_drift;
+    }
+
+    void scalar_update(const double h[8], double y_res, double R_var) {
+        double Ph[8] = {0.0};
+        double S = R_var;
+        for (int i = 0; i < 8; ++i) {
+            for (int j = 0; j < 8; ++j) {
+                Ph[i] += P[i][j] * h[j];
+            }
+            S += h[i] * Ph[i];
+        }
+        if (S <= 1e-9) return;
+
+        // 5-sigma Mahalanobis innovation gate
+        if ((y_res * y_res) > 25.0 * S) return;
+
+        double K[8];
+        for (int i = 0; i < 8; ++i) {
+            K[i] = Ph[i] / S;
+            x[i] += K[i] * y_res;
+        }
+
+        // Joseph-form covariance update: P = (I - K*h)*P*(I - K*h)^T + K*R*K^T
+        double I_Kh[8][8] = {{0.0}};
+        for (int i = 0; i < 8; ++i) {
+            for (int j = 0; j < 8; ++j) {
+                I_Kh[i][j] = (i == j ? 1.0 : 0.0) - K[i] * h[j];
+            }
+        }
+        double tmp[8][8] = {{0.0}};
+        for (int i = 0; i < 8; ++i) {
+            for (int j = 0; j < 8; ++j) {
+                for (int k = 0; k < 8; ++k) {
+                    tmp[i][j] += I_Kh[i][k] * P[k][j];
+                }
+            }
+        }
+        for (int i = 0; i < 8; ++i) {
+            for (int j = 0; j < 8; ++j) {
+                double sum = 0.0;
+                for (int k = 0; k < 8; ++k) {
+                    sum += tmp[i][k] * I_Kh[j][k];
+                }
+                P[i][j] = sum + K[i] * R_var * K[j];
+            }
+        }
+        // Enforce exact symmetry
+        for (int i = 0; i < 8; ++i) {
+            for (int j = i + 1; j < 8; ++j) {
+                double avg = 0.5 * (P[i][j] + P[j][i]);
+                P[i][j] = P[j][i] = avg;
+            }
+        }
+    }
+};
+
+static NavEkf g_ekf;
+
+} // namespace
+
+void PvtSolver::reset_ekf() {
+    g_ekf.reset();
+}
+
 PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSolution& last_fix) {
     PvtSolution sol;
     sol.num_sats = (int)obs.size();
@@ -457,7 +592,7 @@ bool step_ok = true;
         }
     }
 
-    if (step_ok && max_norm_res <= 1.0 && sol.pdop < 15.0 &&
+   if (step_ok && max_norm_res <= 1.0 && sol.pdop < 15.0 &&
         sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
         sol.valid = true;
 
@@ -543,22 +678,83 @@ bool step_ok = true;
                 sol.vz_ecef = v_sol[2];
                 sol.clock_drift_ppb = drift_ppb;
                 sol.vel_valid = true;
-
-                double phi = sol.lat_deg * (M_PI / 180.0);
-                double lam = sol.lon_deg * (M_PI / 180.0);
-                double s_p = std::sin(phi), c_p = std::cos(phi);
-                double s_l = std::sin(lam), c_l = std::cos(lam);
-
-                sol.v_east_mps  = -s_l * sol.vx_ecef + c_l * sol.vy_ecef;
-                sol.v_north_mps = -s_p * c_l * sol.vx_ecef - s_p * s_l * sol.vy_ecef + c_p * sol.vz_ecef;
-                sol.v_up_mps    =  c_p * c_l * sol.vx_ecef + c_p * s_l * sol.vy_ecef + s_p * sol.vz_ecef;
-
-                sol.speed_mps   = std::sqrt(sol.v_east_mps * sol.v_east_mps + sol.v_north_mps * sol.v_north_mps);
-                sol.heading_deg = std::atan2(sol.v_east_mps, sol.v_north_mps) * (180.0 / M_PI);
-                if (sol.heading_deg < 0.0) sol.heading_deg += 360.0;
             }
+        }
+
+        // --- 8-State Extended Kalman Filter (EKF) Fusion ---
+        double dt_ekf = g_ekf.initialized ? wrap_week_crossover(sol.rx_tow_sec - g_ekf.last_tow_sec) : 0.0;
+        if (!g_ekf.initialized || dt_ekf <= 0.0 || dt_ekf > 10.0) {
+            g_ekf.init(sol);
+        } else {
+            g_ekf.predict(dt_ekf, sol.clock_bias_m);
+            g_ekf.last_tow_sec = sol.rx_tow_sec;
+
+            // 1. Sequential Pseudorange Measurement Updates
+            for (size_t i = 0; i < N; ++i) {
+                double dx0 = sv_x[i] - g_ekf.x[0];
+                double dy0 = sv_y[i] - g_ekf.x[1];
+                double dz0 = sv_z[i] - g_ekf.x[2];
+                double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
+                double theta = OMEGA_E_DOT * (r0 / C_MPS);
+                double x_rot =  sv_x[i] * std::cos(theta) + sv_y[i] * std::sin(theta);
+                double y_rot = -sv_x[i] * std::sin(theta) + sv_y[i] * std::cos(theta);
+                double z_rot =  sv_z[i];
+
+                double dx = x_rot - g_ekf.x[0];
+                double dy = y_rot - g_ekf.x[1];
+                double dz = z_rot - g_ekf.x[2];
+                double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
+                if (rho_hat < 1.0) continue;
+
+                double h_pr[8] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0, 0.0, 0.0, 0.0, 0.0 };
+                double res_pr  = pr_m[i] - (rho_hat + g_ekf.x[3]);
+                // Measurement noise variance R_pr (scaled from elevation/CN0 weight w_sat[i])
+                double R_pr    = std::max(4.0, 9.0 / std::max(w_sat[i], 0.01));
+                g_ekf.scalar_update(h_pr, res_pr, R_pr);
+            }
+
+            // 2. Sequential Doppler Range-Rate Measurement Updates
+            if (sol.vel_valid) {
+                for (size_t i = 0; i < N; ++i) {
+                    if (gps_vel_sats >= 4 && clean_obs[i].is_sbas) continue;
+                    if (hx_v[i] == 0.0 && hy_v[i] == 0.0 && hz_v[i] == 0.0) continue;
+
+                    double h_rr[8] = { 0.0, 0.0, 0.0, 0.0, hx_v[i], hy_v[i], hz_v[i], 1.0 };
+                    double pred_rr = hx_v[i] * g_ekf.x[4] + hy_v[i] * g_ekf.x[5] +
+                                     hz_v[i] * g_ekf.x[6] + g_ekf.x[7];
+                    double res_rr  = z_vel[i] - pred_rr;
+                    double R_rr    = std::max(0.04, 0.10 / std::max(w_sat[i], 0.01));
+                    g_ekf.scalar_update(h_rr, res_rr, R_rr);
+                }
+            }
+
+            // Export EKF-filtered state back to PvtSolution
+            sol.x_ecef = g_ekf.x[0];
+            sol.y_ecef = g_ekf.x[1];
+            sol.z_ecef = g_ekf.x[2];
+            sol.clock_bias_m = g_ekf.x[3];
+            ecef_to_lla(sol.x_ecef, sol.y_ecef, sol.z_ecef, sol.lat_deg, sol.lon_deg, sol.alt_m);
+
+            sol.vx_ecef = g_ekf.x[4];
+            sol.vy_ecef = g_ekf.x[5];
+            sol.vz_ecef = g_ekf.x[6];
+            sol.clock_drift_ppb = (g_ekf.x[7] / C_MPS) * 1e9;
+            sol.vel_valid = true;
+
+            double phi = sol.lat_deg * (M_PI / 180.0);
+            double lam = sol.lon_deg * (M_PI / 180.0);
+            double s_p = std::sin(phi), c_p = std::cos(phi);
+            double s_l = std::sin(lam), c_l = std::cos(lam);
+
+            sol.v_east_mps  = -s_l * sol.vx_ecef + c_l * sol.vy_ecef;
+            sol.v_north_mps = -s_p * c_l * sol.vx_ecef - s_p * s_l * sol.vy_ecef + c_p * sol.vz_ecef;
+            sol.v_up_mps    =  c_p * c_l * sol.vx_ecef + c_p * s_l * sol.vy_ecef + s_p * sol.vz_ecef;
+
+            sol.speed_mps   = std::sqrt(sol.v_east_mps * sol.v_east_mps + sol.v_north_mps * sol.v_north_mps);
+            sol.heading_deg = std::atan2(sol.v_east_mps, sol.v_north_mps) * (180.0 / M_PI);
+            if (sol.heading_deg < 0.0) sol.heading_deg += 360.0;
         }
     }
 
     return sol;
-}
+} 
