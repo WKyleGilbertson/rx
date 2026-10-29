@@ -470,7 +470,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double cn0 = std::clamp(clean_obs[i].cn0_dbhz, 30.0, 55.0);
         // Variance model: atmospheric/multipath (1/sin^2(el)) + thermal DLL tracking noise
         double var_m2 = (1.0 / (sin_el * sin_el)) + 15000.0 * std::pow(10.0, -cn0 / 10.0);
-        w_sat[i] = (clean_obs[i].is_sbas ? 0.35 : 1.0) / var_m2;
+        w_sat[i] = (clean_obs[i].is_sbas ? 0.15 : 1.0) / var_m2;
     }
 
     for (int iter = 0; iter < 10; ++iter) {
@@ -683,8 +683,14 @@ bool step_ok = true;
 
         // --- 8-State Extended Kalman Filter (EKF) Fusion ---
         double dt_ekf = g_ekf.initialized ? wrap_week_crossover(sol.rx_tow_sec - g_ekf.last_tow_sec) : 0.0;
-        if (!g_ekf.initialized || dt_ekf <= 0.0 || dt_ekf > 10.0) {
-            g_ekf.init(sol);
+        if (!g_ekf.initialized) {
+            if (sol.pdop < 6.0) {
+                g_ekf.init(sol);
+            }
+        } else if (dt_ekf <= 0.0 || dt_ekf > 60.0) {
+            if (sol.pdop < 6.0) {
+                g_ekf.init(sol);
+            }
         } else {
             g_ekf.predict(dt_ekf, sol.clock_bias_m);
             g_ekf.last_tow_sec = sol.rx_tow_sec;

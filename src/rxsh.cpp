@@ -262,8 +262,7 @@ int main(int argc, char* argv[]) {
                         if (consecutive_pvt_rejections >= 8) {
                             last_pvt.valid = false;
                             consecutive_pvt_rejections = 0;
-                            PvtSolver::reset_ekf();
-                            push_log("[-] WARNING: PVT Integrity lost. Re-seeding navigation filter.");
+                            push_log("[-] WARNING: PVT Integrity lost. Coasting navigation filter.");
                         }
                     }
                 } else {
