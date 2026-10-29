@@ -157,14 +157,15 @@ int main(int argc, char *argv[])
     {
         // === INSERT PERIODIC DATA PULL HERE ===
         std::vector<uint16_t> rtcm_msgs;
-        if (net_if.poll_ntrip(rtcm_msgs) > 0)
+        int ntrip_bytes = net_if.poll_ntrip(rtcm_msgs);
+        if (ntrip_bytes > 0)
         {
             for (uint16_t mt : rtcm_msgs)
             {
                 if (net_if.get_rtcm_frame_count() <= 15)
                 {
                     push_log("[RTCM] Valid RTCMv3 Message Type " + std::to_string(mt) + 
-                             " (Total: " + std::to_string(net_if.get_rtcm_frame_count()) + ")");
+                            " (Total: " + std::to_string(net_if.get_rtcm_frame_count()) + ")");
                 }
             }
         }

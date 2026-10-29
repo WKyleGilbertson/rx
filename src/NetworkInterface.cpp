@@ -77,7 +77,10 @@ bool NetworkInterface::connect_ntrip(const std::string& host, int port,
     rx_buf_.clear();
 
     struct hostent* he = gethostbyname(host.c_str());
-    if (!he) return false;
+    if (!he) {
+        fprintf(stderr, "[NTRIP] Failed to resolve host: %s\n", host.c_str());
+        return false;
+    }
 
     ntrip_fd_ = socket(AF_INET, SOCK_STREAM, 0);
     if (ntrip_fd_ < 0) return false;
@@ -87,15 +90,19 @@ bool NetworkInterface::connect_ntrip(const std::string& host, int port,
     srv.sin_port = htons(port);
     memcpy(&srv.sin_addr, he->h_addr_list[0], he->h_length);
 
+    // Connect with a short blocking timeout or standard connect to verify reachability first
+    struct timeval tv;
+    tv.tv_sec = 3;
+    tv.tv_usec = 0;
+    setsockopt(ntrip_fd_, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
+    setsockopt(ntrip_fd_, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
+
     if (connect(ntrip_fd_, (struct sockaddr*)&srv, sizeof(srv)) < 0) {
+        fprintf(stderr, "[NTRIP] TCP connect failed to %s:%d\n", host.c_str(), port);
         close(ntrip_fd_);
         ntrip_fd_ = -1;
         return false;
     }
-
-    // Set non-blocking after TCP handshake
-    int flags = fcntl(ntrip_fd_, F_GETFL, 0);
-    fcntl(ntrip_fd_, F_SETFL, flags | O_NONBLOCK);
 
     std::string auth = base64_encode(user_email + ":none");
     char req[512];
@@ -106,6 +113,11 @@ bool NetworkInterface::connect_ntrip(const std::string& host, int port,
         mountpoint.c_str(), auth.c_str());
 
     send(ntrip_fd_, req, len, 0);
+
+    // Switch to non-blocking AFTER sending the request
+    int flags = fcntl(ntrip_fd_, F_GETFL, 0);
+    fcntl(ntrip_fd_, F_SETFL, flags | O_NONBLOCK);
+
     return true;
 }
 
