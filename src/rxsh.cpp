@@ -31,6 +31,7 @@
 #include "SearchManager.hpp"
 #include "ChannelManager.hpp"
 #include "NcursesDisplay.hpp"
+#include "NetworkInterface.hpp"
 
 static std::atomic<bool> g_running(true);
 void sigint_handler(int) { g_running = false; }
@@ -119,6 +120,13 @@ int main(int argc, char* argv[]) {
     std::function<void(const std::string&)> write_debug_func = write_debug_log;
 
     search_mgr.set_receiver_state(last_pvt);
+
+    NetworkInterface net_if;
+    if (net_if.init_udp_broadcast(16368)) {
+        push_log("[+] UDP Broadcaster initialized on port 16368");
+    } else {
+        push_log("[-] UDP Broadcaster failed to initialize");
+    }
 
     while (g_running) {
         std::set<uint8_t> currently_tracked;
@@ -223,6 +231,9 @@ int main(int argc, char* argv[]) {
                             last_pvt.speed_mps, last_pvt.heading_deg, last_pvt.v_up_mps,
                             clk_bias_ms, last_pvt.clock_drift_ppb);
                         write_debug_log(pvt_log);
+
+                        // Fire the EKF state over the network
+                        net_if.broadcast_pvt(last_pvt, latest_gps_week);
 
                         if (first_fix) push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
 

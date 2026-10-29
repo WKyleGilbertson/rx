@@ -28,7 +28,8 @@ NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/NavDecoder.o \
 						$(BUILD_DIR)/SearchManager.o \
 						$(BUILD_DIR)/PvtSolver.o \
-						$(BUILD_DIR)/ChannelManager.o
+						$(BUILD_DIR)/ChannelManager.o \
+						$(BUILD_DIR)/NetworkInterface.o
 
 # 2. Tracking Daemon (100% Pure C)
 TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
