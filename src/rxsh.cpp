@@ -36,17 +36,22 @@
 static std::atomic<bool> g_running(true);
 void sigint_handler(int) { g_running = false; }
 
-void write_debug_log(const std::string& message) {
+void write_debug_log(const std::string &message)
+{
     static std::ofstream log_file("nav_debug.log", std::ios_base::out | std::ios_base::app);
     static std::mutex log_mtx;
     std::lock_guard<std::mutex> lock(log_mtx);
-    if (log_file.is_open()) {
+    if (log_file.is_open())
+    {
         auto now = std::chrono::system_clock::now();
         auto in_time_t = std::chrono::system_clock::to_time_t(now);
 
-        if (!message.empty() && (message[0] == '-' || message.find('|') != std::string::npos)) {
+        if (!message.empty() && (message[0] == '-' || message.find('|') != std::string::npos))
+        {
             log_file << message << "\n";
-        } else {
+        }
+        else
+        {
             log_file << "[" << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S") << "] "
                      << message << "\n";
         }
@@ -54,42 +59,50 @@ void write_debug_log(const std::string& message) {
     }
 }
 
-int main(int argc, char* argv[]) {
-    (void)argc; (void)argv;
+int main(int argc, char *argv[])
+{
+    (void)argc;
+    (void)argv;
     std::signal(SIGINT, sigint_handler);
     std::signal(SIGHUP, SIG_IGN);
     std::signal(SIGPIPE, SIG_IGN);
 
     int shm_fd = shm_open("/l1if_telemetry", O_RDWR, 0666);
-    if (shm_fd < 0) {
+    if (shm_fd < 0)
+    {
         std::cerr << "[-] Failed to open /dev/shm/l1if_telemetry. Is l1iftrkd running?\n";
         return 1;
     }
-    auto* ring_buffer = (SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>*)
+    auto *ring_buffer = (SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE> *)
         mmap(0, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>),
              PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
 
-    ipc_queue_t* cmd_queue = ipc_queue_create(sizeof(ChannelControlCommand), 10);
-    if (!cmd_queue) return 1;
+    ipc_queue_t *cmd_queue = ipc_queue_create(sizeof(ChannelControlCommand), 10);
+    if (!cmd_queue)
+        return 1;
 
     NcursesDisplay display;
-    if (!display.init()) {
+    if (!display.init())
+    {
         std::cerr << "[-] Failed to initialize ncurses on /dev/tty\n";
         return 1;
     }
     int current_page = 1;
 
-    FILE* log_fp1 = freopen("nav_debug.log", "a", stdout);
-    FILE* log_fp2 = freopen("nav_debug.log", "a", stderr);
-    (void)log_fp1; (void)log_fp2;
+    FILE *log_fp1 = freopen("nav_debug.log", "a", stdout);
+    FILE *log_fp2 = freopen("nav_debug.log", "a", stderr);
+    (void)log_fp1;
+    (void)log_fp2;
     setvbuf(stdout, NULL, _IOLBF, 0);
     setvbuf(stderr, NULL, _IOLBF, 0);
 
     std::deque<std::string> sys_log;
     std::mutex log_mutex;
-    auto push_log = [&](const std::string& msg) {
+    auto push_log = [&](const std::string &msg)
+    {
         std::lock_guard<std::mutex> lk(log_mutex);
-        if (sys_log.size() >= 6) sys_log.pop_front();
+        if (sys_log.size() >= 6)
+            sys_log.pop_front();
         sys_log.push_back(msg);
     };
 
@@ -105,10 +118,10 @@ int main(int argc, char* argv[]) {
     TrackingEpochSnapshot snap = {};
     chan_mgr.sync_on_startup(ring_buffer, snap);
 
-    StartupContext boot_ctx = StartupManager::initialize([&](const std::string& m) {
+    StartupContext boot_ctx = StartupManager::initialize([&](const std::string &m)
+                                                         {
         push_log(m);
-        write_debug_log(m);
-    });
+        write_debug_log(m); });
 
     StartMode start_mode = boot_ctx.mode;
     uint32_t latest_gps_week = boot_ctx.restored_gps_week;
@@ -116,22 +129,29 @@ int main(int argc, char* argv[]) {
     uint64_t last_pvt_epoch = 0;
     int consecutive_pvt_rejections = 0;
 
-    std::function<void(const std::string&)> push_log_func = push_log;
-    std::function<void(const std::string&)> write_debug_func = write_debug_log;
+    std::function<void(const std::string &)> push_log_func = push_log;
+    std::function<void(const std::string &)> write_debug_func = write_debug_log;
 
     search_mgr.set_receiver_state(last_pvt);
 
     NetworkInterface net_if;
-    if (net_if.init_udp_broadcast(16368)) {
+    if (net_if.init_udp_broadcast(16368))
+    {
         push_log("[+] UDP Broadcaster initialized on port 16368");
-    } else {
+    }
+    else
+    {
         push_log("[-] UDP Broadcaster failed to initialize");
     }
 
-    while (g_running) {
+    while (g_running)
+    {
+
         std::set<uint8_t> currently_tracked;
-        for (int c = 0; c < NUM_CHANNELS; c++) {
-            if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn > 0) {
+        for (int c = 0; c < NUM_CHANNELS; c++)
+        {
+            if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn > 0)
+            {
                 currently_tracked.insert(snap.channels[c].prn);
             }
         }
@@ -141,12 +161,14 @@ int main(int argc, char* argv[]) {
         search_mgr.update_paradigm(has_stable_fix, push_log_func, write_debug_func);
 
         bool got_data = false;
-        while (ring_buffer->pop(snap)) {
+        while (ring_buffer->pop(snap))
+        {
             got_data = true;
             chan_mgr.process_1ms_epoch(snap, write_debug_func);
         }
 
-        if (got_data) {
+        if (got_data)
+        {
             int active_channels = 0;
             int free_channel = -1;
 
@@ -160,31 +182,40 @@ int main(int argc, char* argv[]) {
             }
 
             // 1 Hz PVT Solver & NVRAM Auto-save
-            if (snap.epoch_counter_ms - last_pvt_epoch >= 1000) {
+            if (snap.epoch_counter_ms - last_pvt_epoch >= 1000)
+            {
                 last_pvt_epoch = snap.epoch_counter_ms;
                 auto pvt_obs = chan_mgr.collect_pvt_observations(snap, write_debug_func);
 
-                if (pvt_obs.size() >= 4) {
+                if (pvt_obs.size() >= 4)
+                {
                     PvtSolution candidate = PvtSolver::solve(pvt_obs, last_pvt);
-                    if (candidate.valid) {
+                    if (candidate.valid)
+                    {
                         consecutive_pvt_rejections = 0;
                         bool first_fix = !(last_pvt.valid && last_pvt.rx_tow_sec > 0.0);
 
                         // --- 1. Smooth Live TCXO Clock Drift (ppb) from Doppler WLS ---
-                        if (candidate.vel_valid && std::fabs(candidate.clock_drift_ppb) < 5000.0) {
-                            if (!first_fix) {
+                        if (candidate.vel_valid && std::fabs(candidate.clock_drift_ppb) < 5000.0)
+                        {
+                            if (!first_fix)
+                            {
                                 candidate.clock_drift_ppb = 0.85 * last_pvt.clock_drift_ppb + 0.15 * candidate.clock_drift_ppb;
                             }
-                        } else {
+                        }
+                        else
+                        {
                             candidate.clock_drift_ppb = last_pvt.clock_drift_ppb;
                         }
                         last_pvt = candidate;
 
                         // --- 2. Discipline System Clock & MAX31343 RTC to GPS UTC ---
-                        if (latest_gps_week > 0 && last_pvt.rx_tow_sec > 0.0) {
+                        if (latest_gps_week > 0 && last_pvt.rx_tow_sec > 0.0)
+                        {
                             int leap_secs = 18;
                             auto utc_params = ConstellationManager::getInstance().getUtc();
-                            if (utc_params.isValid && utc_params.dt_ls > 0) leap_secs = utc_params.dt_ls;
+                            if (utc_params.isValid && utc_params.dt_ls > 0)
+                                leap_secs = utc_params.dt_ls;
 
                             uint32_t full_week = (latest_gps_week < 1024) ? (latest_gps_week + 2048) : latest_gps_week;
 
@@ -198,17 +229,20 @@ int main(int argc, char* argv[]) {
                             double time_err_sec = exact_unix_sec - sys_unix_sec;
 
                             // If system clock is off by > 20 ms, step CLOCK_REALTIME and sync MAX31343 RTC
-                            if (std::fabs(time_err_sec) > 0.020) {
+                            if (std::fabs(time_err_sec) > 0.020)
+                            {
                                 struct timespec ts_set{};
-                                ts_set.tv_sec  = (time_t)std::floor(exact_unix_sec);
+                                ts_set.tv_sec = (time_t)std::floor(exact_unix_sec);
                                 ts_set.tv_nsec = (long)((exact_unix_sec - (double)ts_set.tv_sec) * 1e9);
-                                if (clock_settime(CLOCK_REALTIME, &ts_set) == 0) {
+                                if (clock_settime(CLOCK_REALTIME, &ts_set) == 0)
+                                {
                                     // Sync whole second to MAX31343 (/dev/rtc1)
                                     std::time_t rtc_t = ts_set.tv_sec;
                                     struct tm tm_utc{};
                                     gmtime_r(&rtc_t, &tm_utc);
                                     int rtc_fd = open("/dev/rtc1", O_WRONLY);
-                                    if (rtc_fd >= 0) {
+                                    if (rtc_fd >= 0)
+                                    {
                                         ioctl(rtc_fd, RTC_SET_TIME, &tm_utc);
                                         close(rtc_fd);
                                     }
@@ -224,48 +258,68 @@ int main(int argc, char* argv[]) {
                         double clk_bias_ms = (last_pvt.clock_bias_m / PvtSolver::C_MPS) * 1000.0;
                         std::string iso_time = SystemUtils::gps_to_iso8601_ms(latest_gps_week, last_pvt.rx_tow_sec);
                         snprintf(pvt_log, sizeof(pvt_log),
-                            "PVT 3D FIX (%d SVs [%d WAAS], PDOP %.2f) [%s]: Lat %.6f, Lon %.6f, Alt %.1f m | Spd: %.2f m/s, Hdg: %.1f°, VUp: %.2f m/s | ClkBias: %+.4f ms | Drift: %+.1f ppb",
-                            last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
-                            iso_time.c_str(),
-                            last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m,
-                            last_pvt.speed_mps, last_pvt.heading_deg, last_pvt.v_up_mps,
-                            clk_bias_ms, last_pvt.clock_drift_ppb);
+                                 "PVT 3D FIX (%d SVs [%d WAAS], PDOP %.2f) [%s]: Lat %.6f, Lon %.6f, Alt %.1f m | Spd: %.2f m/s, Hdg: %.1f°, VUp: %.2f m/s | ClkBias: %+.4f ms | Drift: %+.1f ppb",
+                                 last_pvt.num_sats, last_pvt.num_waas, last_pvt.pdop,
+                                 iso_time.c_str(),
+                                 last_pvt.lat_deg, last_pvt.lon_deg, last_pvt.alt_m,
+                                 last_pvt.speed_mps, last_pvt.heading_deg, last_pvt.v_up_mps,
+                                 clk_bias_ms, last_pvt.clock_drift_ppb);
                         write_debug_log(pvt_log);
 
                         // Fire the EKF state over the network
                         net_if.broadcast_pvt(last_pvt, latest_gps_week);
 
-                        if (first_fix) push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
+                        // RTK NTRIP Server Connect
+                        if (net_if.connect_ntrip("rtk2go.com", 2101, "Berthoud_CO", "wkyleg@gmail.com"))
+                        {
+                            push_log("[+] Connected to NTRIP rtk2go.com:2101/Berthoud_CO");
+                        }
+                        else
+                        {
+                            push_log("[-] NTRIP connection failed");
+                        }
+
+                        if (first_fix)
+                            push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
 
                         // --- 3. Auto-save good fix + live TCXO drift to NVRAM ---
                         HotStartNavState nvs = {};
                         nvs.magic = 0x484F5453;
-                        nvs.last_lat_deg   = last_pvt.lat_deg;
-                        nvs.last_lon_deg   = last_pvt.lon_deg;
-                        nvs.last_alt_m     = (float)last_pvt.alt_m;
+                        nvs.last_lat_deg = last_pvt.lat_deg;
+                        nvs.last_lon_deg = last_pvt.lon_deg;
+                        nvs.last_alt_m = (float)last_pvt.alt_m;
                         nvs.tcxo_drift_ppb = (float)last_pvt.clock_drift_ppb;
 
                         int leap_secs = 18;
                         auto utc = ConstellationManager::getInstance().getUtc();
-                        if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+                        if (utc.isValid && utc.dt_ls > 0)
+                            leap_secs = utc.dt_ls;
 
-                        if (latest_gps_week > 0) {
+                        if (latest_gps_week > 0)
+                        {
                             uint32_t full_week = (latest_gps_week < 1024) ? (latest_gps_week + 2048) : latest_gps_week;
                             nvs.rtc_unix_sec = (uint32_t)(((int64_t)full_week * 604800LL) + (int64_t)last_pvt.rx_tow_sec + 315964800LL - leap_secs);
-                        } else {
+                        }
+                        else
+                        {
                             nvs.rtc_unix_sec = (uint32_t)std::time(nullptr);
                         }
                         NvramStorage::save(nvs);
-                    } else {
+                    }
+                    else
+                    {
                         consecutive_pvt_rejections++;
                         last_pvt.num_sats = (int)pvt_obs.size();
-                        if (consecutive_pvt_rejections >= 8) {
+                        if (consecutive_pvt_rejections >= 8)
+                        {
                             last_pvt.valid = false;
                             consecutive_pvt_rejections = 0;
                             push_log("[-] WARNING: PVT Integrity lost. Coasting navigation filter.");
                         }
                     }
-                } else {
+                }
+                else
+                {
                     last_pvt.num_sats = (int)pvt_obs.size();
                 }
             }
@@ -273,22 +327,31 @@ int main(int argc, char* argv[]) {
             // Ncurses Rendering
             {
                 std::lock_guard<std::mutex> lk(log_mutex);
-                if (current_page == 2) {
+                if (current_page == 2)
+                {
                     display.render_page2(snap.epoch_counter_ms, last_pvt);
-                } else if (current_page == 3) {
+                }
+                else if (current_page == 3)
+                {
                     int active_gps = 0, active_waas = 0;
-                    for (int c = 0; c < NUM_CHANNELS; c++) {
-                        if (snap.channels[c].state != TrackingState::IDLE) {
-                            if (snap.channels[c].prn <= 32) active_gps++;
-                            else active_waas++;
+                    for (int c = 0; c < NUM_CHANNELS; c++)
+                    {
+                        if (snap.channels[c].state != TrackingState::IDLE)
+                        {
+                            if (snap.channels[c].prn <= 32)
+                                active_gps++;
+                            else
+                                active_waas++;
                         }
                     }
                     double current_tow = (latest_gps_week > 0 && last_pvt.valid) ? last_pvt.rx_tow_sec : 0.0;
                     display.render_page3(search_mgr.get_targets(), ui_chans, active_gps, active_waas, last_pvt, current_tow);
-                } else {
+                }
+                else
+                {
                     display.render(snap.epoch_counter_ms, start_mode, search_mgr.get_paradigm(),
-                        search_mgr.is_scanning(), latest_gps_week, last_pvt, ui_chans, sys_log,
-                        ver, search_mgr.get_search_ms());
+                                   search_mgr.is_scanning(), latest_gps_week, last_pvt, ui_chans, sys_log,
+                                   ver, search_mgr.get_search_ms());
                 }
             }
 
@@ -298,39 +361,61 @@ int main(int argc, char* argv[]) {
 
         // --- KEY COMMAND DISPATCH ---
         int key = getch();
-        if (key == 'q' || key == 'Q') {
+        if (key == 'q' || key == 'Q')
+        {
             g_running = false;
-        } else if (key == '1') {
-            if (current_page != 1) clear();
+        }
+        else if (key == '1')
+        {
+            if (current_page != 1)
+                clear();
             current_page = 1;
             push_log("[*] Switched to Page 1: Main Dashboard");
-        } else if (key == '2') {
-            if (current_page != 2) clear();
+        }
+        else if (key == '2')
+        {
+            if (current_page != 2)
+                clear();
             current_page = 2;
             push_log("[*] Switched to Page 2: Integrity & Metrics");
-        } else if (key == '3') {
-            if (current_page != 3) clear();
+        }
+        else if (key == '3')
+        {
+            if (current_page != 3)
+                clear();
             current_page = 3;
             push_log("[*] Switched to Page 3: Constellation Map");
-        } else if (key == 'd' || key == 'D') {
+        }
+        else if (key == 'd' || key == 'D')
+        {
             int ret = std::system("killall -USR1 l1iftrkd 2>/dev/null");
             (void)ret;
             push_log("[*] DIAGNOSTIC: Triggered 1000-epoch CSV dump on active channels");
-        } else if (key == 's' || key == 'S') {
+        }
+        else if (key == 's' || key == 'S')
+        {
             search_mgr.trigger_open_sky_scan(push_log_func, write_debug_func);
-        } else if (key == 'm' || key == 'M') {
+        }
+        else if (key == 'm' || key == 'M')
+        {
             search_mgr.cycle_search_ms();
             push_log("[*] Search Integration Window set to " + std::to_string(search_mgr.get_search_ms()) + " ms");
-        } else if (key == '7') {
+        }
+        else if (key == '7')
+        {
             EepromStorage::getInstance().purge_ephemeris();
             start_mode = StartMode::WARM;
             push_log("[*] PURGE LEVEL 1: Ephemeris wiped. Downgrading to WARM start.");
-        } else if (key == '8') {
+        }
+        else if (key == '8')
+        {
             EepromStorage::getInstance().purge_ephemeris();
             EepromStorage::getInstance().purge_almanac();
             start_mode = StartMode::MILD;
             push_log("[*] PURGE LEVEL 2: Almanac & Ephemeris wiped. Downgrading to MILD start.");
-        } else if (key == '9') {
+        }
+        else if (key == '9')
+        {
             EepromStorage::getInstance().purge_ephemeris();
             EepromStorage::getInstance().purge_almanac();
             NvramStorage::purge();
