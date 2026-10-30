@@ -78,25 +78,6 @@ void PvtSolver::compute_waas_pos_clock(const WaasEphemeris& e, double t_tx,
     sv_z = e.z + e.vz * dt;
     sv_clk_sec = e.af0 + e.af1 * dt;
 }
-/*
-void PvtSolver::compute_waas_pos_clock(const WaasEphemeris& e, double t_tx, 
-                                       double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec) 
-{
-    double dt = t_tx - e.toa;
-    if (dt > 43200.0 && e.toa < 86400.0) {
-        double sec_in_day = std::fmod(t_tx, 86400.0);
-        if (sec_in_day < 0.0) sec_in_day += 86400.0;
-        dt = sec_in_day - e.toa;
-        if (dt > 43200.0) dt -= 86400.0;
-        if (dt < -43200.0) dt += 86400.0;
-    }
-    // DO-229E Appendix A.4.2.3 GEO Position & Clock with quadratic acceleration terms
-    double dt2 = 0.5 * dt * dt;
-    sv_x = e.x + e.vx * dt + e.ax * dt2;
-    sv_y = e.y + e.vy * dt + e.ay * dt2;
-    sv_z = e.z + e.vz * dt + e.az * dt2;
-    sv_clk_sec = e.af0 + e.af1 * dt;
-} */
 
 void PvtSolver::ecef_to_lla(double x, double y, double z, double& lat_deg, double& lon_deg, double& alt_m) {
     double p = std::sqrt(x * x + y * y);
@@ -257,13 +238,16 @@ struct NavEkf {
     }
 
     void predict(double dt, double wls_cdt_m) {
+        // Synchronize EKF clock bias state across any 1ms virtual clock steering handover
+        double clk_jump = wls_cdt_m - (x[3] + x[7] * dt);
+        double ms_step = std::round((clk_jump / PvtSolver::C_MPS) * 1000.0) * 0.001;
+        if (std::fabs(ms_step) >= 0.0009) {
+            x[3] += ms_step * PvtSolver::C_MPS;
+        }
+
         // State propagation: x_k|k-1 = F * x_k-1
         for (int i = 0; i < 4; ++i) {
             x[i] += x[i + 4] * dt;
-        }
-        // Align clock bias state directly with WLS grid clock bias if a 1ms harvest step occurred
-        if (std::fabs(wls_cdt_m - x[3]) > 150.0) {
-            x[3] = wls_cdt_m;
         }
 
         // Covariance propagation: P = F * P * F^T + Q
@@ -345,19 +329,19 @@ struct NavEkf {
 };
 
 static NavEkf g_ekf;
+static double g_last_nom_tow = -1.0;
 
 } // namespace
 
 void PvtSolver::reset_ekf() {
     g_ekf.reset();
+    g_last_nom_tow = -1.0;
 }
 
 PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSolution& last_fix) {
     PvtSolution sol;
     sol.num_sats = (int)obs.size();
     if (obs.size() < 4) return sol;
-
-    constexpr double L1_WAVELENGTH_M = C_MPS / 1575420000.0;
 
     std::vector<double> tx_list;
     for (const auto& o : obs) {
@@ -384,7 +368,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     double xu = last_fix.valid ? last_fix.x_ecef : -1288000.0;
     double yu = last_fix.valid ? last_fix.y_ecef : -4720000.0;
     double zu = last_fix.valid ? last_fix.z_ecef :  4070000.0;
-    double cdt = 0.0;
+    double cdt = last_fix.valid ? last_fix.clock_bias_m : 0.0;
 
     const size_t M_coarse = coarse_obs.size();
     std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_clk(M_coarse), c_rx_gps(M_coarse);
@@ -434,15 +418,35 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
     }
 
-    // --- Snap Solution Epoch (Time of Fix) to the Exact 200 ms (5 Hz) GPS Grid ---
+    // Nearest 200 ms (5 Hz) GPS grid point and hardware latch offset
     double t_rx_grid = std::round(med_rx_gps * 5.0) * 0.200;
+    sol.latch_offset_ms = wrap_week_crossover(t_rx_grid - med_rx_gps) * 1000.0;
     if (t_rx_grid >= 604800.0) t_rx_grid -= 604800.0;
     if (t_rx_grid < 0.0)       t_rx_grid += 604800.0;
-    sol.rx_tow_sec = t_rx_grid;
 
-    // Propagation interval from actual measurement latch time (med_rx_gps) to the 200 ms grid mark
-    double dt_prop = wrap_week_crossover(t_rx_grid - med_rx_gps);
-    dt_prop = std::clamp(dt_prop, -0.250, 0.250);
+    double t_rx_nom = 0.0;
+    if (last_fix.valid && g_last_nom_tow > 0.0) {
+        double prev_rx_gps = g_last_nom_tow - (last_fix.clock_bias_m / C_MPS);
+        double dt_gps = wrap_week_crossover(med_rx_gps - prev_rx_gps);
+        double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
+        t_rx_nom = g_last_nom_tow + dt_hw_ms;
+
+        // Virtual Clock Steering: keep clock bias bounded within +/- 0.5 ms
+        double bias_sec = last_fix.clock_bias_m / C_MPS;
+        if (std::fabs(bias_sec) >= 0.0005) {
+            double ms_shift = std::round(bias_sec * 1000.0) * 0.001;
+            t_rx_nom -= ms_shift;
+            cdt      -= ms_shift * C_MPS;
+        }
+
+        if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
+        if (t_rx_nom < 0.0)       t_rx_nom += 604800.0;
+    } else {
+        t_rx_nom = med_rx_gps;
+        cdt = 0.0;
+    }
+    // Report the exact 200 ms grid epoch once hardware harvesting is aligned within +/- 1.5 ms
+    sol.rx_tow_sec = (std::fabs(sol.latch_offset_ms) < 1.5) ? t_rx_grid : t_rx_nom;
 
     bool has_live_prior = (last_fix.valid && last_fix.rx_tow_sec > 0.0);
     double gate_sec = (has_live_prior ? 300.0 : 25000.0) / C_MPS;
@@ -452,30 +456,13 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     for (size_t i = 0; i < M_coarse; ++i) {
         double sat_gate = coarse_obs[i].is_sbas ? (600.0 / C_MPS) : gate_sec;
         if (std::fabs(c_rx_gps[i] - med_rx_gps) < sat_gate) {
-            SatObservation prop_obs = coarse_obs[i];
-
-            // Propagate pseudorange and transmit time to t_rx_grid using carrier Doppler
-            double pr_rate_mps = -prop_obs.doppler_hz * L1_WAVELENGTH_M;
-            double delta_pr_m  = pr_rate_mps * dt_prop;
-            prop_obs.tx_time_sec += dt_prop - (delta_pr_m / C_MPS);
-
-            double sx, sy, sz, sclk;
-            if (!prop_obs.is_sbas) {
-                compute_sat_pos_clock(prop_obs.eph, prop_obs.tx_time_sec, sx, sy, sz, sclk);
-            } else {
-                compute_waas_pos_clock(prop_obs.waas_eph, prop_obs.tx_time_sec, sx, sy, sz, sclk);
-            }
-
-            clean_obs.push_back(prop_obs);
-            if (prop_obs.is_sbas) sol.num_waas++;
-            sv_x.push_back(sx);
-            sv_y.push_back(sy);
-            sv_z.push_back(sz);
-
-            double atmos_m = compute_atmos_delay_m(sx, sy, sz, xu, yu, zu, prop_obs.tx_time_sec);
-            // Measured pseudorange propagated to t_rx_grid (retaining raw latch clock offset relative to med_rx_gps)
-            double raw_pr_latch = ((med_rx_gps - coarse_obs[i].tx_time_sec) + c_clk[i]) * C_MPS - atmos_m;
-            pr_m.push_back(raw_pr_latch + delta_pr_m);
+            clean_obs.push_back(coarse_obs[i]);
+            if (coarse_obs[i].is_sbas) sol.num_waas++;
+            sv_x.push_back(c_svx[i]);
+            sv_y.push_back(c_svy[i]);
+            sv_z.push_back(c_svz[i]);
+            double atmos_m = compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i], xu, yu, zu, coarse_obs[i].tx_time_sec);
+            pr_m.push_back(((t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * C_MPS - atmos_m);
         }
     }
 
@@ -573,8 +560,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     sol.x_ecef = xu;
     sol.y_ecef = yu;
     sol.z_ecef = zu;
-    // Express clock_bias_m as the offset between hardware latch (med_rx_gps + cdt/c) and the 200ms grid
-    sol.clock_bias_m = cdt - (dt_prop * C_MPS);
+    sol.clock_bias_m = cdt;
     ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
     double max_norm_res = 0.0;
@@ -620,8 +606,10 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     if (step_ok && max_norm_res <= 1.0 && sol.pdop < 15.0 &&
         sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
         sol.valid = true;
+        g_last_nom_tow = t_rx_nom;
 
         // --- 4x4 Weighted Least Squares Doppler Velocity & Clock Drift Solver ---
+        constexpr double L1_WAVELENGTH_M = C_MPS / 1575420000.0;
         double HT_Hv[4][4] = {{0}};
         double HT_zv[4]    = {0};
 
@@ -706,22 +694,22 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
 
         // --- 8-State Extended Kalman Filter (EKF) Fusion ---
-        double dt_ekf = g_ekf.initialized ? wrap_week_crossover(sol.rx_tow_sec - g_ekf.last_tow_sec) : 0.0;
+        double dt_ekf = g_ekf.initialized ? wrap_week_crossover(t_rx_nom - g_ekf.last_tow_sec) : 0.0;
         if (!g_ekf.initialized) {
             if (sol.pdop < 6.0) {
                 PvtSolution ekf_seed = sol;
-                ekf_seed.clock_bias_m = cdt;
+                ekf_seed.rx_tow_sec = t_rx_nom;
                 g_ekf.init(ekf_seed);
             }
         } else if (dt_ekf <= 0.0 || dt_ekf > 60.0) {
             if (sol.pdop < 6.0) {
                 PvtSolution ekf_seed = sol;
-                ekf_seed.clock_bias_m = cdt;
+                ekf_seed.rx_tow_sec = t_rx_nom;
                 g_ekf.init(ekf_seed);
             }
         } else {
-            g_ekf.predict(dt_ekf, cdt);
-            g_ekf.last_tow_sec = sol.rx_tow_sec;
+            g_ekf.predict(dt_ekf, sol.clock_bias_m);
+            g_ekf.last_tow_sec = t_rx_nom;
 
             // 1. Sequential Pseudorange Measurement Updates
             for (size_t i = 0; i < N; ++i) {
@@ -757,7 +745,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
                     double pred_rr = hx_v[i] * g_ekf.x[4] + hy_v[i] * g_ekf.x[5] +
                                      hz_v[i] * g_ekf.x[6] + g_ekf.x[7];
                     double res_rr  = z_vel[i] - pred_rr;
-                    double R_rr    = std::max(0.04, 0.10 / std::max(w_sat[i],0.01));
+                    double R_rr    = std::max(0.04, 0.10 / std::max(w_sat[i], 0.01));
                     g_ekf.scalar_update(h_rr, res_rr, R_rr);
                 }
             }
@@ -766,7 +754,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             sol.x_ecef = g_ekf.x[0];
             sol.y_ecef = g_ekf.x[1];
             sol.z_ecef = g_ekf.x[2];
-            sol.clock_bias_m = g_ekf.x[3] - (dt_prop * C_MPS);
+            sol.clock_bias_m = g_ekf.x[3];
             ecef_to_lla(sol.x_ecef, sol.y_ecef, sol.z_ecef, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
             sol.vx_ecef = g_ekf.x[4];

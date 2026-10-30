@@ -40,6 +40,7 @@ struct PvtSolution {
     double alt_m = 0.0;
     double pdop = 99.9;
     double rx_tow_sec = 0.0;
+    double latch_offset_ms = 0.0;
 };
 
 class PvtSolver {
