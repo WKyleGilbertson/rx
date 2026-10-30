@@ -140,7 +140,6 @@ int NetworkInterface::poll_ntrip(std::vector<uint16_t>& new_msg_types) {
     ssize_t n = recv(ntrip_fd_, tmp, sizeof(tmp), 0);
     if (n <= 0) return 0;
 
-    size_t offset = 0;
     if (!ntrip_header_done_) {
         header_buf_.append((const char*)tmp, n);
         size_t pos = header_buf_.find("\r\n\r\n");
