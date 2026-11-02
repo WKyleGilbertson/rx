@@ -81,17 +81,6 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                     hatch_sub_ms_[c] = (1.0 - alpha_h) * pred_sub_ms + alpha_h * raw_sub_ms;
                 }
             }
-            /*
-            if (has_prev_epoch_[c] && bit_sync_done_[c]) {
-                int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
-                if (ep_diff > 8184) {
-                    pending_rollover_[c] += is_sbas ? 1 : 19;
-                } else if (ep_diff < -8184) {
-                    pending_rollover_[c] += 1;
-                }
-            }
-            prev_epoch_idx_[c] = ch.epoch_idx;
-            has_prev_epoch_[c] = true; */
 
             float i = (float)ch.i_prompt;
             float q = (float)ch.q_prompt;
@@ -102,7 +91,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
 
             if (is_sbas) {
                 if (!bit_sync_done_[c]) {
-                    if (chan_pli_[c] > 0.40f && ch.c_n0_db_hz > 34.0f) {
+                    if (chan_pli_[c] > 0.30f && ch.c_n0_db_hz > 31.0f) {
                         int current_sign = (ip > 0) ? 1 : -1;
                         int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
                         if (current_sign != prev_sign)
@@ -149,7 +138,8 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
                 }
             } else if (!bit_sync_done_[c]) {
-                if (chan_pli_[c] > 0.25f && ch.c_n0_db_hz > 32.0f) {
+                // Allow bit-sync histogram collection on weaker/mid-elevation SVs (>= 28.5 dB-Hz)
+                if (chan_pli_[c] > 0.18f && ch.c_n0_db_hz > 28.5f) {
                     int current_sign = (ip > 0) ? 1 : -1;
                     int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
                     if (current_sign != prev_sign)
@@ -193,7 +183,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                 if (bit_sync_idx_[c] == bit_boundary_offset_[c]) {
                     int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                     if (decoders_[c]) {
-                        if (decoders_[c]->is_synced() || (chan_pli_[c] > 0.40f && ch.c_n0_db_hz > 32.0f)) {
+                        if (decoders_[c]->is_synced() || (chan_pli_[c] > 0.20f && ch.c_n0_db_hz > 28.5f)) {
                             decoders_[c]->process_bit(nav_bit);
                         }
                     }
@@ -264,6 +254,12 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
 
         bool is_sbas = (ch.prn >= 120);
 
+        // --- Smooth C/N0 early so eviction logic uses filtered C/N0 ---
+        if (ema_cn0_[c] == 0.0f)
+            ema_cn0_[c] = ch.c_n0_db_hz;
+        else
+            ema_cn0_[c] = 0.95f * ema_cn0_[c] + 0.05f * ch.c_n0_db_hz;
+
         u.state_str = "IDLE  ";
         if (ch.state == TrackingState::PULL_IN) {
             u.state_str = "WARMUP";
@@ -326,14 +322,15 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                                       ? (waas_decoders_[c] && (waas_decoders_[c]->is_synced() || waas_decoders_[c]->has_ephemeris()))
                                       : (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
 
-            int timeout = is_sbas ? 120000 : 22000;
+            int timeout = is_sbas ? 120000 : 45000;
             bool failed_to_sync = (!has_locked_nav && elapsed_ms > timeout);
 
-            bool bad_signal = (!has_locked_nav && elapsed_ms > 8000 && (chan_pli_[c] < 0.15f || ch.c_n0_db_hz < 29.0f)) ||
-                              (has_locked_nav && (chan_pli_[c] < 0.25f || ch.c_n0_db_hz < 31.0f));
+            // Use smoothed ema_cn0_[c] and allow 15s pull-in before faulting un-synced channels
+            bool bad_signal = (!has_locked_nav && elapsed_ms > 15000 && (chan_pli_[c] < 0.12f || ema_cn0_[c] < 28.0f)) ||
+                              (has_locked_nav && (chan_pli_[c] < 0.15f || ema_cn0_[c] < 27.5f));
 
             if (std::isnan(ch.c_n0_db_hz) || bad_signal) {
-                chan_fault_count_[c] += 3;
+                chan_fault_count_[c] += 2;
             } else if (chan_fault_count_[c] > 0) {
                 chan_fault_count_[c]--;
             }
@@ -369,12 +366,6 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
         else
             ema_doppler_[c] = 0.92f * ema_doppler_[c] + 0.08f * ch.doppler_hz;
 
-        // --- Smooth C/N0 ---
-        if (ema_cn0_[c] == 0.0f)
-            ema_cn0_[c] = ch.c_n0_db_hz;
-        else
-            ema_cn0_[c] = 0.95f * ema_cn0_[c] + 0.05f * ch.c_n0_db_hz;
-
         // --- Smooth Code Phase ---
         double inst_code_phase = (double)ch.epoch_idx / 16.0;
         if (smooth_code_phase_[c] == 0.0)
@@ -406,13 +397,10 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             ui_update_counter_[c] = 0;
 
             float raw_mag = std::sqrt(ema_i_[c] * ema_i_[c] + ema_q_[c] * ema_q_[c]);
-            /*float raw_angle = std::atan2(ema_q_[c], ema_i_[c]) * (180.0f / (float)M_PI);
-            if (raw_angle < 0.0f) raw_angle += 360.0f; */
-            float raw_angle = std::atan2( std::abs(ema_q_[c]), std::abs(ema_i_[c]))
-                             * (180.0f / (float)M_PI);
+            float raw_angle = std::atan2(std::abs(ema_q_[c]), std::abs(ema_i_[c]))
+                              * (180.0f / (float)M_PI);
 
             display_mag_[c] = std::max(100.0f, std::round(raw_mag / 100.0f) * 100.0f);
-            //display_angle_[c] = std::round(raw_angle);
             display_angle_[c] = 0.9f * display_angle_[c] + 0.1f * raw_angle;
         }
 
@@ -452,20 +440,6 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
             }
         }
     }
-    /*
-    std::vector<double> ref_candidates;
-    for (int c = 0; c < NUM_CHANNELS; c++) {
-        if (snap.channels[c].state == TrackingState::NARROW_TRACKING && snap.channels[c].prn <= 32) {
-            if (decoders_[c] && decoders_[c]->is_synced()) {
-                double t = decoders_[c]->get_current_bit_tx_time_sec();
-                if (t > 1000.0) {
-                    double sub_ms = (double)snap.channels[c].epoch_idx / 16368.0;
-                    double full_tx = t + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
-                    ref_candidates.push_back(full_tx);
-                }
-            }
-        }
-    } */
 
     double ref_gps_tow = 0.0;
     if (!ref_candidates.empty()) {
@@ -478,7 +452,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         bool is_sbas = (ch.prn >= 120);
 
         if (ch.state == TrackingState::NARROW_TRACKING) {
-            if (chan_pli_[c] < 0.50f || ch.c_n0_db_hz < 31.0f) {
+            if (chan_pli_[c] < 0.35f || ema_cn0_[c] < 29.0f) {
                 continue;
             }
 
@@ -488,13 +462,6 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                     double approx_geo_tx = ref_gps_tow - 0.055;
                     double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
                     double tx_sec = (n_ms - sub_ms) * 0.001;
-            /*
-            if (is_sbas) {
-                if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0) {
-                    double sub_ms = (double)ch.epoch_idx / 16368.0;
-                    double approx_geo_tx = ref_gps_tow - 0.055;
-                    double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
-                    double tx_sec = (n_ms - sub_ms) * 0.001; */
 
                     SatObservation so;
                     so.prn = ch.prn;
@@ -523,10 +490,6 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
 
                     double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : ((double)ch.epoch_idx / 16368.0);
                     double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
-                    /*
-                    double sub_ms = (double)ch.epoch_idx / 16368.0;
-                    double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
-                    */
 
                     SatObservation so;
                     so.prn = ch.prn;
@@ -616,6 +579,7 @@ void ChannelManager::soft_resync_channel_locked(int c) {
 }
 
 void ChannelManager::reset_channel_locked(int c, uint8_t old_prn) {
+    (void)old_prn;
     ema_doppler_[c] = 0.0f;
     ema_cn0_[c] = 0.0f;
     smooth_code_phase_[c] = 0.0;
@@ -640,9 +604,6 @@ void ChannelManager::reset_channel_locked(int c, uint8_t old_prn) {
     std::fill(std::begin(bit_sync_hist_[c]), std::end(bit_sync_hist_[c]), 0);
 
     if (decoders_[c]) {
-        Ephemeris emptyEph = {};
-        emptyEph.isValid = false;
-        ConstellationManager::getInstance().commitEphemeris(old_prn, emptyEph);
         delete decoders_[c];
         decoders_[c] = nullptr;
     }
