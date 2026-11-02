@@ -228,12 +228,11 @@ int main(int argc, char *argv[])
                         consecutive_pvt_rejections = 0;
                         bool first_fix = !(last_pvt.valid && last_pvt.rx_tow_sec > 0.0);
 
-                        // Self-align hardware 200 ms harvest phase so latch lands within +/- 0.5 ms of GPS 200 ms grid
-                        if (std::fabs(candidate.latch_offset_ms) >= 1.5)
+                        // Self-align hardware 200 ms harvest phase ONLY on initial time lock
+                        if (first_fix && std::fabs(candidate.latch_offset_ms) >= 1.5)
                         {
                             int64_t shift_ms = std::llround(candidate.latch_offset_ms);
                             target_epoch_mod200 = (uint64_t)(((int64_t)latched_epoch_ms + shift_ms) % 200 + 200) % 200;
-                            PvtSolver::reset_ekf();
                         }
 
                         // --- 1. Smooth Live TCXO Clock Drift (ppb) from Doppler WLS ---
