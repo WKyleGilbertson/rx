@@ -36,13 +36,17 @@ struct Ephemeris {
 
 struct WaasEphemeris {
     bool     isValid = false;
-    uint32_t toa = 0;       // Time of Applicability
+    uint32_t toa = 0;       // Time of Applicability (sec of day)
+    uint8_t  ura = 15;      // User Range Accuracy (15 = Do Not Use)
     double   x = 0.0;       // ECEF X position (m)
     double   y = 0.0;       // ECEF Y position (m)
     double   z = 0.0;       // ECEF Z position (m)
     double   vx = 0.0;      // Velocity X (m/s)
     double   vy = 0.0;      // Velocity Y (m/s)
     double   vz = 0.0;      // Velocity Z (m/s)
+    double   ax = 0.0;      // Acceleration X (m/s^2)
+    double   ay = 0.0;      // Acceleration Y (m/s^2)
+    double   az = 0.0;      // Acceleration Z (m/s^2)
     double   af0 = 0.0;     // Clock bias (s)
     double   af1 = 0.0;     // Clock drift (s/s)
 };
