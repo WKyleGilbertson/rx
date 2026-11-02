@@ -696,9 +696,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         // --- 8-State Extended Kalman Filter (EKF) Fusion ---
         double dt_ekf = g_ekf.initialized ? wrap_week_crossover(t_rx_nom - g_ekf.last_tow_sec) : 0.0;
         
-        // Count non-SBAS GPS satellites to enforce DO-229 redundancy
-
         if (!g_ekf.initialized) {
+            // Require 4 GPS SVs to initially anchor the filter
             if (sol.pdop < 6.0 && gps_vel_sats >= 4) {
                 PvtSolution ekf_seed = sol;
                 ekf_seed.rx_tow_sec = t_rx_nom;

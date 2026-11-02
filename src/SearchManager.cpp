@@ -299,6 +299,14 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
     if (!handoff_mtx_.try_lock()) return;
 
+    int active_gps = 0, active_waas = 0;
+    for (int c = 0; c < NUM_CHANNELS; c++) {
+        if (snap.channels[c].state != TrackingState::IDLE) {
+            if (snap.channels[c].prn >= 120) active_waas++;
+            else if (snap.channels[c].prn > 0) active_gps++;
+        }
+    }
+
     SeedTarget t{};
     bool eligible = false;
     int assigned_ch = -1;
@@ -325,14 +333,20 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             if (already_tracked) continue;
 
             if (t.prn >= 120) {
-                // Keep WAAS GEOs strictly on CH 7 so CH 0..6 are always available for GPS
+                // Keep WAAS GEOs strictly on CH 7 and CH 6
                 if (snap.channels[7].state == TrackingState::IDLE) {
                     assigned_ch = 7;
                     eligible = true;
                     break;
+                } else if (snap.channels[6].state == TrackingState::IDLE && active_waas < 2 && active_gps >= 5) {
+                    assigned_ch = 6;
+                    eligible = true;
+                    break;
                 }
             } else {
-                for (int c = 0; c < 7; c++) {
+                // Dynamically set max GPS channels based on current WAAS occupancy
+                int max_gps_ch = (active_gps < 5 || active_waas == 0) ? 7 : 6;
+                for (int c = 0; c < max_gps_ch; c++) {
                     if (snap.channels[c].state == TrackingState::IDLE) {
                         assigned_ch = c;
                         eligible = true;
