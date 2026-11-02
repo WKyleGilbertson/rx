@@ -695,20 +695,22 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
         // --- 8-State Extended Kalman Filter (EKF) Fusion ---
         double dt_ekf = g_ekf.initialized ? wrap_week_crossover(t_rx_nom - g_ekf.last_tow_sec) : 0.0;
+        
+        // Count non-SBAS GPS satellites to enforce DO-229 redundancy
+
         if (!g_ekf.initialized) {
-            if (sol.pdop < 6.0) {
+            if (sol.pdop < 6.0 && gps_vel_sats >= 4) {
                 PvtSolution ekf_seed = sol;
                 ekf_seed.rx_tow_sec = t_rx_nom;
                 g_ekf.init(ekf_seed);
-            }
-        } else if (dt_ekf <= 0.0 || dt_ekf > 60.0) {
-            if (sol.pdop < 6.0) {
-                PvtSolution ekf_seed = sol;
-                ekf_seed.rx_tow_sec = t_rx_nom;
-                g_ekf.init(ekf_seed);
+            } else {
+                sol.valid = false;
+                return sol;
             }
         } else {
-            g_ekf.predict(dt_ekf, sol.clock_bias_m);
+            // NEVER re-initialize a converged EKF on a time gap; coast instead!
+            double dt_clamped = std::clamp(dt_ekf, 0.0, 10.0);
+            g_ekf.predict(dt_clamped, sol.clock_bias_m);
             g_ekf.last_tow_sec = t_rx_nom;
 
             // 1. Sequential Pseudorange Measurement Updates
