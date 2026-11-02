@@ -257,7 +257,7 @@ private:
             uint32_t iodn = get_bits(bits, inv, 14, 8);
             uint32_t t0   = get_bits(bits, inv, 22, 13);
             uint32_t ura  = get_bits(bits, inv, 35, 4);
-            (void)iodn; (void)ura;
+            (void)iodn;
 
             int32_t xg_raw  = get_signed_bits(bits, inv, 39, 30);
             int32_t yg_raw  = get_signed_bits(bits, inv, 69, 30);
@@ -267,19 +267,32 @@ private:
             int32_t vy_raw  = get_signed_bits(bits, inv, 141, 17);
             int32_t vz_raw  = get_signed_bits(bits, inv, 158, 18);
 
+            // DO-229D Table A-18: 10-bit accelerations
+            int32_t ax_raw  = get_signed_bits(bits, inv, 176, 10);
+            int32_t ay_raw  = get_signed_bits(bits, inv, 186, 10);
+            int32_t az_raw  = get_signed_bits(bits, inv, 196, 10);
+
             int32_t af0_raw = get_signed_bits(bits, inv, 206, 12);
             int32_t af1_raw = get_signed_bits(bits, inv, 218, 8);
 
             eph_.toa = t0 * 16;
+            eph_.ura = (uint8_t)ura;
+
             eph_.x   = xg_raw * 0.08;
             eph_.y   = yg_raw * 0.08;
             eph_.z   = zg_raw * 0.4;
+
             eph_.vx  = vx_raw * 0.000625;
             eph_.vy  = vy_raw * 0.000625;
             eph_.vz  = vz_raw * 0.004;
+
+            eph_.ax  = ax_raw * 0.0000125;
+            eph_.ay  = ay_raw * 0.0000125;
+            eph_.az  = az_raw * 0.0000625;
+
             eph_.af0 = af0_raw * std::pow(2.0, -31);
             eph_.af1 = af1_raw * std::pow(2.0, -40);
-            eph_.isValid = true;
+            eph_.isValid = (ura < 15);
 
             printf("[WAAS] PRN %3d | Decoded MT 9 GEO Ephemeris! t0:%u X:%.1f Y:%.1f Z:%.1f\n",
                    prn_, eph_.toa, eph_.x, eph_.y, eph_.z);

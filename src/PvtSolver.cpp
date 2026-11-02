@@ -65,6 +65,30 @@ void PvtSolver::compute_sat_pos_clock(const Ephemeris& e, double t_tx,
 void PvtSolver::compute_waas_pos_clock(const WaasEphemeris& e, double t_tx, 
                                        double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec) 
 {
+    // 1. Convert input t_tx (GPS TOW: 0..604800) unconditionally to Time-of-Day (0..86400)
+    double sec_in_day = std::fmod(t_tx, 86400.0);
+    if (sec_in_day < 0.0) sec_in_day += 86400.0;
+
+    // 2. Compute dt relative to e.toa (which is always 0..86384)
+    double dt = sec_in_day - (double)e.toa;
+
+    // 3. Midnight rollover protection (+-12 hours)
+    if (dt >  43200.0) dt -= 86400.0;
+    if (dt < -43200.0) dt += 86400.0;
+
+    // 4. Clock correction (DO-229D Eq. A-45)
+    sv_clk_sec = e.af0 + e.af1 * dt;
+
+    // 5. Kinematic orbital propagation (DO-229D Eq. A-44)
+    double dt2 = 0.5 * dt * dt;
+    sv_x = e.x + e.vx * dt + e.ax * dt2;
+    sv_y = e.y + e.vy * dt + e.ay * dt2;
+    sv_z = e.z + e.vz * dt + e.az * dt2;
+}
+/*
+void PvtSolver::compute_waas_pos_clock(const WaasEphemeris& e, double t_tx, 
+                                       double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec) 
+{
     double dt = t_tx - e.toa;
     if (dt > 43200.0 && e.toa < 86400.0) {
         double sec_in_day = std::fmod(t_tx, 86400.0);
@@ -77,7 +101,7 @@ void PvtSolver::compute_waas_pos_clock(const WaasEphemeris& e, double t_tx,
     sv_y = e.y + e.vy * dt;
     sv_z = e.z + e.vz * dt;
     sv_clk_sec = e.af0 + e.af1 * dt;
-}
+} */
 
 void PvtSolver::ecef_to_lla(double x, double y, double z, double& lat_deg, double& lon_deg, double& alt_m) {
     double p = std::sqrt(x * x + y * y);
@@ -716,25 +740,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             double dt_clamped = std::clamp(dt_ekf, 0.0, 10.0);
             g_ekf.predict(dt_clamped, sol.clock_bias_m);
             g_ekf.last_tow_sec = t_rx_nom;
-        /*
-        // --- 8-State Extended Kalman Filter (EKF) Fusion ---
-        double dt_ekf = g_ekf.initialized ? wrap_week_crossover(t_rx_nom - g_ekf.last_tow_sec) : 0.0;
-        
-        if (!g_ekf.initialized) {
-            // Require 4 GPS SVs to initially anchor the filter
-            if (sol.pdop < 6.0 && gps_vel_sats >= 4) {
-                PvtSolution ekf_seed = sol;
-                ekf_seed.rx_tow_sec = t_rx_nom;
-                g_ekf.init(ekf_seed);
-            } else {
-                sol.valid = false;
-                return sol;
-            }
-        } else {
-            // NEVER re-initialize a converged EKF on a time gap; coast instead!
-            double dt_clamped = std::clamp(dt_ekf, 0.0, 10.0);
-            g_ekf.predict(dt_clamped, sol.clock_bias_m);
-            g_ekf.last_tow_sec = t_rx_nom; */
 
             // 1. Sequential Pseudorange Measurement Updates
             for (size_t i = 0; i < N; ++i) {
