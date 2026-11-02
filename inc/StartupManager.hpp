@@ -103,11 +103,11 @@ public:
         }
         ctx.almanac_count = ConstellationManager::getInstance().getAlmanacCount();
 
-        if (ctx.has_pos_time && ctx.almanac_count >= 4 && ctx.ephemeris_count >= 4) {
+       if (ctx.has_pos_time && ctx.almanac_count >= 4 && ctx.ephemeris_count >= 4) {
             ctx.mode = StartMode::HOT;
-        } else if (ctx.has_pos_time && ctx.almanac_count >= 4) {
+        } else if (ctx.almanac_count >= 4 && (ctx.has_pos_time || ctx.ephemeris_count >= 1)) {
             ctx.mode = StartMode::WARM;
-        } else if (ctx.has_pos_time) {
+        } else if (ctx.has_pos_time || ctx.almanac_count >= 4) {
             ctx.mode = StartMode::MILD;
         } else {
             ctx.mode = StartMode::COLD;

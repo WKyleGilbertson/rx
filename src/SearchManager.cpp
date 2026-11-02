@@ -359,7 +359,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
         if (eligible && assigned_ch != -1) {
             prn_cooldowns_[t.prn] = std::chrono::steady_clock::now();
-        }
+        } 
     }
 
     if (!eligible || assigned_ch == -1) {

@@ -695,6 +695,30 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
         // --- 8-State Extended Kalman Filter (EKF) Fusion ---
         double dt_ekf = g_ekf.initialized ? wrap_week_crossover(t_rx_nom - g_ekf.last_tow_sec) : 0.0;
+        if (!g_ekf.initialized) {
+            if (sol.pdop < 6.5 && gps_vel_sats >= 4) {
+                PvtSolution ekf_seed = sol;
+                ekf_seed.rx_tow_sec = t_rx_nom;
+                g_ekf.init(ekf_seed);
+            }
+            // Do NOT set sol.valid = false here! Allow the WLS fix to output while waiting for PDOP < 6.5
+            double phi = sol.lat_deg * (M_PI / 180.0);
+            double lam = sol.lon_deg * (M_PI / 180.0);
+            double s_p = std::sin(phi), c_p = std::cos(phi);
+            double s_l = std::sin(lam), c_l = std::cos(lam);
+            sol.v_east_mps  = -s_l * sol.vx_ecef + c_l * sol.vy_ecef;
+            sol.v_north_mps = -s_p * c_l * sol.vx_ecef - s_p * s_l * sol.vy_ecef + c_p * sol.vz_ecef;
+            sol.v_up_mps    =  c_p * c_l * sol.vx_ecef + c_p * s_l * sol.vy_ecef + s_p * sol.vz_ecef;
+            sol.speed_mps   = std::sqrt(sol.v_east_mps * sol.v_east_mps + sol.v_north_mps * sol.v_north_mps);
+            sol.heading_deg = std::atan2(sol.v_east_mps, sol.v_north_mps) * (180.0 / M_PI);
+            if (sol.heading_deg < 0.0) sol.heading_deg += 360.0;
+        } else {
+            double dt_clamped = std::clamp(dt_ekf, 0.0, 10.0);
+            g_ekf.predict(dt_clamped, sol.clock_bias_m);
+            g_ekf.last_tow_sec = t_rx_nom;
+        /*
+        // --- 8-State Extended Kalman Filter (EKF) Fusion ---
+        double dt_ekf = g_ekf.initialized ? wrap_week_crossover(t_rx_nom - g_ekf.last_tow_sec) : 0.0;
         
         if (!g_ekf.initialized) {
             // Require 4 GPS SVs to initially anchor the filter
@@ -710,7 +734,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             // NEVER re-initialize a converged EKF on a time gap; coast instead!
             double dt_clamped = std::clamp(dt_ekf, 0.0, 10.0);
             g_ekf.predict(dt_clamped, sol.clock_bias_m);
-            g_ekf.last_tow_sec = t_rx_nom;
+            g_ekf.last_tow_sec = t_rx_nom; */
 
             // 1. Sequential Pseudorange Measurement Updates
             for (size_t i = 0; i < N; ++i) {
