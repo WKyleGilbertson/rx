@@ -163,6 +163,13 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
             std::lock_guard<std::mutex> lk(mtx_);
             local_pvt = rx_pvt_;
             currently_tracked = tracked_prns_;
+            // Clear stale untracked targets before populating fresh scan results
+            targets_.erase(
+                std::remove_if(targets_.begin(), targets_.end(),
+                               [&currently_tracked](const SeedTarget& st) {
+                                   return currently_tracked.count(st.prn) == 0;
+                               }),
+                targets_.end());
         }
         double eval_tow = local_pvt.rx_tow_sec;
         if (eval_tow <= 0.0) {
@@ -193,12 +200,12 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                 double az = 0.0, pred_el = 0.0, pred_dop = 0.0;
                 bool from_eph = false;
                 if (predict_az_el_doppler((uint8_t)prn, eval_tow, local_pvt, az, pred_el, pred_dop, from_eph)) {
-                    if (pred_el < 0.0) {
-                        continue; // Below horizon — skip!
+                    if (pred_el < 5.0) {
+                        continue; // Below 5 deg elevation mask — skip!
                     }
                     el = pred_el;
                     int center_bin = (int)std::round(pred_dop / 500.0);
-                    int half_span = from_eph ? 4 : 8;
+                    int half_span = from_eph ? 3 : 6;
                     min_b = std::max(-20, center_bin - half_span);
                     max_b = std::min( 20, center_bin + half_span);
                 }
@@ -226,7 +233,7 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                 res = acq_eng.acquire_target(prn, item.min_b, item.max_b, baseband, search_ms_);
             }
 
-            if (res.found && res.snr > 10.5f) {
+            if (res.found && res.snr > 11.2f) {
                 valid_count++;
                 int bin = (int)std::round(res.doppler_hz / 500.0);
                 double phase = (double)res.sample_idx / 16.0;
@@ -292,15 +299,6 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
     if (!handoff_mtx_.try_lock()) return;
 
-    int active_gps = 0;
-    int active_waas = 0;
-    for (int c = 0; c < NUM_CHANNELS; c++) {
-        if (snap.channels[c].state != TrackingState::IDLE) {
-            if (snap.channels[c].prn >= 1 && snap.channels[c].prn <= 32) active_gps++;
-            else if (snap.channels[c].prn >= 120) active_waas++;
-        }
-    }
-
     SeedTarget t{};
     bool eligible = false;
     int assigned_ch = -1;
@@ -327,17 +325,14 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             if (already_tracked) continue;
 
             if (t.prn >= 120) {
+                // Keep WAAS GEOs strictly on CH 7 so CH 0..6 are always available for GPS
                 if (snap.channels[7].state == TrackingState::IDLE) {
                     assigned_ch = 7;
                     eligible = true;
                     break;
-                } else if (snap.channels[6].state == TrackingState::IDLE && (active_gps < 7 || active_waas < 1)) {
-                    assigned_ch = 6;
-                    eligible = true;
-                    break;
                 }
             } else {
-                for (int c = 0; c < 6; c++) {
+                for (int c = 0; c < 7; c++) {
                     if (snap.channels[c].state == TrackingState::IDLE) {
                         assigned_ch = c;
                         eligible = true;
@@ -345,12 +340,6 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                     }
                 }
                 if (eligible) break;
-
-                if (active_gps >= 5 && snap.channels[6].state == TrackingState::IDLE) {
-                    assigned_ch = 6;
-                    eligible = true;
-                    break;
-                }
             }
         }
 
@@ -367,40 +356,69 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
     ui_log_cb("[*] Refining target PRN " + std::to_string(t.prn) + " for CH " + std::to_string(assigned_ch) + "...");
 
     std::thread([this, t, assigned_ch, cmd_queue, ui_log_cb]() {
+        int refine_ms = std::max(3, search_ms_);
+        double center_dop = t.doppler_hz;
+
+        // If we have a valid receiver position and almanac/ephemeris, use live predicted Doppler to center the refinement
+        PvtSolution local_pvt;
+        bool use_pred = false;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            local_pvt = rx_pvt_;
+            use_pred = has_rx_pos_;
+        }
+        if (use_pred && t.prn <= 32) {
+            double eval_tow = local_pvt.rx_tow_sec;
+            if (eval_tow > 0.0) {
+                double az = 0.0, el = 0.0, pred_dop = 0.0;
+                bool from_eph = false;
+                if (predict_az_el_doppler(t.prn, eval_tow, local_pvt, az, el, pred_dop, from_eph) && el >= 5.0) {
+                    center_dop = pred_dop;
+                }
+            }
+        }
+
         AcquisitionResult fft_res = {false, t.prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
         {
             std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
             int snap_fd = open("/dev/uio_snap", O_RDWR);
             if (snap_fd >= 0) {
-                auto bb = handoff_acq_eng_.capture_baseband(snap_fd, 2);
+                auto bb = handoff_acq_eng_.capture_baseband(snap_fd, refine_ms);
                 close(snap_fd);
 
                 if (!bb.empty()) {
-                    int c_bin = std::round(t.doppler_hz / 500.0);
-                    // Search a wider span (±2 bins around target) to absorb any drift
-                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, 2);
+                    int c_bin = (int)std::round(center_dop / 500.0);
+                    // Search ±2 bins around center Doppler with full refine_ms integration window
+                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, refine_ms);
                 }
             }
         }
 
-        // If UIO refinement hits a valid peak, seed it. Otherwise, fall back gracefully to the raw scan target!
-        double final_doppler = fft_res.found ? fft_res.doppler_hz : t.doppler_hz;
-        double final_code_phase = fft_res.found ? fft_res.code_phase : t.chip_phase;
-
-        ChannelControlCommand cmd = {
-            .channel_idx           = (uint8_t)assigned_ch,
-            .target_prn            = t.prn,
-            .enable                = true,
-            .seed_doppler_hz       = final_doppler,
-            .seed_code_phase_chips = final_code_phase,
-            .force_reacquire       = true
-        };
-        ipc_queue_send(cmd_queue, &cmd, 100);
-        
-        if (fft_res.found) {
-            ui_log_cb("[+] Refined Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+        // ONLY hand off if the live baseband capture verified a real correlation peak!
+        // Never seed a stale code phase from an old scan, as code phase drifts every millisecond.
+        if (fft_res.found && fft_res.snr > 10.5f) {
+            ChannelControlCommand cmd = {
+                .channel_idx           = (uint8_t)assigned_ch,
+                .target_prn            = t.prn,
+                .enable                = true,
+                .seed_doppler_hz       = fft_res.doppler_hz,
+                .seed_code_phase_chips = fft_res.code_phase,
+                .force_reacquire       = true
+            };
+            ipc_queue_send(cmd_queue, &cmd, 100);
+            ui_log_cb("[+] Refined Handoff: PRN " + std::to_string(t.prn) +
+                      " -> CH " + std::to_string(assigned_ch) +
+                      " (SNR " + std::to_string((int)std::round(fft_res.snr)) + " dB)");
         } else {
-            ui_log_cb("[!] Fallback Handoff: PRN " + std::to_string(t.prn) + " -> CH " + std::to_string(assigned_ch));
+            // Remove phantom/faded target so we don't keep retrying stale data
+            {
+                std::lock_guard<std::mutex> lk(mtx_);
+                targets_.erase(
+                    std::remove_if(targets_.begin(), targets_.end(),
+                                   [&t](const SeedTarget& st) { return st.prn == t.prn; }),
+                    targets_.end());
+            }
+            ui_log_cb("[-] Handoff aborted: PRN " + std::to_string(t.prn) + " peak not present in live snapshot");
         }
 
         handoff_mtx_.unlock();
