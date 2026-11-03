@@ -141,12 +141,20 @@ double PvtSolver::compute_atmos_delay_m(double sv_x, double sv_y, double sv_z,
     compute_az_el(sv_x, sv_y, sv_z, rx_x, rx_y, rx_z, lat_deg, lon_deg, az_deg, el_deg);
     if (el_deg < 2.0) return 0.0;
 
+    // [FILTER 4: DO-229E Appendix A (§A.4.2.4)] Tropospheric Delay & Black-and-Eisner Mapping Function
     double el_rad = el_deg * (M_PI / 180.0);
-    double h_km = std::clamp(alt_m * 0.001, 0.0, 10.0);
-    double tropo_m = (2.312 * std::exp(-h_km / 7.0)) / (std::sin(el_rad) + 0.0121);
+    double sin_el = std::sin(el_rad);
+    double h_m    = std::clamp(alt_m, 0.0, 15000.0);
+    // DO-229E Eq. A-3 & A-4: Zenith hydrostatic (d_hyd) and wet (d_wet) delays at altitude h_m
+    double d_hyd  = 2.312 * std::pow(1.0 - 2.26e-5 * h_m, 5.225);
+    double d_wet  = 0.110 * std::pow(1.0 - 2.26e-5 * h_m, 4.225);
+    // DO-229E Eq. A-5: Black and Eisner mapping function valid down to 2 deg elevation
+    double map_el = 1.001 / std::sqrt(0.002001 + sin_el * sin_el);
+    double tropo_m = (d_hyd + d_wet) * map_el;
 
     double iono_m = 0.0;
     IonoParams iono = ConstellationManager::getInstance().getIono();
+
     if (iono.isValid) {
         double el_sc  = el_deg / 180.0;
         double az_rad = az_deg * (M_PI / 180.0);
@@ -281,7 +289,7 @@ struct NavEkf {
         P[7][7] += q_drift;
     }
 
-    void scalar_update(const double h[8], double y_res, double R_var) {
+void scalar_update(const double h[8], double y_res, double R_var) {
         double Ph[8] = {0.0};
         double S = R_var;
         for (int i = 0; i < 8; ++i) {
@@ -295,10 +303,17 @@ struct NavEkf {
         // DO-229E Appendix R (§R.3.2.1): 3-sigma Mahalanobis innovation gate (r_scale = 9.0)
         if ((y_res * y_res) > 9.0 * S) return;
 
-        double K[8];
+        // [FILTER 6: EKF State Decoupling] Prevent pseudorange steps from kicking velocity/drift states x[4..7]
+        bool is_pr_update = (h[4] == 0.0 && h[5] == 0.0 && h[6] == 0.0 && h[7] == 0.0);
+
+        double K[8] = {0.0};
         for (int i = 0; i < 8; ++i) {
-            K[i] = Ph[i] / S;
-            x[i] += K[i] * y_res;
+            if (is_pr_update && i >= 4) {
+                K[i] = 0.0;
+            } else {
+                K[i] = Ph[i] / S;
+                x[i] += K[i] * y_res;
+            }
         }
 
         // Joseph-form covariance update: P = (I - K*h)*P*(I - K*h)^T + K*R*K^T
@@ -507,6 +522,24 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
     }
 
+    double ref_lat = 0.0, ref_lon = 0.0, ref_alt = 0.0;
+    ecef_to_lla(xu, yu, zu, ref_lat, ref_lon, ref_alt);
+
+    // [FILTER 3: DO-229E §2.1.4.1 & §2.5.8.1] Strict 5.0-degree Antenna Elevation Mask Angle
+    if ((has_live_prior || g_ekf.initialized) && clean_obs.size() > 4) {
+        for (int i = (int)clean_obs.size() - 1; i >= 0; --i) {
+            double az_d = 0.0, el_d = 45.0;
+            compute_az_el(sv_x[i], sv_y[i], sv_z[i], xu, yu, zu, ref_lat, ref_lon, az_d, el_d);
+            if (el_d < 5.0 && clean_obs.size() > 4) {
+                clean_obs.erase(clean_obs.begin() + i);
+                sv_x.erase(sv_x.begin() + i);
+                sv_y.erase(sv_y.begin() + i);
+                sv_z.erase(sv_z.begin() + i);
+                pr_m.erase(pr_m.begin() + i);
+            }
+        }
+    }
+
     const size_t N = clean_obs.size();
     sol.num_sats = (int)N;
     sol.num_waas = 0;
@@ -515,36 +548,39 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
     if (N < 4) return sol;
 
-    // --- DO-229E §2.1.2.2.2.2 & Appendix J (§J.2.4): Total Measurement Variance (w_i = 1 / sigma_i^2) ---
+    // --- DO-229E §2.1.2.2.2.2 & Appendix J: Total Measurement Variance (w_i = 1 / sigma_i^2) ---
     std::vector<double> w_sat(N, 1.0);
     std::vector<double> sigma_sat(N, 3.0);
-    double ref_lat = 0.0, ref_lon = 0.0, ref_alt = 0.0;
-    ecef_to_lla(xu, yu, zu, ref_lat, ref_lon, ref_alt);
     for (size_t i = 0; i < N; ++i) {
         double az_d = 0.0, el_d = 45.0;
         compute_az_el(sv_x[i], sv_y[i], sv_z[i], xu, yu, zu, ref_lat, ref_lon, az_d, el_d);
         double el_clamped = std::max(el_d, 5.0);
         double el_rad     = el_clamped * (M_PI / 180.0);
         double sin_el     = std::sin(el_rad);
+        double cos_el     = std::cos(el_rad);
 
         // 1. DO-229E Appendix J (§J.2.4): Airborne Multipath sigma_mp = 0.13 + 0.53 * exp(-el / 10 deg)
         double sigma_mp = 0.13 + 0.53 * std::exp(-el_clamped / 10.0);
 
         // 2. DO-229E Appendix J (§J.2.4): Airborne Receiver DLL Thermal Noise Variance (scaled by C/N0)
         double cn0 = std::clamp(clean_obs[i].cn0_dbhz, 30.0, 55.0);
-        // At 45 dB-Hz, smoothed sigma_noise ~ 0.25 m; at 38 dB-Hz, inflates exponentially
         double var_noise = 0.0625 * std::pow(10.0, (45.0 - cn0) / 10.0);
         if (cn0 < 41.0) {
-            // Penalize low-C/N0 fading channels heavily so they cannot pull the fix
-            double fade_penalty = std::pow(10.0, (41.0 - cn0) / 5.0);
-            var_noise *= fade_penalty;
+            var_noise *= std::pow(10.0, (41.0 - cn0) / 5.0);
         }
         double var_air = (sigma_mp * sigma_mp) + var_noise;
 
-        // 3. DO-229E §2.1.2.2.2.2: Tropospheric & Residual Ionospheric/Orbit Variance
+        // 3. DO-229E §2.1.2.2.2.2: Tropospheric Variance sigma_tropo = 0.12 * m(E)
         double var_tropo = (0.12 * 1.001) * (0.12 * 1.001) / (0.002001 + sin_el * sin_el);
-        double var_uire  = 1.0 / (sin_el * sin_el);
-        double var_flt   = clean_obs[i].is_sbas ? 9.0 : 1.0; // Higher orbit/clock uncertainty for broadcast GEO
+
+        // [FILTER 5: DO-229E Appendix J (§J.2.2)] Thin-Shell Ionospheric Obliquity Factor F_pp & UIRE Variance
+        // R_e = 6378.1363 km, h_I = 350.0 km -> R_e / (R_e + h_I) = 0.9479801
+        double sin_z_prime = 0.9479801 * cos_el;
+        double f_pp_sq     = 1.0 / std::max(0.1, 1.0 - sin_z_prime * sin_z_prime);
+        double var_uire    = 2.25 * f_pp_sq; // Residual Klobuchar slant variance
+
+        // 4. Space & Control Segment Variance (URA)
+        double var_flt = clean_obs[i].is_sbas ? 12.0 : 4.0; // Nominal URA index 0 = 2.0 m (var = 4.0 m^2)
 
         double var_total = var_flt + var_uire + var_tropo + var_air;
         sigma_sat[i]     = std::sqrt(var_total);
