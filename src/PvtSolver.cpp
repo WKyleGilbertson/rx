@@ -847,7 +847,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
             // 2. Sequential Doppler Range-Rate Measurement Updates
             if (gps_vel_sats >= 4) {
-            //if (sol.vel_valid) {
+            //if (sol.vel_valid) { // Creates a lock-out of some sort.
                 for (size_t i = 0; i < N; ++i) {
                     if (gps_vel_sats >= 4 && clean_obs[i].is_sbas) continue;
                     if (hx_v[i] == 0.0 && hy_v[i] == 0.0 && hz_v[i] == 0.0) continue;
