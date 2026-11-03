@@ -55,11 +55,20 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             prev_epoch_idx_[c] = ch.epoch_idx;
             has_prev_epoch_[c] = true;
 
-            // --- 1 kHz Carrier-Smoothed Code (Hatch Filter) ---
+            // 1. Calculate instantaneous and smoothed Costas Phase Lock Indicator (PLI) first
+            float i = (float)ch.i_prompt;
+            float q = (float)ch.q_prompt;
+            float inst_pli = (i * i - q * q) / (i * i + q * q + 1.0f);
+            chan_pli_[c] = 0.99f * chan_pli_[c] + 0.01f * inst_pli;
+
+            // 2. DO-229E §2.1.4.1.2 & §3.6.1: 100s Carrier-Smoothed Code (Hatch Filter)
+            // Reset smoothing if carrier phase lock degrades (cycle slip protection) or C/N0 fades
             double raw_sub_ms = (double)ch.epoch_idx / 16368.0;
-            if (hatch_count_[c] == 0) {
+            bool phase_lock_valid = (chan_pli_[c] >= 0.80f && ch.c_n0_db_hz >= 33.0f);
+
+            if (!phase_lock_valid || hatch_count_[c] == 0) {
                 hatch_sub_ms_[c] = raw_sub_ms;
-                hatch_count_[c] = 1;
+                hatch_count_[c] = phase_lock_valid ? 1 : 0;
             } else {
                 // Propagate sub_ms over 1 ms using L1 carrier Doppler (1575.42 MHz)
                 double pred_sub_ms = hatch_sub_ms_[c] - ((double)ch.doppler_hz / 1575420000.0);
@@ -69,11 +78,11 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                 if (diff > 0.5)       pred_sub_ms += 1.0;
                 else if (diff < -0.5) pred_sub_ms -= 1.0;
 
-                // Progressive smoothing constant up to 20,000 ms (20 sec time constant)
-                if (hatch_count_[c] < 20000) hatch_count_[c]++;
+                // DO-229E §3.6.1: Progressive smoothing up to 100,000 ms (100 sec time constant)
+                if (hatch_count_[c] < 100000) hatch_count_[c]++;
                 double alpha_h = 1.0 / (double)hatch_count_[c];
 
-                // If DLL experiences a large step (> 0.05 ms ~ 15 km), re-seed immediately
+                // DO-229E §2.1.1.5.2(b): Step detector (> 0.05 ms ~ 15 km step -> re-seed)
                 if (std::fabs(raw_sub_ms - pred_sub_ms) > 0.05) {
                     hatch_sub_ms_[c] = raw_sub_ms;
                     hatch_count_[c] = 1;
@@ -81,12 +90,6 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                     hatch_sub_ms_[c] = (1.0 - alpha_h) * pred_sub_ms + alpha_h * raw_sub_ms;
                 }
             }
-
-            /**/
-            float i = (float)ch.i_prompt;
-            float q = (float)ch.q_prompt;
-            float inst_pli = (i * i - q * q) / (i * i + q * q + 1.0f);
-            chan_pli_[c] = 0.99f * chan_pli_[c] + 0.01f * inst_pli;
 
             int32_t ip = ch.i_prompt;
 
@@ -565,142 +568,6 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
     }
     return pvt_obs;
 }
-/*
-std::vector<SatObservation> ChannelManager::collect_pvt_observations(
-    const TrackingEpochSnapshot &snap,
-    std::function<void(const std::string &)> debug_log_cb)
-{
-    std::lock_guard<std::mutex> lk(mtx_);
-    std::vector<SatObservation> pvt_obs;
-
-    std::vector<double> ref_candidates;
-    for (int c = 0; c < NUM_CHANNELS; c++) {
-        if (snap.channels[c].state == TrackingState::NARROW_TRACKING && snap.channels[c].prn <= 32) {
-            if (decoders_[c] && decoders_[c]->is_synced()) {
-                double t = decoders_[c]->get_current_bit_tx_time_sec();
-                if (t > 1000.0) {
-                    double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : ((double)snap.channels[c].epoch_idx / 16368.0);
-                    double full_tx = t + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
-                    ref_candidates.push_back(full_tx);
-                }
-            }
-        }
-    }
-
-    double ref_gps_tow = 0.0;
-    if (!ref_candidates.empty()) {
-        std::sort(ref_candidates.begin(), ref_candidates.end());
-        ref_gps_tow = ref_candidates[ref_candidates.size() / 2];
-    }
-
-    for (int c = 0; c < NUM_CHANNELS; c++) {
-        const auto &ch = snap.channels[c];
-        bool is_sbas = (ch.prn >= 120);
-
-        if (ch.state == TrackingState::NARROW_TRACKING) {
-            if (chan_pli_[c] < 0.35f || ema_cn0_[c] < 29.0f) {
-                continue;
-            }
-
-            if (is_sbas) {
-                if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0) {
-                    double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : ((double)ch.epoch_idx / 16368.0);
-                    double approx_geo_tx = ref_gps_tow - 0.055;
-                    double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
-                    double tx_sec = (n_ms - sub_ms) * 0.001;
-
-                    SatObservation so;
-                    so.prn = ch.prn;
-                    so.tx_time_sec = tx_sec;
-                    so.sub_ms = sub_ms;
-                    so.doppler_hz = ema_doppler_[c];
-                    so.cn0_dbhz = ch.c_n0_db_hz;
-                    so.is_sbas = true;
-                    so.waas_eph = waas_decoders_[c]->get_ephemeris();
-                    pvt_obs.push_back(so);
-                }
-            } else {
-                if (decoders_[c] && decoders_[c]->is_synced() && decoders_[c]->has_ephemeris()) {
-                    double bit_tx = decoders_[c]->get_current_bit_tx_time_sec();
-
-                    if (std::fabs(bit_tx - last_seen_bit_tx_[c]) < 1e-4) {
-                        stale_decoder_count_[c]++;
-                        if (stale_decoder_count_[c] > 2) {
-                            soft_resync_channel_locked(c);
-                            continue;
-                        }
-                    } else {
-                        stale_decoder_count_[c] = 0;
-                        last_seen_bit_tx_[c] = bit_tx;
-                    }
-
-                    double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : ((double)ch.epoch_idx / 16368.0);
-                    double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
-
-                    SatObservation so;
-                    so.prn = ch.prn;
-                    so.tx_time_sec = tx_sec;
-                    so.sub_ms = sub_ms;
-                    so.doppler_hz = ema_doppler_[c];
-                    so.cn0_dbhz = ch.c_n0_db_hz;
-                    so.is_sbas = false;
-                    so.eph = decoders_[c]->get_ephemeris();
-                    pvt_obs.push_back(so);
-                }
-            }
-        }
-    }
-
-    if (pvt_obs.size() >= 4) {
-        std::vector<double> gps_txs;
-        for (const auto &o : pvt_obs) {
-            if (!o.is_sbas)
-                gps_txs.push_back(o.tx_time_sec);
-        }
-
-        double median_tx = 0.0;
-        if (!gps_txs.empty()) {
-            std::sort(gps_txs.begin(), gps_txs.end());
-            median_tx = gps_txs[gps_txs.size() / 2];
-        } else {
-            std::vector<double> all_txs;
-            for (const auto &o : pvt_obs) all_txs.push_back(o.tx_time_sec);
-            std::sort(all_txs.begin(), all_txs.end());
-            median_tx = all_txs[all_txs.size() / 2];
-        }
-
-        std::vector<SatObservation> filtered;
-        for (auto o : pvt_obs) {
-            double diff = std::fabs(o.tx_time_sec - median_tx);
-            double sf_diff = std::fabs(diff - 6.0);
-
-            if (!o.is_sbas && diff < 0.018) {
-                filtered.push_back(o);
-            } else if (o.is_sbas) {
-                filtered.push_back(o);
-            } else if (sf_diff < 0.018 && !o.is_sbas) {
-                if (o.tx_time_sec > median_tx)
-                    o.tx_time_sec -= 6.0;
-                else
-                    o.tx_time_sec += 6.0;
-                filtered.push_back(o);
-            } else {
-                debug_log_cb("[!] Outlier satellite dropped: PRN " +
-                             std::to_string(o.prn) + " (tx=" + std::to_string(o.tx_time_sec) +
-                             " vs med=" + std::to_string(median_tx) + ")");
-                if (!o.is_sbas) {
-                    for (int c = 0; c < NUM_CHANNELS; c++) {
-                        if (snap.channels[c].prn == o.prn && (diff > 1.0 || (decoders_[c] && decoders_[c]->get_parity_fail_count() > 0))) {
-                            soft_resync_channel_locked(c);
-                        }
-                    }
-                }
-            }
-        }
-        pvt_obs = std::move(filtered);
-    }
-    return pvt_obs;
-} */
 
 void ChannelManager::soft_resync_all() {
     std::lock_guard<std::mutex> lk(mtx_);
