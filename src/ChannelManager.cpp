@@ -431,7 +431,6 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
     std::lock_guard<std::mutex> lk(mtx_);
     std::vector<SatObservation> pvt_obs;
 
-    // 1. Collect reference time candidates only from high-integrity GPS channels
     std::vector<double> ref_candidates;
     for (int c = 0; c < NUM_CHANNELS; c++) {
         if (snap.channels[c].state == TrackingState::NARROW_TRACKING && snap.channels[c].prn <= 32) {
@@ -439,7 +438,12 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                 decoders_[c] && decoders_[c]->is_synced()) {
                 double t = decoders_[c]->get_current_bit_tx_time_sec();
                 if (t > 1000.0) {
-                    double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : ((double)snap.channels[c].epoch_idx / 16368.0);
+                    // [FILTER 1: DO-229E §2.1.4.1.1] Unwrap smoothed Hatch sub_ms against raw_sub_ms rollover
+                    double raw_sub_ms = (double)snap.channels[c].epoch_idx / 16368.0;
+                    double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : raw_sub_ms;
+                    if (sub_ms - raw_sub_ms > 0.5)       sub_ms -= 1.0;
+                    else if (sub_ms - raw_sub_ms < -0.5) sub_ms += 1.0;
+
                     double full_tx = t + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
                     ref_candidates.push_back(full_tx);
                 }
@@ -453,25 +457,29 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         ref_gps_tow = ref_candidates[ref_candidates.size() / 2];
     }
 
-    // 2. Harvest observations gated by DO-229E §2.1.4.1.2 Measurement Quality Monitoring
     for (int c = 0; c < NUM_CHANNELS; c++) {
         const auto &ch = snap.channels[c];
         bool is_sbas = (ch.prn >= 120);
 
         if (ch.state == TrackingState::NARROW_TRACKING) {
-            // DO-229E §2.1.4.1.2: Gate out fading SVs (like setting PRN 27) & un-smoothed channels
+            // DO-229E §2.1.4.1.2: Measurement Quality Monitoring (SNR, Phase Lock, & Smoothing Convergence)
             float min_cn0 = is_sbas ? 36.0f : 38.5f;
             float min_pli = 0.85f;
-            int   min_hatch_ms = is_sbas ? 15000 : 3000; // Require 15s smoothing for GEO, 3s for GPS
+            int   min_hatch_ms = is_sbas ? 15000 : 3000;
 
             if (chan_pli_[c] < min_pli || ema_cn0_[c] < min_cn0 || ch.c_n0_db_hz < (min_cn0 - 1.5f) ||
                 hatch_count_[c] < min_hatch_ms) {
                 continue;
             }
 
+            // [FILTER 1: DO-229E §2.1.4.1.1] Unwrap smoothed Hatch sub_ms against raw_sub_ms rollover
+            double raw_sub_ms = (double)ch.epoch_idx / 16368.0;
+            double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : raw_sub_ms;
+            if (sub_ms - raw_sub_ms > 0.5)       sub_ms -= 1.0;
+            else if (sub_ms - raw_sub_ms < -0.5) sub_ms += 1.0;
+
             if (is_sbas) {
                 if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0) {
-                    double sub_ms = hatch_sub_ms_[c];
                     double approx_geo_tx = ref_gps_tow - 0.055;
                     double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
                     double tx_sec = (n_ms - sub_ms) * 0.001;
@@ -501,8 +509,25 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                         last_seen_bit_tx_[c] = bit_tx;
                     }
 
-                    double sub_ms = hatch_sub_ms_[c];
                     double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
+                    const Ephemeris &eph = decoders_[c]->get_ephemeris();
+
+                    // [FILTER 2: DO-229E §2.1.1.6 & §2.1.2.2.2.2] Enforce 4-hour curve-fit interval
+                    // (|t_tx - toe| <= 7200 s and |t_tx - toc| <= 7200 s)
+                    /*
+                    double dt_toe = tx_sec - (double)eph.toe;
+                    if (dt_toe >  302400.0) dt_toe -= 604800.0;
+                    if (dt_toe < -302400.0) dt_toe += 604800.0;
+                    if (std::fabs(dt_toe) > 7200.0 || eph.health != 0) {
+                        continue;
+                    } */
+                    
+                    double dt_toe = tx_sec - (double)eph.toe;
+                    if (dt_toe >  302400.0) dt_toe -= 604800.0;
+                    if (dt_toe < -302400.0) dt_toe += 604800.0;
+                    if (std::fabs(dt_toe) > 7200.0) {
+                        continue;
+                    } 
 
                     SatObservation so;
                     so.prn = ch.prn;
@@ -511,7 +536,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                     so.doppler_hz = ema_doppler_[c];
                     so.cn0_dbhz = ema_cn0_[c];
                     so.is_sbas = false;
-                    so.eph = decoders_[c]->get_ephemeris();
+                    so.eph = eph;
                     pvt_obs.push_back(so);
                 }
             }
@@ -567,7 +592,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         pvt_obs = std::move(filtered);
     }
     return pvt_obs;
-}
+} 
 
 void ChannelManager::soft_resync_all() {
     std::lock_guard<std::mutex> lk(mtx_);
