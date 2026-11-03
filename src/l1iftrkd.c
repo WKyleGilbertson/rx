@@ -45,7 +45,7 @@ struct ActiveChannel
     int pipeline_flush_count;
     FILE *debug_log;
     int log_count;
-    uint32_t diag_epochs; // <-- Properly included here!
+    uint32_t diag_epochs;
 };
 
 // Exact C mirror of the C++ SpscRingBuffer layout
@@ -151,8 +151,8 @@ int main(int argc, char *argv[])
 
     // 5. Version Info and Readiness Banner
     SWV ver = get_version_info();
-    trkd_log("=== %s GT:%07x v%u.%u.%u (GitCI: %s, Date: %s) ===",
-             ver.Name, ver.GitTag, ver.Major, ver.Minor, ver.Patch, ver.GitCI, ver.BuildDate);
+    trkd_log("=== %s v%u.%u.%u Built: %s GitTag:%07x ===",
+             ver.Name, ver.Major, ver.Minor, ver.Patch, ver.BuildDate, ver.GitTag);
     trkd_log("[+] Tracking Daemon active (100% Pure C). Awaiting OSAL commands...");
 
     // 6. The 1 ms Hard Real-Time Loop
