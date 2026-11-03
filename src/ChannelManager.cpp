@@ -217,11 +217,6 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                                 decoders_[c]->inject_ephemeris(ConstellationManager::getInstance().getEphemeris(ch.prn));
                                 debug_log_cb("HOT START: Injected stored ephemeris for PRN " + std::to_string(ch.prn));
                             }
-                            /*
-                            if (ConstellationManager::getInstance().hasValidEphemeris(ch.prn)) {
-                                decoders_[c]->inject_ephemeris(ConstellationManager::getInstance().getEphemeris(ch.prn));
-                                debug_log_cb("HOT START: Injected stored ephemeris for PRN " + std::to_string(ch.prn));
-                            } */
                             debug_log_cb("BIT SYNC LOCKED PRN " + std::to_string(ch.prn) +
                                          " | Bin: " + std::to_string(bit_boundary_offset_[c]) +
                                          " | Flips: " + std::to_string(max_flips));
