@@ -142,21 +142,20 @@ int NetworkInterface::poll_ntrip(std::vector<uint16_t>& new_msg_types) {
 
     if (!ntrip_header_done_) {
         header_buf_.append((const char*)tmp, n);
+        // ICY streams often end headers with a single newline or \r\n
         size_t pos = header_buf_.find("\r\n\r\n");
         if (pos == std::string::npos) {
-            // If headers are getting too big and no delimiter yet, print it for debugging
-            if (header_buf_.size() > 512) {
-                fprintf(stderr, "[NTRIP Header Response]: %s\n", header_buf_.c_str());
-            }
+            pos = header_buf_.find("\n\n");
+        }
+        
+        if (pos == std::string::npos) {
+            // If no header delimiter found yet, keep waiting
             return 0;
         }
-        ntrip_header_done_ = true;
         
-        // Print the HTTP/ICY response line to stderr/debug log
-        std::string first_line = header_buf_.substr(0, header_buf_.find("\r\n"));
-        fprintf(stderr, "[NTRIP Status]: %s\n", first_line.c_str());
-
-        size_t offset = pos + 4;
+        ntrip_header_done_ = true;
+        size_t offset = header_buf_.find("\r\n\r\n") != std::string::npos ? pos + 4 : pos + 2;
+        
         if (offset < header_buf_.size()) {
             rx_buf_.insert(rx_buf_.end(), header_buf_.begin() + offset, header_buf_.end());
         }

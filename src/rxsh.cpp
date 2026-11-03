@@ -111,8 +111,9 @@ int main(int argc, char *argv[])
                           " v" + std::to_string(ver.Major) + "." +
                           std::to_string(ver.Minor) + "." + std::to_string(ver.Patch) +
                           " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]";
-    push_log(ver_msg);
-    Version::print();
+    push_log(ver_msg);        // Write to sys_log for ncurses display
+    write_debug_log(ver_msg); // Write to nav_debug.log
+    // Version::print();
 
     SearchManager search_mgr;
     ChannelManager chan_mgr;
@@ -147,13 +148,9 @@ int main(int argc, char *argv[])
         push_log("[-] UDP Broadcaster failed to initialize");
     }
     // RTK NTRIP Server Connect
-    if (net_if.connect_ntrip("ntrip.rtkdirect.com", 2101, "VLC4WE", "9C7XIQ", "PCG7JW"))
+    if (net_if.connect_ntrip("rtk2go.com", 2101, "bldr_SparkFun1", "your_email@domain.com", "none"))
     {
-        push_log("[+] Connected to RTK Direct / VLC4WE");
-    }
-    else
-    {
-        push_log("[-] RTK Direct connection failed");
+        write_debug_log("[+] Connected to NTRIP rtk2go.com:2101/bldr_SparkFun1");
     }
 
     while (g_running)
@@ -167,7 +164,7 @@ int main(int argc, char *argv[])
             {
                 if (net_if.get_rtcm_frame_count() <= 15)
                 {
-                    push_log("[RTCM] Valid RTCMv3 Message Type " + std::to_string(mt) + 
+                    push_log("[RTCM] Valid RTCMv3 Message Type " + std::to_string(mt) +
                              " (Total: " + std::to_string(net_if.get_rtcm_frame_count()) + ")");
                 }
             }
@@ -309,7 +306,10 @@ int main(int argc, char *argv[])
                         write_debug_log(pvt_log);
 
                         // Fire the 5 Hz EKF state over the network
-                        net_if.broadcast_pvt(last_pvt, latest_gps_week);
+                        if (last_pvt.valid)
+                        {
+                            net_if.broadcast_pvt(last_pvt, latest_gps_week);
+                        }
 
                         if (first_fix)
                             push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
