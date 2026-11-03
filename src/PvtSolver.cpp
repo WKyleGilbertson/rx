@@ -467,11 +467,17 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         t_rx_nom = med_rx_gps;
         cdt = 0.0;
     }
+
     // Report the exact 200 ms grid epoch once hardware harvesting is aligned within +/- 1.5 ms
     sol.rx_tow_sec = (std::fabs(sol.latch_offset_ms) < 1.5) ? t_rx_grid : t_rx_nom;
 
-    bool has_live_prior = (last_fix.valid && last_fix.rx_tow_sec > 0.0);
-    double gate_sec = (has_live_prior ? 60.0 : 25000.0) / C_MPS;
+    // Only treat last_fix as a live prior if EKF is initialized and last_fix is within 2.5 seconds
+    double prior_age_sec = (last_fix.valid && last_fix.rx_tow_sec > 0.0)
+                               ? std::fabs(wrap_week_crossover(t_rx_nom - last_fix.rx_tow_sec))
+                               : 999.0;
+    bool has_live_prior = (g_ekf.initialized && prior_age_sec < 2.5);
+    double gate_sec = (has_live_prior ? 150.0 : 25000.0) / C_MPS;
+
     std::vector<SatObservation> clean_obs;
     std::vector<double> sv_x, sv_y, sv_z, pr_m;
 
@@ -587,6 +593,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         w_sat[i]         = 1.0 / std::max(0.5, var_total);
     }
 
+    // This looks like where the change goes, but I'm not so sure.
     for (int iter = 0; iter < 10; ++iter) {
         double HT_H[4][4] = {{0}};
         double HT_dy[4]   = {0};
@@ -840,8 +847,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
                 double h_pr[8] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0, 0.0, 0.0, 0.0, 0.0 };
                 double res_pr  = pr_m[i] - (rho_hat + g_ekf.x[3]);
-                // Use exact DO-229E variance (1.0 / w_sat[i]) without artificial 0.01 floor
-                double R_pr    = std::max(4.0, 4.0 / w_sat[i]);
+                // Use exact DO-229E variance (1.0 / w_sat[i])
+                double R_pr    = std::max(2.0, 1.0 / w_sat[i]);
                 g_ekf.scalar_update(h_pr, res_pr, R_pr);
             }
 
