@@ -414,7 +414,9 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
     }
 
-    if (gps_rx_list.empty()) return sol;
+    // Until the first valid 3D fix anchors (xu, yu, zu) within 150 km (0.5 ms),
+    // require 4 GPS satellites so a WAAS GEO integer-ms synthesis isn't seeded from (-1288km, -4720km, 4070km)
+    if (gps_rx_list.empty() || (!last_fix.valid && gps_rx_list.size() < 4)) return sol;
     std::sort(gps_rx_list.begin(), gps_rx_list.end());
     double med_rx_gps = gps_rx_list[gps_rx_list.size() / 2];
 
@@ -593,7 +595,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         w_sat[i]         = 1.0 / std::max(0.5, var_total);
     }
 
-    // This looks like where the change goes, but I'm not so sure.
     for (int iter = 0; iter < 10; ++iter) {
         double HT_H[4][4] = {{0}};
         double HT_dy[4]   = {0};
@@ -615,6 +616,19 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             double dz = z_rot - zu;
             double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (rho_hat < 1.0) continue;
+
+            // DO-229E §2.1.1.4 Compliant WAAS 1ms Re-Snap
+            if (clean_obs[i].is_sbas && iter > 0 && iter <= 3) {
+                double atmos_m = compute_atmos_delay_m(sv_x[i], sv_y[i], sv_z[i], xu, yu, zu, clean_obs[i].tx_time_sec);
+                double rx_gps_est = t_rx_nom - (cdt / C_MPS);
+                double sv_x_w, sv_y_w, sv_z_w, sv_clk_w;
+                compute_waas_pos_clock(clean_obs[i].waas_eph, clean_obs[i].tx_time_sec, sv_x_w, sv_y_w, sv_z_w, sv_clk_w);
+                double expected_tx = rx_gps_est - ((rho_hat + atmos_m) / C_MPS) + sv_clk_w;
+                double n_ms = std::round((expected_tx + clean_obs[i].sub_ms * 0.001) * 1000.0);
+                clean_obs[i].tx_time_sec = (n_ms - clean_obs[i].sub_ms) * 0.001;
+                compute_waas_pos_clock(clean_obs[i].waas_eph, clean_obs[i].tx_time_sec, sv_x[i], sv_y[i], sv_z[i], sv_clk_w);
+                pr_m[i] = ((t_rx_nom - clean_obs[i].tx_time_sec) + sv_clk_w) * C_MPS - atmos_m;
+            }
 
             double w = w_sat[i];
             double h[4] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0 };
@@ -706,7 +720,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
 
     bool step_ok = true;
-    if (last_fix.valid && last_fix.rx_tow_sec > 0.0) {
+    if (has_live_prior) {
         double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
                                     (yu - last_fix.y_ecef)*(yu - last_fix.y_ecef) +
                                     (zu - last_fix.z_ecef)*(zu - last_fix.z_ecef));
