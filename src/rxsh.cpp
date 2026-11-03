@@ -107,10 +107,12 @@ int main(int argc, char *argv[])
     };
 
     SWV ver = Version::get();
-    push_log("[+] Started " + std::string(ver.Name) +
-             " v" + std::to_string(ver.Major) + "." +
-             std::to_string(ver.Minor) + "." + std::to_string(ver.Patch) +
-             " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]");
+    std::string ver_msg = "[+] Started " + std::string(ver.Name) +
+                          " v" + std::to_string(ver.Major) + "." +
+                          std::to_string(ver.Minor) + "." + std::to_string(ver.Patch) +
+                          " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]";
+    push_log(ver_msg);
+    Version::print();
 
     SearchManager search_mgr;
     ChannelManager chan_mgr;
