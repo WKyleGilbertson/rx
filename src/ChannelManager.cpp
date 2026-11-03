@@ -513,21 +513,17 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                     const Ephemeris &eph = decoders_[c]->get_ephemeris();
 
                     // [FILTER 2: DO-229E §2.1.1.6 & §2.1.2.2.2.2] Enforce 4-hour curve-fit interval
-                    // (|t_tx - toe| <= 7200 s and |t_tx - toc| <= 7200 s)
-                    /*
-                    double dt_toe = tx_sec - (double)eph.toe;
-                    if (dt_toe >  302400.0) dt_toe -= 604800.0;
-                    if (dt_toe < -302400.0) dt_toe += 604800.0;
-                    if (std::fabs(dt_toe) > 7200.0 || eph.health != 0) {
-                        continue;
-                    } */
-                    
+                    // (|t_tx - toe| <= 7200 s)
                     double dt_toe = tx_sec - (double)eph.toe;
                     if (dt_toe >  302400.0) dt_toe -= 604800.0;
                     if (dt_toe < -302400.0) dt_toe += 604800.0;
                     if (std::fabs(dt_toe) > 7200.0) {
+                        // Purge expired Hot-Start ephemeris from ConstellationManager cache
+                        Ephemeris expired_eph = {};
+                        expired_eph.isValid = false;
+                        ConstellationManager::getInstance().commitEphemeris(ch.prn, expired_eph);
                         continue;
-                    } 
+                    }
 
                     SatObservation so;
                     so.prn = ch.prn;
