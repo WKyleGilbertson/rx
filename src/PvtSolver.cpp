@@ -477,11 +477,11 @@ std::vector<double> gps_rx_list;
     // Report the exact 200 ms grid epoch once hardware harvesting is aligned within +/- 1.5 ms
     sol.rx_tow_sec = (std::fabs(sol.latch_offset_ms) < 1.5) ? t_rx_grid : t_rx_nom;
 
-    // Only treat last_fix as a live prior if EKF is initialized and last_fix is within 2.5 seconds
+    // Treat last_fix as a live prior as soon as we have any valid fix from this session within 30s
     double prior_age_sec = (last_fix.valid && last_fix.rx_tow_sec > 0.0)
                                ? std::fabs(wrap_week_crossover(t_rx_nom - last_fix.rx_tow_sec))
                                : 999.0;
-    bool has_live_prior = (g_ekf.initialized && prior_age_sec < 30.0);
+    bool has_live_prior = (prior_age_sec < 30.0);
     double gate_sec = (has_live_prior ? 150.0 : 2500.0) / C_MPS;
 
     std::vector<SatObservation> clean_obs;
@@ -728,7 +728,7 @@ std::vector<double> gps_rx_list;
         double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
                                     (yu - last_fix.y_ecef)*(yu - last_fix.y_ecef) +
                                     (zu - last_fix.z_ecef)*(zu - last_fix.z_ecef));
-        if (pos_jump > 200.0) {
+        if (pos_jump > 50.0) {
             step_ok = false;
         }
     }

@@ -23,9 +23,9 @@ public:
     bool has_ephemeris() const { return _ephemeris.isValid; }
     const Ephemeris& get_ephemeris() const { return _ephemeris; }
 
-    bool has_sf1() const { return _hasSF1; }
-    bool has_sf2() const { return _hasSF2; }
-    bool has_sf3() const { return _hasSF3; }
+    bool has_sf1() const { return _hasSF1 || _ephemeris.isValid; }
+    bool has_sf2() const { return _hasSF2 || _ephemeris.isValid; }
+    bool has_sf3() const { return _hasSF3 || _ephemeris.isValid; }
     int get_subframe_id() const { return _subframeID; }
     int get_parity_pass_count() const { return _parityPassCount; }
     int get_parity_fail_count() const { return _parityFailCount; }
@@ -38,6 +38,7 @@ public:
         _shiftReg = 0;
         _currentSubframeStartTow = 0.0;
     }
+
     // Used at startup by StartupManager to restore SF1..5 from EEPROM
     void ingest_stored_subframe(int subframeID, const uint32_t words[10]) {
         for (int i = 0; i < 10; ++i) {
@@ -51,10 +52,9 @@ public:
 
     void inject_ephemeris(const Ephemeris& eph) {
         _ephemeris = eph;
-        _hasSF1 = true;
-        _hasSF2 = true;
-        _hasSF3 = true;
         _ephemeris.isValid = true;
+        // Keep _hasSF1/2/3 false so incoming live subframes assemble cleanly in _staging_eph
+        // without corrupting the active Hot-Start _ephemeris mid-cutover!
     }
 
 private:
@@ -79,7 +79,11 @@ private:
     int _subframeID;
     
     Ephemeris _ephemeris;
+    Ephemeris _staging_eph;
     bool _hasSF1, _hasSF2, _hasSF3;
+    uint16_t _iodc1;
+    uint8_t  _iode2;
+    uint8_t  _iode3;
 
     // Internal processing pipeline
     bool handle_word(int wordNum);
