@@ -394,7 +394,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
     const size_t M_coarse = coarse_obs.size();
     std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_clk(M_coarse), c_rx_gps(M_coarse);
-    std::vector<double> gps_rx_list;
+std::vector<double> gps_rx_list;
 
     for (size_t i = 0; i < M_coarse; ++i) {
         if (!coarse_obs[i].is_sbas) {
@@ -414,9 +414,13 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
     }
 
-    // Until the first valid 3D fix anchors (xu, yu, zu) within 150 km (0.5 ms),
-    // require 4 GPS satellites so a WAAS GEO integer-ms synthesis isn't seeded from (-1288km, -4720km, 4070km)
-    if (gps_rx_list.empty() || (!last_fix.valid && gps_rx_list.size() < 4)) return sol;
+    // DO-229E Compliance Gate: WAAS GEO integer millisecond synthesis requires an accurate 
+    // apriori position and clock bias. If the EKF is uninitialized (no valid prior fix), 
+    // we MUST have at least 4 MEO GPS satellites to constrain the 3D + Time solution independently.
+    if (gps_rx_list.empty() || (!g_ekf.initialized && gps_rx_list.size() < 4)) {
+        return sol; 
+    }
+
     std::sort(gps_rx_list.begin(), gps_rx_list.end());
     double med_rx_gps = gps_rx_list[gps_rx_list.size() / 2];
 
@@ -477,8 +481,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     double prior_age_sec = (last_fix.valid && last_fix.rx_tow_sec > 0.0)
                                ? std::fabs(wrap_week_crossover(t_rx_nom - last_fix.rx_tow_sec))
                                : 999.0;
-    bool has_live_prior = (g_ekf.initialized && prior_age_sec < 2.5);
-    double gate_sec = (has_live_prior ? 150.0 : 25000.0) / C_MPS;
+    bool has_live_prior = (g_ekf.initialized && prior_age_sec < 30.0);
+    double gate_sec = (has_live_prior ? 150.0 : 2500.0) / C_MPS;
 
     std::vector<SatObservation> clean_obs;
     std::vector<double> sv_x, sv_y, sv_z, pr_m;

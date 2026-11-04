@@ -78,7 +78,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             // 2. DO-229E §2.1.4.1.2 & §3.6.1: 100s Carrier-Smoothed Code (Hatch Filter)
             // Reset smoothing if carrier phase lock degrades (cycle slip protection) or C/N0 fades
             double raw_sub_ms = (double)ch.epoch_idx / 16368.0;
-            bool phase_lock_valid = (chan_pli_[c] >= 0.80f && ch.c_n0_db_hz >= 33.0f);
+            bool phase_lock_valid = (chan_pli_[c] >= 0.50f && ch.c_n0_db_hz >= 31.0f);
 
             if (!phase_lock_valid || hatch_count_[c] == 0)
             {
@@ -343,7 +343,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                 {
                     if (waas_decoders_[c]->is_synced())
                         u.state_str = "SUBFRM";
-                    if (waas_decoders_[c]->has_ephemeris())
+                    if (waas_decoders_[c]->is_synced() && waas_decoders_[c]->has_ephemeris())
                     {
                         u.state_str = "EPH-LK";
                         u.eph_locked = true;
@@ -362,7 +362,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                 {
                     if (decoders_[c]->is_synced())
                         u.state_str = "SUBFRM";
-                    if (decoders_[c]->has_ephemeris())
+                    if (decoders_[c]->is_synced() && decoders_[c]->has_ephemeris())
                     {
                         u.state_str = "EPH-LK";
                         u.eph_locked = true;
@@ -393,10 +393,12 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
 
             bool is_masked = masked_prns.count(ch.prn) > 0;
             bool has_locked_nav = is_sbas
-                                      ? (waas_decoders_[c] && (waas_decoders_[c]->is_synced() || waas_decoders_[c]->has_ephemeris()))
-                                      : (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
+                                      ? (waas_decoders_[c] && waas_decoders_[c]->is_synced())
+                                      : (decoders_[c] && decoders_[c]->is_synced());
 
-            int timeout = is_sbas ? 120000 : 45000;
+            // If a channel loses subframe sync after previously locking, reset narrow_start_time_
+            // so it has 45s (GPS) / 60s (SBAS) to re-sync before eviction.
+            int timeout = is_sbas ? 60000 : 45000;
             bool failed_to_sync = (!has_locked_nav && elapsed_ms > timeout);
 
             // Use smoothed ema_cn0_[c] and allow 15s pull-in before faulting un-synced channels
@@ -550,9 +552,9 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         if (ch.state == TrackingState::NARROW_TRACKING)
         {
             // DO-229E §2.1.4.1.2: Measurement Quality Monitoring (SNR, Phase Lock, & Smoothing Convergence)
-            float min_cn0 = is_sbas ? 36.0f : 38.5f;
-            float min_pli = 0.85f;
-            int min_hatch_ms = is_sbas ? 15000 : 3000;
+            float min_cn0 = is_sbas ? 35.0f : 34.0f;
+            float min_pli = 0.55f;
+            int min_hatch_ms = is_sbas ? 5000 : 1000;
 
             if (chan_pli_[c] < min_pli || ema_cn0_[c] < min_cn0 || ch.c_n0_db_hz < (min_cn0 - 1.5f) ||
                 hatch_count_[c] < min_hatch_ms)

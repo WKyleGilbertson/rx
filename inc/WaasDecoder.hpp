@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <chrono>
 #include "Ephemeris.h"
 
 class WaasDecoder {
@@ -62,7 +63,13 @@ public:
     }
 
     bool is_synced() const { return sync_locked_; }
-    bool has_ephemeris() const { return eph_.isValid; }
+    //bool has_ephemeris() const { return eph_.isValid; }
+    bool has_ephemeris() const {
+        if (!eph_.isValid) return false;
+        auto age_sec = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::steady_clock::now() - last_mt9_time_).count();
+        return (age_sec <= 360);
+    }
     const WaasEphemeris& get_ephemeris() const { return eph_; }
     int get_crc_pass_count() const { return crc_pass_count_; }
     int get_crc_fail_count() const { return crc_fail_count_; }
@@ -293,6 +300,9 @@ private:
             eph_.af0 = af0_raw * std::pow(2.0, -31);
             eph_.af1 = af1_raw * std::pow(2.0, -40);
             eph_.isValid = (ura < 15);
+            if (eph_.isValid) {
+                last_mt9_time_ = std::chrono::steady_clock::now();
+            }
 
             printf("[WAAS] PRN %3d | Decoded MT 9 GEO Ephemeris! t0:%u X:%.1f Y:%.1f Z:%.1f\n",
                    prn_, eph_.toa, eph_.x, eph_.y, eph_.z);
@@ -319,4 +329,5 @@ private:
 
     double current_msg_start_tow_ = 0.0;
     WaasEphemeris eph_;
+    std::chrono::steady_clock::time_point last_mt9_time_;
 };
