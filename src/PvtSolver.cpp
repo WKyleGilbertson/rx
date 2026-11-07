@@ -416,7 +416,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
     // Until the first valid 3D fix anchors (xu, yu, zu) within 150 km (0.5 ms),
     // require 4 GPS satellites so a WAAS GEO integer-ms synthesis isn't seeded from (-1288km, -4720km, 4070km)
-    if (gps_rx_list.empty() || (!last_fix.valid && gps_rx_list.size() < 4)) return sol;
+    if (gps_rx_list.size() < 4) return sol;
     std::sort(gps_rx_list.begin(), gps_rx_list.end());
     double med_rx_gps = gps_rx_list[gps_rx_list.size() / 2];
 
@@ -454,14 +454,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double dt_gps = wrap_week_crossover(med_rx_gps - prev_rx_gps);
         double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
         t_rx_nom = g_last_nom_tow + dt_hw_ms;
-
-        // Virtual Clock Steering: keep clock bias bounded within +/- 0.5 ms
-        double bias_sec = last_fix.clock_bias_m / C_MPS;
-        if (std::fabs(bias_sec) >= 0.0005) {
-            double ms_shift = std::round(bias_sec * 1000.0) * 0.001;
-            t_rx_nom -= ms_shift;
-            cdt      -= ms_shift * C_MPS;
-        }
 
         if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
         if (t_rx_nom < 0.0)       t_rx_nom += 604800.0;

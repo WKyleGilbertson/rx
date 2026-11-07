@@ -51,6 +51,7 @@ public:
 
     void inject_ephemeris(const Ephemeris& eph) {
         _ephemeris = eph;
+        _staging_eph = eph;
         _hasSF1 = true;
         _hasSF2 = true;
         _hasSF3 = true;
@@ -79,7 +80,11 @@ private:
     int _subframeID;
     
     Ephemeris _ephemeris;
+    Ephemeris _staging_eph;
     bool _hasSF1, _hasSF2, _hasSF3;
+    uint8_t _iode1 = 0xFF;
+    uint8_t _iode2 = 0xFE;
+    uint8_t _iode3 = 0xFD;
 
     // Internal processing pipeline
     bool handle_word(int wordNum);

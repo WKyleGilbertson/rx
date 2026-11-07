@@ -347,7 +347,9 @@ int main(int argc, char *argv[])
                         last_pvt.num_sats = (int)pvt_obs.size();
                         if (consecutive_pvt_rejections >= 40) // 8 seconds at 5 Hz
                         {
-                            last_pvt.valid = false;
+                            if (last_pvt.rx_tow_sec <= 0.0) {
+                                last_pvt.valid = false;
+                            }
                             consecutive_pvt_rejections = 0;
                             push_log("[-] WARNING: PVT Integrity lost. Coasting navigation filter.");
                         }

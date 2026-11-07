@@ -17,7 +17,11 @@ SearchManager::SearchManager() {
 void SearchManager::set_receiver_state(const PvtSolution& pvt, const std::set<uint8_t>& tracked_prns) {
     std::lock_guard<std::mutex> lk(mtx_);
     if (pvt.valid || pvt.lat_deg != 0.0) {
+        double prev_tow = rx_pvt_.rx_tow_sec;
         rx_pvt_ = pvt;
+        if (pvt.rx_tow_sec <= 0.0 && prev_tow > 0.0) {
+            rx_pvt_.rx_tow_sec = prev_tow;
+        }
         has_rx_pos_ = true;
     }
     tracked_prns_ = tracked_prns;
@@ -31,9 +35,16 @@ bool SearchManager::predict_az_el_doppler(uint8_t prn, double eval_tow, const Pv
     auto& cm = ConstellationManager::getInstance();
     Ephemeris eph = {};
     if (cm.hasValidEphemeris(prn)) {
-        eph = cm.getEphemeris(prn);
-        from_eph = true;
-    } else if (cm.hasValidAlmanac(prn)) {
+        Ephemeris candidate = cm.getEphemeris(prn);
+        double dt_toe = (eval_tow > 0.0)
+                            ? std::fabs(PvtSolver::wrap_week_crossover(eval_tow - (double)candidate.toe))
+                            : 0.0;
+        if (dt_toe <= 7200.0) {
+            eph = candidate;
+            from_eph = true;
+        }
+    }
+    if (!from_eph && cm.hasValidAlmanac(prn)) {
         AlmanacEntry alm = cm.getAlmanac(prn);
         if (alm.health != 0) return false;
         eph.isValid = true;
@@ -48,7 +59,7 @@ bool SearchManager::predict_az_el_doppler(uint8_t prn, double eval_tow, const Pv
         eph.toc = alm.toa;
         eph.af0 = alm.af0;
         eph.af1 = alm.af1;
-    } else {
+    } else if (!from_eph) {
         return false;
     }
 

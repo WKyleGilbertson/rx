@@ -20,12 +20,17 @@ NavDecoder::NavDecoder(int prn) : _prn(prn) {
     _tow = 0;
     _currentSubframeStartTow = 0.0;
     _subframeID = 0;
-    _hasSF1 = false;
+   _hasSF1 = false;
     _hasSF2 = false;
     _hasSF3 = false;
     _ephemeris = {};
     _ephemeris.prn = prn;
     _ephemeris.isValid = false;
+    _staging_eph = {};
+    _staging_eph.prn = prn;
+    _iode1 = 0xFF;
+    _iode2 = 0xFE;
+    _iode3 = 0xFD;
     
     std::fill(std::begin(_subframeWords), std::end(_subframeWords), 0);
 }
@@ -214,40 +219,43 @@ void NavDecoder::decode_subframe(int subframeID) {
     uint32_t prev_toe = _ephemeris.toe;
 
     if (subframeID == 1) {
-        _ephemeris.weekNumber = (_subframeWords[2] >> 14) & 0x3FF;
-        _ephemeris.toc = (_subframeWords[7] & 0xFFFF) * 16;
-        _ephemeris.af2 = extend_sign((_subframeWords[8] >> 16) & 0xFF, 8) * pow(2, -55);
-        _ephemeris.af1 = extend_sign(_subframeWords[8] & 0xFFFF, 16) * pow(2, -43);
-        _ephemeris.af0 = extend_sign((_subframeWords[9] >> 2) & 0x3FFFFF, 22) * pow(2, -31);
-        _ephemeris.tgd = extend_sign(_subframeWords[6] & 0xFF, 8) * pow(2, -31);
+        _iode1 = (uint8_t)((_subframeWords[7] >> 16) & 0xFFU);
+        _staging_eph.weekNumber = (_subframeWords[2] >> 14) & 0x3FF;
+        _staging_eph.toc = (_subframeWords[7] & 0xFFFF) * 16;
+        _staging_eph.af2 = extend_sign((_subframeWords[8] >> 16) & 0xFF, 8) * pow(2, -55);
+        _staging_eph.af1 = extend_sign(_subframeWords[8] & 0xFFFF, 16) * pow(2, -43);
+        _staging_eph.af0 = extend_sign((_subframeWords[9] >> 2) & 0x3FFFFF, 22) * pow(2, -31);
+        _staging_eph.tgd = extend_sign(_subframeWords[6] & 0xFF, 8) * pow(2, -31);
         _hasSF1 = true;
     }
     else if (subframeID == 2) {
-        _ephemeris.crs = extend_sign(_subframeWords[2] & 0xFFFF, 16) * pow(2, -5);
-        _ephemeris.dn = extend_sign(_subframeWords[3] >> 8, 16) * pow(2, -43) * GPS_PI;
+        _iode2 = (uint8_t)((_subframeWords[2] >> 16) & 0xFFU);
+        _staging_eph.crs = extend_sign(_subframeWords[2] & 0xFFFF, 16) * pow(2, -5);
+        _staging_eph.dn = extend_sign(_subframeWords[3] >> 8, 16) * pow(2, -43) * GPS_PI;
         uint32_t m0_raw = ((_subframeWords[3] & 0xFF) << 24) | _subframeWords[4];
-        _ephemeris.m0 = extend_sign(m0_raw, 32) * pow(2, -31) * GPS_PI;
-        _ephemeris.cuc = extend_sign(_subframeWords[5] >> 8, 16) * pow(2, -29);
+        _staging_eph.m0 = extend_sign(m0_raw, 32) * pow(2, -31) * GPS_PI;
+        _staging_eph.cuc = extend_sign(_subframeWords[5] >> 8, 16) * pow(2, -29);
         uint32_t e_raw = ((_subframeWords[5] & 0xFF) << 24) | _subframeWords[6];
-        _ephemeris.ecc = e_raw * pow(2, -33);
-        _ephemeris.cus = extend_sign(_subframeWords[7] >> 8, 16) * pow(2, -29);
+        _staging_eph.ecc = e_raw * pow(2, -33);
+        _staging_eph.cus = extend_sign(_subframeWords[7] >> 8, 16) * pow(2, -29);
         uint32_t sqrta_raw = ((_subframeWords[7] & 0xFF) << 24) | _subframeWords[8];
-        _ephemeris.sqrta = sqrta_raw * pow(2, -19);
-        _ephemeris.toe = ((_subframeWords[9] >> 8) & 0xFFFF) * 16;
+        _staging_eph.sqrta = sqrta_raw * pow(2, -19);
+        _staging_eph.toe = ((_subframeWords[9] >> 8) & 0xFFFF) * 16;
         _hasSF2 = true;
     }
     else if (subframeID == 3) {
-        _ephemeris.cic = extend_sign(_subframeWords[2] >> 8, 16) * pow(2, -29);
+        _staging_eph.cic = extend_sign(_subframeWords[2] >> 8, 16) * pow(2, -29);
         uint32_t omega0_raw = ((_subframeWords[2] & 0xFF) << 24) | _subframeWords[3];
-        _ephemeris.omega0 = extend_sign(omega0_raw, 32) * pow(2, -31) * GPS_PI;
-        _ephemeris.cis = extend_sign(_subframeWords[4] >> 8, 16) * pow(2, -29);
+        _staging_eph.omega0 = extend_sign(omega0_raw, 32) * pow(2, -31) * GPS_PI;
+        _staging_eph.cis = extend_sign(_subframeWords[4] >> 8, 16) * pow(2, -29);
         uint32_t i0_raw = ((_subframeWords[4] & 0xFF) << 24) | _subframeWords[5];
-        _ephemeris.i0 = extend_sign(i0_raw, 32) * pow(2, -31) * GPS_PI;
-        _ephemeris.crc = extend_sign(_subframeWords[6] >> 8, 16) * pow(2, -5);
+        _staging_eph.i0 = extend_sign(i0_raw, 32) * pow(2, -31) * GPS_PI;
+        _staging_eph.crc = extend_sign(_subframeWords[6] >> 8, 16) * pow(2, -5);
         uint32_t omega_raw = ((_subframeWords[6] & 0xFF) << 24) | (_subframeWords[7] & 0xFFFFFF);
-        _ephemeris.omega = extend_sign(omega_raw, 32) * pow(2, -31) * GPS_PI;
-        _ephemeris.omegaDot = extend_sign(_subframeWords[8], 24) * pow(2, -43) * GPS_PI;
-        _ephemeris.iDot = extend_sign((_subframeWords[9] >> 2) & 0x3FFF, 14) * pow(2, -43) * GPS_PI;
+        _staging_eph.omega = extend_sign(omega_raw, 32) * pow(2, -31) * GPS_PI;
+        _staging_eph.omegaDot = extend_sign(_subframeWords[8], 24) * pow(2, -43) * GPS_PI;
+        _iode3 = (uint8_t)((_subframeWords[9] >> 16) & 0xFFU);
+        _staging_eph.iDot = extend_sign((_subframeWords[9] >> 2) & 0x3FFF, 14) * pow(2, -43) * GPS_PI;
         _hasSF3 = true;
     }
     else if (subframeID == 4 || subframeID == 5) {
@@ -330,9 +338,11 @@ void NavDecoder::decode_subframe(int subframeID) {
         }
     }
 
-    if (_hasSF1 && _hasSF2 && _hasSF3) {
+    if (_hasSF1 && _hasSF2 && _hasSF3 && (_iode1 == _iode2) && (_iode2 == _iode3)) {
         bool first_lock = !_ephemeris.isValid;
-        bool updated_toe = (_ephemeris.isValid && prev_toe != 0 && _ephemeris.toe != prev_toe);
+        bool updated_toe = (_ephemeris.isValid && prev_toe != 0 && _staging_eph.toe != prev_toe);
+        _ephemeris = _staging_eph;
+        _ephemeris.prn = _prn;
         _ephemeris.isValid = true;
         if (first_lock || updated_toe) {
             printf("\n[NAV] PRN %02d | Ephemeris %s & valid! Week: %u | Toc: %u | Toe: %u\n",
