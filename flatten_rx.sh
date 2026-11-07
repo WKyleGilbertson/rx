@@ -25,7 +25,7 @@ rm -f "$OUT"
     echo "--- File Manifest (Line Count | Blob SHA-1 | Path) ---"
     for f in Makefile start-trkd.sh inc/*.h inc/*.hpp src/*.c src/*.cpp ../irq/spc.c; do
         if [ -f "$f" ]; then
-            LINES=$(wc -l < "$f")
+            LINES=$(awk 'END {print NR}' "$f")
             BLOB=$(git hash-object "$f" 2>/dev/null | cut -c1-10 || echo "untracked")
             printf "%6d lines | %10s | %s\n" "$LINES" "$BLOB" "$f"
         fi
@@ -35,13 +35,14 @@ rm -f "$OUT"
 
 for f in Makefile start-trkd.sh inc/*.h inc/*.hpp src/*.c src/*.cpp ../irq/spc.c; do
     if [ -f "$f" ]; then
-        LINES=$(wc -l < "$f")
+        LINES=$(awk 'END {print NR}' "$f")
         BLOB=$(git hash-object "$f" 2>/dev/null | cut -c1-10 || echo "untracked")
         echo "================================================================================" >> "$OUT"
         echo "FILE: $f (Lines: $LINES | Blob: $BLOB)" >> "$OUT"
         echo "================================================================================" >> "$OUT"
         cat "$f" >> "$OUT"
+        [ -n "$(tail -c1 "$f")" ] && echo "" >> "$OUT"
     fi
 done
 
-echo "Flattened cleanly to $OUT ($(wc -l < "$OUT") total lines)"
+echo "Flattened cleanly to $OUT ($(awk 'END {print NR}' "$OUT") total lines)"

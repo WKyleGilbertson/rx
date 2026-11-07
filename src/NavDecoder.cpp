@@ -284,7 +284,7 @@ void NavDecoder::decode_subframe(int subframeID) {
 
             alm.af0  = (double)extend_sign(af0_raw, 11) * pow(2, -20);
             alm.af1  = (double)extend_sign(af1_raw, 11) * pow(2, -38);
-            alm.week = _ephemeris.weekNumber;
+            alm.week = _staging_eph.weekNumber ? _staging_eph.weekNumber : _ephemeris.weekNumber;
 
             if (alm.sqrta > 2500.0 && alm.sqrta < 7000.0) {
                 alm.isValid = true;

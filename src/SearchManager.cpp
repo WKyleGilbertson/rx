@@ -182,7 +182,7 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                                }),
                 targets_.end());
         }
-        double eval_tow = local_pvt.rx_tow_sec;
+        double eval_tow = 0.0;
         if (eval_tow <= 0.0) {
             int leap_secs = 18;
             auto utc = ConstellationManager::getInstance().getUtc();
