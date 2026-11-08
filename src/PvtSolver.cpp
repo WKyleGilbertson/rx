@@ -455,6 +455,16 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
         t_rx_nom = g_last_nom_tow + dt_hw_ms;
 
+        // Keep virtual receiver clock bias bounded within +/- 0.5 ms
+        double prev_bias_sec = last_fix.clock_bias_m / C_MPS;
+        if (prev_bias_sec >= 0.0005) {
+            t_rx_nom -= 0.001;
+            cdt -= 0.001 * C_MPS;
+        } else if (prev_bias_sec <= -0.0005) {
+            t_rx_nom += 0.001;
+            cdt += 0.001 * C_MPS;
+        }
+
         if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
         if (t_rx_nom < 0.0)       t_rx_nom += 604800.0;
     } else {
