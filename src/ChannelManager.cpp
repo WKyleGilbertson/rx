@@ -49,6 +49,25 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
     for (int c = 0; c < NUM_CHANNELS; c++)
     {
         const auto &ch = s.channels[c];
+        if (ch.state == TrackingState::IDLE)
+        {
+            eviction_pending_[c] = false;
+            if (last_prn_[c] != 0)
+            {
+                reset_channel_locked(c, last_prn_[c]);
+                last_prn_[c] = 0;
+            }
+            continue;
+        }
+
+        if (ch.prn != last_prn_[c])
+        {
+            eviction_pending_[c] = false;
+            reset_channel_locked(c, last_prn_[c]);
+            last_prn_[c] = ch.prn;
+            narrow_start_time_[c] = std::chrono::steady_clock::now();
+        }
+
         if (ch.state == TrackingState::NARROW_TRACKING)
         {
             bool is_sbas = (ch.prn >= 120);
@@ -300,17 +319,19 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             continue;
         }
 
+        if (ch.prn != last_prn_[c])
+        {
+            eviction_pending_[c] = false;
+            reset_channel_locked(c, last_prn_[c]);
+            last_prn_[c] = ch.prn;
+            narrow_start_time_[c] = std::chrono::steady_clock::now();
+        }
+
         if (eviction_pending_[c])
         {
             u.state_str = "EVICT ";
             continue;
         }
-
-        if (ch.prn != last_prn_[c])
-        {
-            reset_channel_locked(c, last_prn_[c]);
-        }
-        last_prn_[c] = ch.prn;
 
         bool is_sbas = (ch.prn >= 120);
 
