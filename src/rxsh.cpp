@@ -288,7 +288,8 @@ int main(int argc, char *argv[])
 
                                 pps_config_t pps_cfg = {};
                                 pps_cfg.period_ticks = std::clamp(period_reg, 16360000U, 16376000U);
-                                pps_cfg.pulse_width  = 327; // 20 us high pulse
+                                //pps_cfg.pulse_width  = 327; // 20 us high pulse
+                                pps_cfg.pulse_width  = 0; //  Don't change pulse width, leave at default 20 us
 
                                 if (!pps_jammed && last_pvt.pdop < 6.0)
                                 {
