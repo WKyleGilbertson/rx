@@ -67,6 +67,7 @@ int main(int argc, char *argv[])
     std::signal(SIGHUP, SIG_IGN);
     std::signal(SIGPIPE, SIG_IGN);
 
+    int spc_fd = open("/dev/spc", O_RDWR);
     int shm_fd = shm_open("/l1if_telemetry", O_RDWR, 0666);
     if (shm_fd < 0)
     {
@@ -131,6 +132,8 @@ int main(int argc, char *argv[])
     uint64_t target_epoch_mod200 = 0;
     uint64_t pvt_fix_counter = 0;
     int consecutive_pvt_rejections = 0;
+    bool pps_jammed = false;
+    double pps_frac_accum = 0.0;
 
     std::function<void(const std::string &)> push_log_func = push_log;
     std::function<void(const std::string &)> write_debug_func = write_debug_log;
@@ -271,12 +274,41 @@ int main(int argc, char *argv[])
                             double sys_unix_sec = (double)ts_now.tv_sec + (double)ts_now.tv_nsec * 1e-9;
                             double time_err_sec = exact_unix_sec - sys_unix_sec;
 
-                            // If system clock is off by > 25 ms, step CLOCK_REALTIME and sync MAX31343 RTC
+                            // Compensate for any 1ms epochs elapsed between PVT harvest latch and now
+                            double age_sec = (double)(snap.epoch_counter_ms - latched_epoch_ms) * 0.001;
+                            double now_unix_sec = exact_unix_sec + age_sec;
+
+                            // 2A. Steer FPGA 24-bit 1PPS Generator (0x810..0x81C) via /dev/spc
+                            if (spc_fd >= 0)
+                            {
+                                double exact_period_ticks = 16368000.0 * (1.0 + last_pvt.clock_drift_ppb * 1e-9);
+                                double target_reg_f = (exact_period_ticks - 1.0) + pps_frac_accum;
+                                uint32_t period_reg = (uint32_t)std::llround(target_reg_f);
+                                pps_frac_accum = target_reg_f - (double)period_reg;
+
+                                pps_config_t pps_cfg = {};
+                                pps_cfg.period_ticks = std::clamp(period_reg, 16360000U, 16376000U);
+                                pps_cfg.pulse_width  = 327; // 20 us high pulse
+
+                                if (!pps_jammed && last_pvt.pdop < 6.0)
+                                {
+                                    double frac_sec = now_unix_sec - std::floor(now_unix_sec);
+                                    uint32_t rem_ticks = (uint32_t)std::llround((1.0 - frac_sec) * exact_period_ticks);
+                                    pps_cfg.jam_target_val = std::clamp(rem_ticks, 1U, pps_cfg.period_ticks);
+                                    pps_cfg.trigger_jam    = 1;
+                                    pps_jammed             = true;
+                                    push_log("[+] Hardware 1PPS jam-synced to GPS UTC second rollover");
+                                    write_debug_log("[+] Hardware 1PPS jam-synced to GPS UTC second rollover");
+                                }
+                                ioctl(spc_fd, SPC_IOC_STEER_PPS, &pps_cfg);
+                            }
+
+                            // 2B. If system clock is off by > 25 ms, step CLOCK_REALTIME and sync MAX31343 RTC
                             if (std::fabs(time_err_sec) > 0.025)
                             {
                                 struct timespec ts_set{};
-                                ts_set.tv_sec = (time_t)std::floor(exact_unix_sec);
-                                ts_set.tv_nsec = (long)((exact_unix_sec - (double)ts_set.tv_sec) * 1e9);
+                                ts_set.tv_sec = (time_t)std::floor(now_unix_sec);
+                                ts_set.tv_nsec = (long)((now_unix_sec - (double)ts_set.tv_sec) * 1e9);
                                 if (clock_settime(CLOCK_REALTIME, &ts_set) == 0)
                                 {
                                     std::time_t rtc_t = ts_set.tv_sec;
@@ -288,6 +320,7 @@ int main(int argc, char *argv[])
                                         ioctl(rtc_fd, RTC_SET_TIME, &tm_utc);
                                         close(rtc_fd);
                                     }
+                                    pps_jammed = false; // Re-verify PPS alignment after clock step
                                     char t_msg[128];
                                     snprintf(t_msg, sizeof(t_msg), "[+] Steered System & RTC Clock by %+.3f s to GPS UTC", time_err_sec);
                                     push_log(t_msg);
@@ -467,6 +500,7 @@ int main(int argc, char *argv[])
     ipc_queue_destroy(cmd_queue);
     munmap(ring_buffer, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>));
     close(shm_fd);
+    if (spc_fd >= 0) close(spc_fd);
 
     return 0;
 }
