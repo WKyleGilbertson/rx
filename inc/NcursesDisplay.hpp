@@ -7,13 +7,15 @@
 #include "NavTypes.hpp"
 #include "ChannelManager.hpp"
 #include "PvtSolver.hpp"
+#include "SearchManager.hpp"
 
 class NcursesDisplay {
 public:
-    static constexpr short PAIR_VALID_GREEN = 1;
-    static constexpr short PAIR_INVALID_RED = 2;
-    static constexpr short PAIR_HEADER_CYAN = 3;
-    static constexpr short PAIR_NEUTRAL     = 4;
+    static constexpr short PAIR_VALID_GREEN  = 1;
+    static constexpr short PAIR_INVALID_RED  = 2;
+    static constexpr short PAIR_HEADER_CYAN  = 3;
+    static constexpr short PAIR_NEUTRAL      = 4;
+    static constexpr short PAIR_TRACK_YELLOW = 5;
 
     bool init() {
         tty_fp_ = fopen("/dev/tty", "r+");
@@ -38,6 +40,11 @@ public:
             }
             init_pair(PAIR_HEADER_CYAN, COLOR_CYAN, -1);
             init_pair(PAIR_NEUTRAL, COLOR_WHITE, -1);
+            if (COLORS >= 256) {
+                init_pair(PAIR_TRACK_YELLOW, 220, -1); // Gold/Amber for tracked-not-in-fix
+            } else {
+                init_pair(PAIR_TRACK_YELLOW, COLOR_YELLOW, COLOR_BLACK);
+            }
         }
         rxid_ = SystemUtils::get_rxid();
         return true;
@@ -126,8 +133,23 @@ public:
         }
         clrtoeol();
 
-        // Row 4: Wipe leftover line 4 from Page 2/3
+        // Row 4: Show exact PRNs in PVT solution vs tracked standby PRNs
         move(4, 2);
+        std::string used_str = "In Fix: [";
+        std::string stby_str = "] | Tracked/Wait: [";
+        for (int c = 0; c < NUM_CHANNELS; c++) {
+            if (chans[c].state_str == "IDLE  " || chans[c].prn == 0) continue;
+            bool in_fix = is_current_fix &&
+                          (std::find(pvt.used_prns.begin(), pvt.used_prns.end(), (int)chans[c].prn) != pvt.used_prns.end());
+            char pbuf[8];
+            std::snprintf(pbuf, sizeof(pbuf), " %u", (unsigned)chans[c].prn);
+            if (in_fix) used_str += pbuf;
+            else        stby_str += pbuf;
+        }
+        used_str += stby_str + " ]";
+        attron(COLOR_PAIR(PAIR_HEADER_CYAN));
+        printw("%-76.76s", used_str.c_str());
+        attroff(COLOR_PAIR(PAIR_HEADER_CYAN));
         clrtoeol();
 
         // Rows 5-6: Table Header
@@ -145,13 +167,15 @@ public:
                 continue;
             }
 
-            short pair = u.eph_locked ? PAIR_VALID_GREEN : PAIR_INVALID_RED;
+            bool in_fix = is_current_fix &&
+                          (std::find(pvt.used_prns.begin(), pvt.used_prns.end(), (int)u.prn) != pvt.used_prns.end());
+            short pair = in_fix ? PAIR_VALID_GREEN :
+                         (u.eph_locked || u.bit_synced || u.state_str == "SUBFRM" || u.state_str == "PLL-LK")
+                             ? PAIR_TRACK_YELLOW : PAIR_INVALID_RED;
+
             attron(COLOR_PAIR(pair) | A_BOLD);
-            //mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %7d | %s |%2d/%-2d",
             mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %2.0f < %3.0f | %s |%2d/%-2d",
                      c, u.prn, u.state_str.c_str(), u.cn0, u.pli, u.doppler,
-                     //u.code_phase, u.i_prompt/u.q_prompt, u.sf_str.c_str(),
-                     //u.code_phase, u.smooth_mag/100.0, u.smooth_angle_deg, u.sf_str.c_str(),
                      u.code_phase, log(u.smooth_mag), u.smooth_angle_deg, u.sf_str.c_str(),
                      u.parity_pass % 100, u.parity_fail % 100);
             attroff(COLOR_PAIR(pair) | A_BOLD);
@@ -225,82 +249,131 @@ public:
     {
         erase(); 
         attron(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
-        mvprintw(1, 2, "=== rxsh | Constellation Sky Map & Acquisition State ===");
+        mvprintw(1, 2, "=== rxsh | Constellation Sky Map (Sorted High -> Low El) ===");
         attroff(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
 
-        mvprintw(3, 2, "Tracking: %d GPS | %d WAAS", active_gps, active_waas);
+        bool is_current_fix = (pvt.valid && pvt.rx_tow_sec > 0.0 && pvt.num_sats >= 4);
+        mvprintw(3, 2, "Tracking: %d GPS | %d WAAS | In PVT Solution: %d SVs (Green=In Fix, Yellow=Tracked)",
+                 active_gps, active_waas, is_current_fix ? (int)pvt.used_prns.size() : 0);
         
-        mvprintw(5, 2, "PRN | Type     | SNR   | Dop (Hz)|  Az  |  El  | A | E | Acq Status");
+        mvprintw(5, 2, "PRN | Type     | SNR   | Dop (Hz)|  Az  |  El  | A | E | Status");
         mvprintw(6, 2, "----+----------+-------+---------+------+------+---+---+------------------");
 
         auto& cm = ConstellationManager::getInstance();
-        int row = 7;
-        for (const auto& t : targets) {
-            if (row > 20) break;
-            
-            std::string type = (t.prn >= 120) ? "WAAS GEO" : "GPS MEO ";
-            std::string status = "AVAILABLE";
-            short color = PAIR_NEUTRAL;
+        double eval_tow = tow_sec;
+        if (eval_tow <= 0.0) {
+            int leap_secs = 18;
+            auto utc = cm.getUtc();
+            if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+            eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+        }
 
-            for (const auto& ch : chans) {
-                if (ch.state_str != "IDLE  " && ch.prn == t.prn) {
-                    status = "TRACK CH " + std::to_string(ch.ch_idx);
-                    color = ch.eph_locked ? PAIR_VALID_GREEN : PAIR_NEUTRAL;
+        struct SkyRow {
+            int prn;
+            std::string type;
+            double snr;
+            double doppler_hz;
+            double az;
+            double el;
+            bool has_az_el;
+            bool has_alm;
+            bool has_eph;
+            std::string status;
+            short color;
+        };
+        std::vector<SkyRow> rows;
+
+        // Build complete list of visible GPS (1..32) + WAAS (131, 133, 135, 138)
+        std::vector<int> all_prns;
+        for (int p = 1; p <= 32; ++p) all_prns.push_back(p);
+        for (int p : {131, 133, 135, 138}) all_prns.push_back(p);
+
+        for (int p : all_prns) {
+            SkyRow r{};
+            r.prn = p;
+            r.type = (p >= 120) ? "WAAS GEO" : "GPS MEO ";
+            r.snr = 0.0;
+            r.doppler_hz = 0.0;
+            r.az = 0.0;
+            r.el = -90.0;
+            r.has_az_el = false;
+            r.has_alm = (p <= 32) ? cm.hasValidAlmanac(p) : true;
+            r.has_eph = (p <= 32) ? cm.hasValidEphemeris(p) : false;
+            r.status = "SKY VIS";
+            r.color = PAIR_NEUTRAL;
+
+            // Check if in recent scan targets
+            for (const auto& t : targets) {
+                if ((int)t.prn == p) {
+                    r.snr = t.snr;
+                    r.doppler_hz = t.doppler_hz;
                     break;
                 }
             }
 
-            char az_str[8] = "---";
-            char el_str[8] = "---";
-            
-            if ((pvt.valid || pvt.lat_deg != 0.0) && t.prn <= 32) {
-                double sv_x = 0, sv_y = 0, sv_z = 0, clk = 0;
-                bool lookup_ok = false;
-                
-                double eval_tow = tow_sec;
-                if (eval_tow <= 0.0) {
-                    eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + 18.0, 604800.0);
+            // Predict Az/El and Doppler for GPS satellites
+            if ((pvt.valid || pvt.lat_deg != 0.0) && p <= 32) {
+                double pred_az = 0.0, pred_el = 0.0, pred_dop = 0.0;
+                bool from_eph = false;
+                if (SearchManager::predict_az_el_doppler((uint8_t)p, eval_tow, pvt, pred_az, pred_el, pred_dop, from_eph)) {
+                    r.az = pred_az;
+                    r.el = pred_el;
+                    r.has_az_el = true;
+                    if (r.doppler_hz == 0.0) r.doppler_hz = pred_dop;
                 }
-                
-                if (cm.hasValidEphemeris(t.prn)) {
-                    PvtSolver::compute_sat_pos_clock(cm.getEphemeris(t.prn), eval_tow, sv_x, sv_y, sv_z, clk);
-                    lookup_ok = true;
-                } else if (cm.hasValidAlmanac(t.prn)) {
-                    AlmanacEntry alm = cm.getAlmanac(t.prn);
-                    Ephemeris e_alm = {};
-                    e_alm.sqrta = alm.sqrta;
-                    e_alm.ecc = alm.ecc;
-                    e_alm.i0 = alm.i0;
-                    e_alm.omega0 = alm.omega0;
-                    e_alm.omega = alm.omega;
-                    e_alm.m0 = alm.m0;
-                    e_alm.omegaDot = alm.omegaDot;
-                    e_alm.toe = alm.toa;
-                    e_alm.toc = alm.toa;
-                    PvtSolver::compute_sat_pos_clock(e_alm, eval_tow, sv_x, sv_y, sv_z, clk);
-                    lookup_ok = true;
-                }
-                
-                if (lookup_ok) {
-                    double az, el;
-                    PvtSolver::compute_az_el(sv_x, sv_y, sv_z, 
-                                             pvt.x_ecef, pvt.y_ecef, pvt.z_ecef, 
-                                             pvt.lat_deg, pvt.lon_deg, az, el);
-                    snprintf(az_str, sizeof(az_str), "%3.0f", az);
-                    snprintf(el_str, sizeof(el_str), "%3.0f", el);
+            } else if (p >= 120) {
+                // Approximate southern sky elevation for WAAS GEOs in Colorado
+                r.el = (p == 131) ? 35.0 : (p == 133) ? 43.0 : (p == 135) ? 38.0 : 30.0;
+                r.az = (p == 131) ? 215.0 : (p == 133) ? 185.0 : (p == 135) ? 208.0 : 145.0;
+                r.has_az_el = true;
+            }
+
+            bool is_tracked = false;
+            for (const auto& ch : chans) {
+                if (ch.state_str != "IDLE  " && (int)ch.prn == p) {
+                    is_tracked = true;
+                    r.snr = ch.cn0;
+                    r.doppler_hz = ch.doppler;
+                    if (p >= 120 && ch.eph_locked) r.has_eph = true;
+                    bool in_fix = is_current_fix &&
+                                  (std::find(pvt.used_prns.begin(), pvt.used_prns.end(), p) != pvt.used_prns.end());
+                    if (in_fix) {
+                        r.status = "IN FIX (CH " + std::to_string(ch.ch_idx) + ")";
+                        r.color = PAIR_VALID_GREEN;
+                    } else {
+                        r.status = ch.state_str + " (CH " + std::to_string(ch.ch_idx) + ")";
+                        r.color = PAIR_TRACK_YELLOW;
+                    }
+                    break;
                 }
             }
 
-            bool has_alm = cm.hasValidAlmanac(t.prn);
-            bool has_eph = cm.hasValidEphemeris(t.prn);
+            if (is_tracked || (r.has_az_el && r.el >= 5.0) || r.snr > 0.0) {
+                rows.push_back(r);
+            }
+        }
 
-            attron(COLOR_PAIR(color));
+        // Sort strictly from highest elevation to lowest elevation
+        std::sort(rows.begin(), rows.end(), [](const SkyRow& a, const SkyRow& b) {
+            return a.el > b.el;
+        });
+
+        int row = 7;
+        for (const auto& r : rows) {
+            if (row > 21) break;
+            char az_str[8] = "---";
+            char el_str[8] = "---";
+            if (r.has_az_el) {
+                std::snprintf(az_str, sizeof(az_str), "%3.0f", r.az);
+                std::snprintf(el_str, sizeof(el_str), "%3.0f", r.el);
+            }
+            attron(COLOR_PAIR(r.color) | (r.color != PAIR_NEUTRAL ? A_BOLD : 0));
             mvprintw(row++, 2, "%3d | %s | %5.1f | %7.1f | %4s | %4s | %c | %c | %s", 
-                     t.prn, type.c_str(), t.snr, t.doppler_hz, 
+                     r.prn, r.type.c_str(), r.snr, r.doppler_hz, 
                      az_str, el_str, 
-                     has_alm ? 'Y' : 'N', has_eph ? 'Y' : 'N', 
-                     status.c_str());
-            attroff(COLOR_PAIR(color));
+                     r.has_alm ? 'Y' : 'N', r.has_eph ? 'Y' : 'N', 
+                     r.status.c_str());
+            attroff(COLOR_PAIR(r.color) | (r.color != PAIR_NEUTRAL ? A_BOLD : 0));
         }
 
         mvprintw(22, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'q' Quit]");

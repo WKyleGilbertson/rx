@@ -22,6 +22,7 @@ struct PvtSolution {
     bool vel_valid = false;
     int num_sats = 0;
     int num_waas = 0;
+    std::vector<int> used_prns;
     double x_ecef = 0.0;
     double y_ecef = 0.0;
     double z_ecef = 0.0;

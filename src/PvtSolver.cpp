@@ -735,6 +735,10 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
         sol.valid = true;
         g_last_nom_tow = t_rx_nom;
+        sol.used_prns.clear();
+        for (const auto& co : clean_obs) {
+            sol.used_prns.push_back(co.prn);
+        }
 
         // --- 4x4 Weighted Least Squares Doppler Velocity & Clock Drift Solver ---
         constexpr double L1_WAVELENGTH_M = C_MPS / 1575420000.0;

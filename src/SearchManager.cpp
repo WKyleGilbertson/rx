@@ -116,7 +116,7 @@ void SearchManager::update_paradigm(bool has_almanac_or_fix,
         tracked_cnt = tracked_prns_.size();
     }
 
-    int interval = (tracked_cnt < 6) ? 20 : 35;
+    int interval = (tracked_cnt < 4) ? 6 : (tracked_cnt < 6) ? 12 : 30;
     if (elapsed >= interval) {
         if (tracked_cnt < 8) {
             trigger_open_sky_scan(ui_log_cb, debug_log_cb);
@@ -216,7 +216,7 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                     }
                     el = pred_el;
                     int center_bin = (int)std::round(pred_dop / 500.0);
-                    int half_span = from_eph ? 3 : 6;
+                    int half_span = from_eph ? 2 : 3;
                     min_b = std::max(-20, center_bin - half_span);
                     max_b = std::min( 20, center_bin + half_span);
                 }
@@ -331,7 +331,8 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             if (prn_cooldowns_.count(t.prn)) {
                 auto el = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::steady_clock::now() - prn_cooldowns_[t.prn]).count();
-                if (el < 25) continue;
+                int cd_sec = (active_gps < 5) ? 8 : 20;
+                if (el < cd_sec) continue;
             }
 
             bool already_tracked = false;
@@ -394,6 +395,12 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         }
         if (use_pred && t.prn <= 32) {
             double eval_tow = local_pvt.rx_tow_sec;
+            if (eval_tow <= 0.0) {
+                int leap_secs = 18;
+                auto utc = ConstellationManager::getInstance().getUtc();
+                if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+                eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+            }
             if (eval_tow > 0.0) {
                 double az = 0.0, el = 0.0, pred_dop = 0.0;
                 bool from_eph = false;
@@ -413,8 +420,11 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
                 if (!bb.empty()) {
                     int c_bin = (int)std::round(center_dop / 500.0);
-                    // Search ±2 bins around center Doppler with full refine_ms integration window
-                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, refine_ms);
+                    // Search ±1 bin (±500 Hz) around predicted Doppler first for fast lock, fallback to ±2 bins
+                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
+                    if (!fft_res.found || fft_res.snr <= 10.5f) {
+                        fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, refine_ms);
+                    }
                 }
             }
         }
