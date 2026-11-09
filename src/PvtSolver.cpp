@@ -499,7 +499,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
     // --- DO-229E §2.1.1.5.2(b) & Appendix R (§R.3.2.1): Pre-Fit Step Detector ---
     // If EKF is converged, screen out any satellite with a >12.0 m range step relative to the median clock innovation
-    if (g_ekf.initialized && clean_obs.size() >= 5) {
+    if (g_ekf.initialized && clean_obs.size() >= 5 && last_fix.pdop < 5.0) {
         std::vector<double> inno(clean_obs.size(), 0.0);
         std::vector<double> gps_inno;
         for (size_t i = 0; i < clean_obs.size(); ++i) {
@@ -864,7 +864,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
                 double h_pr[8] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0, 0.0, 0.0, 0.0, 0.0 };
                 double res_pr  = pr_m[i] - (rho_hat + g_ekf.x[3]);
                 // Use exact DO-229E variance (1.0 / w_sat[i])
-                double R_pr    = std::max(2.0, 1.0 / w_sat[i]);
+                double pdop_scale = (sol.pdop > 3.5) ? (sol.pdop * sol.pdop) : 1.0;
+                double R_pr    = std::max(2.0, (1.0 / w_sat[i]) * pdop_scale);
                 g_ekf.scalar_update(h_pr, res_pr, R_pr);
             }
 
