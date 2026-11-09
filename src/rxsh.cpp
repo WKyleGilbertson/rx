@@ -382,14 +382,18 @@ int main(int argc, char *argv[])
                     else
                     {
                         consecutive_pvt_rejections++;
-                        last_pvt.num_sats = (int)pvt_obs.size();
+                        if (!last_pvt.valid) {
+                            last_pvt.num_sats = (int)pvt_obs.size();
+                        }
                         if (consecutive_pvt_rejections >= 40) // 8 seconds at 5 Hz
                         {
-                            if (last_pvt.rx_tow_sec <= 0.0) {
-                                last_pvt.valid = false;
-                            }
+                            last_pvt.valid = false;
+                            last_pvt.vel_valid = false;
+                            last_pvt.used_prns.clear();
+                            last_pvt.num_sats = (int)pvt_obs.size();
+                            PvtSolver::reset_ekf();
                             consecutive_pvt_rejections = 0;
-                            push_log("[-] WARNING: PVT Integrity lost. Coasting navigation filter.");
+                            push_log("[-] WARNING: PVT Integrity lost. Resetting EKF state.");
                         }
                     }
                 }

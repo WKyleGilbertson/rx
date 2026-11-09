@@ -479,6 +479,9 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     double prior_age_sec = (last_fix.valid && last_fix.rx_tow_sec > 0.0)
                                ? std::fabs(wrap_week_crossover(t_rx_nom - last_fix.rx_tow_sec))
                                : 999.0;
+    if (g_ekf.initialized && prior_age_sec > 10.0) {
+        g_ekf.reset();
+    }
     bool has_live_prior = (g_ekf.initialized && prior_age_sec < 2.5);
     double gate_sec = (has_live_prior ? 150.0 : 25000.0) / C_MPS;
 
@@ -556,7 +559,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     for (size_t i = 0; i < N; ++i) {
         if (clean_obs[i].is_sbas) sol.num_waas++;
     }
-    if (N < 4) return sol;
+    int clean_gps_sats = (int)N - sol.num_waas;
+    if (N < 4 || clean_gps_sats < 4) return sol;
 
     // --- DO-229E §2.1.2.2.2.2 & Appendix J: Total Measurement Variance (w_i = 1 / sigma_i^2) ---
     std::vector<double> w_sat(N, 1.0);
@@ -722,7 +726,14 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
 
     bool step_ok = true;
-    if (has_live_prior) {
+    if (g_ekf.initialized) {
+        double pos_jump = std::sqrt((xu - g_ekf.x[0])*(xu - g_ekf.x[0]) +
+                                    (yu - g_ekf.x[1])*(yu - g_ekf.x[1]) +
+                                    (zu - g_ekf.x[2])*(zu - g_ekf.x[2]));
+        if (pos_jump > 150.0) {
+            step_ok = false;
+        }
+    } else if (has_live_prior) {
         double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
                                     (yu - last_fix.y_ecef)*(yu - last_fix.y_ecef) +
                                     (zu - last_fix.z_ecef)*(zu - last_fix.z_ecef));
@@ -868,7 +879,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
                 double h_pr[8] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0, 0.0, 0.0, 0.0, 0.0 };
                 double res_pr  = pr_m[i] - (rho_hat + g_ekf.x[3]);
                 // Use exact DO-229E variance (1.0 / w_sat[i])
-                double pdop_scale = (sol.pdop > 3.5) ? (sol.pdop * sol.pdop) : 1.0;
+                double pdop_scale = (sol.pdop > 3.5) ? std::min(9.0, sol.pdop) : 1.0;
                 double R_pr    = std::max(2.0, (1.0 / w_sat[i]) * pdop_scale);
                 g_ekf.scalar_update(h_pr, res_pr, R_pr);
             }
