@@ -46,6 +46,10 @@ struct ActiveChannel
     FILE *debug_log;
     int log_count;
     uint32_t diag_epochs;
+    int32_t prev_ip;
+    int32_t prev_qp;
+    uint16_t prev_epoch_idx;
+    uint16_t zombie_count;
 };
 
 // Exact C mirror of the C++ SpscRingBuffer layout
@@ -201,8 +205,17 @@ int main(int argc, char *argv[])
                     cfg.g2_seed = ca_engine.G2[chip];
                     cfg.code_phase = chip;
 
+                    // Force a clean G1/G2 toggle in hardware even if new chip shares the same G1 seed
+                    channel_config_t dummy_cfg = cfg;
+                    dummy_cfg.g1_seed = (cfg.g1_seed == 0x3FF) ? 0x1FF : 0x3FF;
+                    ioctl(spc_fd, SPC_IOC_CONFIG_CH, &dummy_cfg);
+
                     ioctl(spc_fd, SPC_IOC_CONFIG_CH, &cfg);
                     ch->diag_epochs = 0;
+                    ch->prev_ip = 0;
+                    ch->prev_qp = 0;
+                    ch->prev_epoch_idx = 0xFFFF;
+                    ch->zombie_count = 0;
 
                     trkd_log("[+] ASSIGN CH %d -> PRN %02d | Dop: %+7.1f Hz | Chip: %4u | G1: 0x%03X (o%04o) | G2: 0x%03X (o%04o) | CarrNCO: 0x%08X | CodeNCO: 0x%08X",
                              (int)cmd.channel_idx, (int)ch->prn, cmd.seed_doppler_hz, chip,
@@ -299,6 +312,45 @@ int main(int argc, char *argv[])
                 obs->state = 2; // PULL_IN
                 ch->pipeline_flush_count--;
                 continue;
+            }
+
+            // Hardware Zombie Watchdog: detect stuck LFSR / missing o_g1epoch
+            if (hw->ip == ch->prev_ip && hw->qp == ch->prev_qp && hw->epoch_idx == ch->prev_epoch_idx)
+            {
+                ch->zombie_count++;
+                if (ch->zombie_count >= 10)
+                {
+                    trkd_log("[!] ZOMBIE WATCHDOG: CH %u (PRN %02u) frozen at IP=%d QP=%d idx=%u for %u ms! Resetting channel.",
+                             c, ch->prn, hw->ip, hw->qp, hw->epoch_idx, ch->zombie_count);
+                    channel_config_t rst_cfg = {0};
+                    rst_cfg.channel_idx = c;
+                    rst_cfg.ctrl_strobe = SPC_STROBE_ARM_ALL;
+                    rst_cfg.spacing = 8;
+                    rst_cfg.carr_freq = 0x40000000;
+                    rst_cfg.code_freq = 0x10000000;
+                    rst_cfg.g1_seed = 0x3FF;
+                    rst_cfg.g2_seed = 0x3FF;
+                    ioctl(spc_fd, SPC_IOC_CONFIG_CH, &rst_cfg);
+
+                    if (ch->debug_log)
+                    {
+                        fclose(ch->debug_log);
+                        ch->debug_log = NULL;
+                    }
+                    ch->enabled = false;
+                    ch->zombie_count = 0;
+                    obs->state = 0; // IDLE
+                    obs->c_n0_db_hz = 0.0f;
+                    obs->doppler_hz = 0.0f;
+                    continue;
+                }
+            }
+            else
+            {
+                ch->prev_ip = hw->ip;
+                ch->prev_qp = hw->qp;
+                ch->prev_epoch_idx = hw->epoch_idx;
+                ch->zombie_count = 0;
             }
 
             // Unconditionally process 1ms tracking epochs since IRQ 176 handles pacing

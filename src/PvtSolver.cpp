@@ -528,15 +528,25 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             std::sort(gps_inno.begin(), gps_inno.end());
             double med_clk_m = gps_inno[gps_inno.size() / 2];
 
-            for (int i = (int)clean_obs.size() - 1; i >= 0; --i) {
-                double step_err_m = std::fabs(inno[i] - med_clk_m);
-                double step_limit = clean_obs[i].is_sbas ? 10.0 : 12.0;
-                if (step_err_m > step_limit && clean_obs.size() > 4) {
-                    clean_obs.erase(clean_obs.begin() + i);
-                    sv_x.erase(sv_x.begin() + i);
-                    sv_y.erase(sv_y.begin() + i);
-                    sv_z.erase(sv_z.begin() + i);
-                    pr_m.erase(pr_m.begin() + i);
+            // Count how many satellites disagree with g_ekf.x; if >= 2 GPS SVs disagree,
+            // g_ekf.x itself has drifted—do NOT erase healthy satellites!
+            int disagree_cnt = 0;
+            for (size_t i = 0; i < clean_obs.size(); ++i) {
+                if (!clean_obs[i].is_sbas && std::fabs(inno[i] - med_clk_m) > 12.0) {
+                    disagree_cnt++;
+                }
+            }
+            if (disagree_cnt <= 1) {
+                for (int i = (int)clean_obs.size() - 1; i >= 0; --i) {
+                    double step_err_m = std::fabs(inno[i] - med_clk_m);
+                    double step_limit = clean_obs[i].is_sbas ? 10.0 : 15.0;
+                    if (step_err_m > step_limit && clean_obs.size() > 4) {
+                        clean_obs.erase(clean_obs.begin() + i);
+                        sv_x.erase(sv_x.begin() + i);
+                        sv_y.erase(sv_y.begin() + i);
+                        sv_z.erase(sv_z.begin() + i);
+                        pr_m.erase(pr_m.begin() + i);
+                    }
                 }
             }
         }
@@ -733,19 +743,28 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
 
     bool step_ok = true;
+    bool well_constrained_wls = (clean_gps_sats >= 5 && sol.pdop < 4.5 && max_norm_res <= 0.75);
     if (g_ekf.initialized) {
         double pos_jump = std::sqrt((xu - g_ekf.x[0])*(xu - g_ekf.x[0]) +
                                     (yu - g_ekf.x[1])*(yu - g_ekf.x[1]) +
                                     (zu - g_ekf.x[2])*(zu - g_ekf.x[2]));
         if (pos_jump > 150.0) {
-            step_ok = false;
+            if (well_constrained_wls) {
+                // WLS has 5+ self-consistent GPS SVs with tight RAIM; EKF state drifted, so snap EKF to WLS
+                g_ekf.reset();
+            } else {
+                step_ok = false;
+            }
+        } else if (pos_jump > 30.0 && well_constrained_wls) {
+            // Re-center EKF on clean WLS fix if EKF wandered > 30m during a prior high-PDOP window
+            g_ekf.reset();
         }
     } else if (has_prior_pos && prior_age_any < 60.0) {
         double max_jump_m = 150.0 + 300.0 * prior_age_any;
         double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
                                     (yu - last_fix.y_ecef)*(yu - last_fix.y_ecef) +
                                     (zu - last_fix.z_ecef)*(zu - last_fix.z_ecef));
-        if (pos_jump > max_jump_m) {
+        if (pos_jump > max_jump_m && !well_constrained_wls) {
             step_ok = false;
         }
     }

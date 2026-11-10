@@ -362,7 +362,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                 u.bit_synced = bit_sync_done_[c];
                 if (waas_decoders_[c])
                 {
-                    if (waas_decoders_[c]->is_synced())
+                    if (waas_decoders_[c]->is_synced() || waas_decoders_[c]->get_crc_pass_count() > 0)
                         u.state_str = "SUBFRM";
                     if (waas_decoders_[c]->has_ephemeris())
                     {
@@ -414,7 +414,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
 
             bool is_masked = masked_prns.count(ch.prn) > 0;
             bool has_locked_nav = is_sbas
-                                      ? (waas_decoders_[c] && (waas_decoders_[c]->is_synced() || waas_decoders_[c]->has_ephemeris()))
+                                      ? (waas_decoders_[c] && (waas_decoders_[c]->is_synced() || waas_decoders_[c]->has_ephemeris() || waas_decoders_[c]->get_crc_pass_count() > 0))
                                       : (decoders_[c] && (decoders_[c]->is_synced() || decoders_[c]->has_ephemeris()));
 
             int timeout = is_sbas ? 120000 : 45000;
