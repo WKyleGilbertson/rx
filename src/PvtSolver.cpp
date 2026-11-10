@@ -387,9 +387,11 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
     if (coarse_obs.size() < 4) return sol;
 
-    double xu = g_ekf.initialized ? g_ekf.x[0] : (last_fix.valid ? last_fix.x_ecef : -1288000.0);
-    double yu = g_ekf.initialized ? g_ekf.x[1] : (last_fix.valid ? last_fix.y_ecef : -4720000.0);
-    double zu = g_ekf.initialized ? g_ekf.x[2] : (last_fix.valid ? last_fix.z_ecef :  4070000.0);
+    // Always seed from EKF or last known good ECEF (from live fix or NVRAM), even if last_fix.valid was cleared for UI
+    bool has_prior_pos = (std::fabs(last_fix.x_ecef) > 1000.0 || std::fabs(last_fix.y_ecef) > 1000.0);
+    double xu = g_ekf.initialized ? g_ekf.x[0] : (has_prior_pos ? last_fix.x_ecef : 0.0);
+    double yu = g_ekf.initialized ? g_ekf.x[1] : (has_prior_pos ? last_fix.y_ecef : 0.0);
+    double zu = g_ekf.initialized ? g_ekf.x[2] : (has_prior_pos ? last_fix.z_ecef : 0.0);
     double cdt = last_fix.valid ? last_fix.clock_bias_m : 0.0;
 
     const size_t M_coarse = coarse_obs.size();
@@ -482,8 +484,13 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     if (g_ekf.initialized && prior_age_sec > 10.0) {
         g_ekf.reset();
     }
+    double prior_age_any = (has_prior_pos && last_fix.rx_tow_sec > 0.0)
+                               ? std::fabs(wrap_week_crossover(t_rx_nom - last_fix.rx_tow_sec))
+                               : 999.0;
     bool has_live_prior = (g_ekf.initialized && prior_age_sec < 2.5);
-    double gate_sec = (has_live_prior ? 150.0 : 25000.0) / C_MPS;
+    // Scale range gate by outage duration (150 m base + 300 m/s max airborne velocity)
+    double dynamic_gate_m = has_prior_pos ? std::min(25000.0, 150.0 + 300.0 * std::min(prior_age_any, 60.0)) : 25000.0;
+    double gate_sec = (has_live_prior ? 150.0 : dynamic_gate_m) / C_MPS;
 
     std::vector<SatObservation> clean_obs;
     std::vector<double> sv_x, sv_y, sv_z, pr_m;
@@ -733,11 +740,12 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         if (pos_jump > 150.0) {
             step_ok = false;
         }
-    } else if (has_live_prior) {
+    } else if (has_prior_pos && prior_age_any < 60.0) {
+        double max_jump_m = 150.0 + 300.0 * prior_age_any;
         double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
                                     (yu - last_fix.y_ecef)*(yu - last_fix.y_ecef) +
                                     (zu - last_fix.z_ecef)*(zu - last_fix.z_ecef));
-        if (pos_jump > 200.0) {
+        if (pos_jump > max_jump_m) {
             step_ok = false;
         }
     }

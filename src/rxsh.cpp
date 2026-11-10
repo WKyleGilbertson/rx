@@ -353,7 +353,7 @@ int main(int argc, char *argv[])
                             push_log("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt.num_sats) + " SVs)");
 
                         // --- 3. Auto-save good fix + live TCXO drift to NVRAM (throttled to every 25 fixes = 5 sec) ---
-                        if (first_fix || (pvt_fix_counter % 25 == 0))
+                        if ((first_fix || (pvt_fix_counter % 25 == 0)) && last_pvt.pdop < 6.0)
                         {
                             HotStartNavState nvs = {};
                             nvs.magic = 0x484F5453;
