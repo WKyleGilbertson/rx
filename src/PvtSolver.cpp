@@ -1,363 +1,17 @@
 #include "PvtSolver.hpp"
-
-double PvtSolver::wrap_week_crossover(double dt) {
-    if (dt >  302400.0) dt -= 604800.0;
-    if (dt < -302400.0) dt += 604800.0;
-    return dt;
-}
-
-void PvtSolver::compute_sat_pos_clock(const Ephemeris& e, double t_tx,
-                                      double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec)
-{
-    double A = e.sqrta * e.sqrta;
-    double n0 = std::sqrt(MU_EARTH / (A * A * A));
-    double n = n0 + e.dn;
-
-    double dt_c = wrap_week_crossover(t_tx - (double)e.toc);
-    double clk_corr = e.af0 + e.af1 * dt_c + e.af2 * dt_c * dt_c - e.tgd;
-    double t_k_time = t_tx - clk_corr;
-
-    double tk = wrap_week_crossover(t_k_time - (double)e.toe);
-    double Mk = e.m0 + n * tk;
-    double Ek = Mk;
-    for (int iter = 0; iter < 10; ++iter) {
-        double f  = Ek - e.ecc * std::sin(Ek) - Mk;
-        double fp = 1.0 - e.ecc * std::cos(Ek);
-        Ek -= f / fp;
-    }
-
-    double dtr = F_REL * e.ecc * e.sqrta * std::sin(Ek);
-    sv_clk_sec = clk_corr + dtr;
-
-    tk = wrap_week_crossover((t_tx - sv_clk_sec) - (double)e.toe);
-    Mk = e.m0 + n * tk;
-    Ek = Mk;
-    for (int iter = 0; iter < 10; ++iter) {
-        Ek -= (Ek - e.ecc * std::sin(Ek) - Mk) / (1.0 - e.ecc * std::cos(Ek));
-    }
-
-    double sin_v = std::sqrt(1.0 - e.ecc * e.ecc) * std::sin(Ek) / (1.0 - e.ecc * std::cos(Ek));
-    double cos_v = (std::cos(Ek) - e.ecc) / (1.0 - e.ecc * std::cos(Ek));
-    double vk = std::atan2(sin_v, cos_v);
-    double Phik = vk + e.omega;
-
-    double sin2Phi = std::sin(2.0 * Phik);
-    double cos2Phi = std::cos(2.0 * Phik);
-
-    double du = e.cus * sin2Phi + e.cuc * cos2Phi;
-    double dr = e.crs * sin2Phi + e.crc * cos2Phi;
-    double di = e.cis * sin2Phi + e.cic * cos2Phi;
-
-    double uk = Phik + du;
-    double rk = A * (1.0 - e.ecc * std::cos(Ek)) + dr;
-    double ik = e.i0 + di + e.iDot * tk;
-
-    double xk_prime = rk * std::cos(uk);
-    double yk_prime = rk * std::sin(uk);
-
-    double Omegak = e.omega0 + (e.omegaDot - OMEGA_E_DOT) * tk - OMEGA_E_DOT * (double)e.toe;
-
-    sv_x = xk_prime * std::cos(Omegak) - yk_prime * std::cos(ik) * std::sin(Omegak);
-    sv_y = xk_prime * std::sin(Omegak) + yk_prime * std::cos(ik) * std::cos(Omegak);
-    sv_z = yk_prime * std::sin(ik);
-}
-
-void PvtSolver::compute_waas_pos_clock(const WaasEphemeris& e, double t_tx, 
-                                       double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec) 
-{
-    // 1. Convert input t_tx (GPS TOW: 0..604800) unconditionally to Time-of-Day (0..86400)
-    double sec_in_day = std::fmod(t_tx, 86400.0);
-    if (sec_in_day < 0.0) sec_in_day += 86400.0;
-
-    // 2. Compute dt relative to e.toa (which is always 0..86384)
-    double dt = sec_in_day - (double)e.toa;
-
-    // 3. Midnight rollover protection (+-12 hours)
-    if (dt >  43200.0) dt -= 86400.0;
-    if (dt < -43200.0) dt += 86400.0;
-
-    // 4. Clock correction (DO-229D Eq. A-45)
-    sv_clk_sec = e.af0 + e.af1 * dt;
-
-    // 5. Kinematic orbital propagation (DO-229D Eq. A-44)
-    double dt2 = 0.5 * dt * dt;
-    sv_x = e.x + e.vx * dt + e.ax * dt2;
-    sv_y = e.y + e.vy * dt + e.ay * dt2;
-    sv_z = e.z + e.vz * dt + e.az * dt2;
-}
-
-void PvtSolver::ecef_to_lla(double x, double y, double z, double& lat_deg, double& lon_deg, double& alt_m) {
-    double p = std::sqrt(x * x + y * y);
-    if (p < 1.0) {
-        lat_deg = 0.0; lon_deg = 0.0; alt_m = 0.0;
-        return;
-    }
-    lon_deg = std::atan2(y, x) * (180.0 / M_PI);
-    double lat = std::atan2(z, p * (1.0 - WGS84_E2));
-    double N = WGS84_A;
-    for (int i = 0; i < 6; ++i) {
-        double sin_lat = std::sin(lat);
-        N = WGS84_A / std::sqrt(1.0 - WGS84_E2 * sin_lat * sin_lat);
-        alt_m = (p / std::cos(lat)) - N;
-        lat = std::atan2(z, p * (1.0 - WGS84_E2 * (N / (N + alt_m))));
-    }
-    lat_deg = lat * (180.0 / M_PI);
-}
-
-void PvtSolver::compute_az_el(double sv_x, double sv_y, double sv_z,
-                              double rx_x, double rx_y, double rx_z,
-                              double lat_deg, double lon_deg,
-                              double& az_deg, double& el_deg) 
-{
-    double dx = sv_x - rx_x;
-    double dy = sv_y - rx_y;
-    double dz = sv_z - rx_z;
-
-    double phi = lat_deg * M_PI / 180.0;
-    double lam = lon_deg * M_PI / 180.0;
-    double sin_phi = std::sin(phi), cos_phi = std::cos(phi);
-    double sin_lam = std::sin(lam), cos_lam = std::cos(lam);
-
-    double e = -sin_lam * dx + cos_lam * dy;
-    double n = -sin_phi * cos_lam * dx - sin_phi * sin_lam * dy + cos_phi * dz;
-    double u =  cos_phi * cos_lam * dx + cos_phi * sin_lam * dy + sin_phi * dz;
-
-    az_deg = std::atan2(e, n) * 180.0 / M_PI;
-    if (az_deg < 0.0) az_deg += 360.0;
-    el_deg = std::asin(u / std::sqrt(e*e + n*n + u*u)) * 180.0 / M_PI;
-}
-
-double PvtSolver::compute_atmos_delay_m(double sv_x, double sv_y, double sv_z,
-                                        double rx_x, double rx_y, double rx_z,
-                                        double t_gps_sec)
-{
-    double r_rx = std::sqrt(rx_x * rx_x + rx_y * rx_y + rx_z * rx_z);
-    if (r_rx < 6000000.0) return 0.0;
-
-    double lat_deg = 0.0, lon_deg = 0.0, alt_m = 0.0;
-    ecef_to_lla(rx_x, rx_y, rx_z, lat_deg, lon_deg, alt_m);
-
-    double az_deg = 0.0, el_deg = 0.0;
-    compute_az_el(sv_x, sv_y, sv_z, rx_x, rx_y, rx_z, lat_deg, lon_deg, az_deg, el_deg);
-    if (el_deg < 2.0) return 0.0;
-
-    // [FILTER 4: DO-229E Appendix A (§A.4.2.4)] Tropospheric Delay & Black-and-Eisner Mapping Function
-    double el_rad = el_deg * (M_PI / 180.0);
-    double sin_el = std::sin(el_rad);
-    double h_m    = std::clamp(alt_m, 0.0, 15000.0);
-    // DO-229E Eq. A-3 & A-4: Zenith hydrostatic (d_hyd) and wet (d_wet) delays at altitude h_m
-    double d_hyd  = 2.312 * std::pow(1.0 - 2.26e-5 * h_m, 5.225);
-    double d_wet  = 0.110 * std::pow(1.0 - 2.26e-5 * h_m, 4.225);
-    // DO-229E Eq. A-5: Black and Eisner mapping function valid down to 2 deg elevation
-    double map_el = 1.001 / std::sqrt(0.002001 + sin_el * sin_el);
-    double tropo_m = (d_hyd + d_wet) * map_el;
-
-    double iono_m = 0.0;
-    IonoParams iono = ConstellationManager::getInstance().getIono();
-
-    if (iono.isValid) {
-        double el_sc  = el_deg / 180.0;
-        double az_rad = az_deg * (M_PI / 180.0);
-        double phi_u  = lat_deg / 180.0;
-        double lam_u  = lon_deg / 180.0;
-
-        double psi = (0.0137 / (el_sc + 0.11)) - 0.022;
-        double phi_i = std::clamp(phi_u + psi * std::cos(az_rad), -0.416, 0.416);
-        double lam_i = lam_u + (psi * std::sin(az_rad)) / std::cos(phi_i * M_PI);
-        double phi_m = phi_i + 0.064 * std::cos((lam_i - 1.616) * M_PI);
-
-        double t_local = std::fmod(43200.0 * lam_i + t_gps_sec, 86400.0);
-        if (t_local < 0.0) t_local += 86400.0;
-
-        double amp = iono.alpha[0] + phi_m * (iono.alpha[1] + phi_m * (iono.alpha[2] + phi_m * iono.alpha[3]));
-        if (amp < 0.0) amp = 0.0;
-        double per = iono.beta[0]  + phi_m * (iono.beta[1]  + phi_m * (iono.beta[2]  + phi_m * iono.beta[3]));
-        if (per < 72000.0) per = 72000.0;
-
-        double x_i = 2.0 * M_PI * (t_local - 50400.0) / per;
-        double F   = 1.0 + 16.0 * std::pow(0.53 - el_sc, 3.0);
-        double t_iono_sec = F * ((std::fabs(x_i) < 1.57)
-            ? (5.0e-9 + amp * (1.0 - (x_i * x_i) / 2.0 + std::pow(x_i, 4.0) / 24.0))
-            : 5.0e-9);
-        iono_m = t_iono_sec * C_MPS;
-    }
-    return tropo_m + iono_m;
-}
-
-bool PvtSolver::solve_4x4(double A[4][4], double b[4], double x[4]) {
-    double M[4][5];
-    for (int r = 0; r < 4; ++r) {
-        for (int c = 0; c < 4; ++c) M[r][c] = A[r][c];
-        M[r][4] = b[r];
-    }
-    for (int k = 0; k < 4; ++k) {
-        int pivot = k;
-        double max_v = std::fabs(M[k][k]);
-        for (int r = k + 1; r < 4; ++r) {
-            if (std::fabs(M[r][k]) > max_v) {
-                max_v = std::fabs(M[r][k]);
-                pivot = r;
-            }
-        }
-        if (max_v < 1e-12) return false;
-        if (pivot != k) {
-            for (int c = k; c <= 4; ++c) std::swap(M[k][c], M[pivot][c]);
-        }
-        for (int r = k + 1; r < 4; ++r) {
-            double factor = M[r][k] / M[k][k];
-            for (int c = k; c <= 4; ++c) M[r][c] -= factor * M[k][c];
-        }
-    }
-    for (int r = 3; r >= 0; --r) {
-        double sum = M[r][4];
-        for (int c = r + 1; c < 4; ++c) sum -= M[r][c] * x[c];
-        x[r] = sum / M[r][r];
-    }
-    return true;
-}
+#include "EphemerisMath.hpp"
+#include "NavEkf.hpp"
 
 namespace {
-
-struct NavEkf {
-    bool initialized = false;
-    double x[8] = {0.0}; // [x, y, z, cdt_m, vx, vy, vz, cdt_dot_mps]
-    double P[8][8] = {{0.0}};
-    double last_tow_sec = -1.0;
-
-    void reset() {
-        initialized = false;
-        last_tow_sec = -1.0;
-    }
-
-    void init(const PvtSolution& sol) {
-        x[0] = sol.x_ecef;
-        x[1] = sol.y_ecef;
-        x[2] = sol.z_ecef;
-        x[3] = sol.clock_bias_m;
-        x[4] = sol.vel_valid ? sol.vx_ecef : 0.0;
-        x[5] = sol.vel_valid ? sol.vy_ecef : 0.0;
-        x[6] = sol.vel_valid ? sol.vz_ecef : 0.0;
-        x[7] = (sol.clock_drift_ppb * 1e-9) * PvtSolver::C_MPS;
-
-        for (int i = 0; i < 8; ++i)
-            for (int j = 0; j < 8; ++j)
-                P[i][j] = 0.0;
-
-        for (int i = 0; i < 3; ++i) P[i][i] = 25.0;   // 5 m initial pos std
-        P[3][3] = 100.0;                               // 10 m initial clk bias std
-        for (int i = 4; i < 7; ++i) P[i][i] = 1.0;    // 1 m/s initial vel std
-        P[7][7] = 4.0;                                 // 2 m/s initial clk drift std
-
-        last_tow_sec = sol.rx_tow_sec;
-        initialized = true;
-    }
-
-    void predict(double dt, double wls_cdt_m) {
-        // Synchronize EKF clock bias state across any 1ms virtual clock steering handover
-        double clk_jump = wls_cdt_m - (x[3] + x[7] * dt);
-        double ms_step = std::round((clk_jump / PvtSolver::C_MPS) * 1000.0) * 0.001;
-        if (std::fabs(ms_step) >= 0.0009) {
-            x[3] += ms_step * PvtSolver::C_MPS;
-        }
-
-        // State propagation: x_k|k-1 = F * x_k-1
-        for (int i = 0; i < 4; ++i) {
-            x[i] += x[i + 4] * dt;
-        }
-
-        // Covariance propagation: P = F * P * F^T + Q
-        for (int i = 0; i < 4; ++i) {
-            for (int j = 0; j < 8; ++j) {
-                P[i][j] += dt * P[i + 4][j];
-            }
-        }
-        for (int i = 0; i < 8; ++i) {
-            for (int j = 0; j < 4; ++j) {
-                P[i][j] += dt * P[i][j + 4];
-            }
-        }
-
-        // Process noise Q (tuned for 5 Hz / 200 ms update rate)
-        double q_pos   = 0.02 * dt;   // (m^2) allows smooth trajectory tracking
-        double q_vel   = 0.005 * dt;  // (m^2/s^2) ~7 cm/s/sqrt(s) random walk
-        double q_clk   = 2.0 * dt;    // (m^2) TCXO phase noise
-        double q_drift = 0.05 * dt;   // (m^2/s^2) TCXO frequency random walk
-
-        for (int i = 0; i < 3; ++i) P[i][i] += q_pos;
-        P[3][3] += q_clk;
-        for (int i = 4; i < 7; ++i) P[i][i] += q_vel;
-        P[7][7] += q_drift;
-    }
-
-void scalar_update(const double h[8], double y_res, double R_var) {
-        double Ph[8] = {0.0};
-        double S = R_var;
-        for (int i = 0; i < 8; ++i) {
-            for (int j = 0; j < 8; ++j) {
-                Ph[i] += P[i][j] * h[j];
-            }
-            S += h[i] * Ph[i];
-        }
-        if (S <= 1e-9) return;
-
-        // DO-229E Appendix R (§R.3.2.1): 3-sigma Mahalanobis innovation gate (r_scale = 9.0)
-        if ((y_res * y_res) > 9.0 * S) return;
-
-        // [FILTER 6: EKF State Decoupling] Prevent pseudorange steps from kicking velocity/drift states x[4..7]
-        bool is_pr_update = (h[4] == 0.0 && h[5] == 0.0 && h[6] == 0.0 && h[7] == 0.0);
-
-        double K[8] = {0.0};
-        for (int i = 0; i < 8; ++i) {
-            if (is_pr_update && i >= 4) {
-                K[i] = 0.0;
-            } else {
-                K[i] = Ph[i] / S;
-                x[i] += K[i] * y_res;
-            }
-        }
-
-        // Joseph-form covariance update: P = (I - K*h)*P*(I - K*h)^T + K*R*K^T
-        double I_Kh[8][8] = {{0.0}};
-        for (int i = 0; i < 8; ++i) {
-            for (int j = 0; j < 8; ++j) {
-                I_Kh[i][j] = (i == j ? 1.0 : 0.0) - K[i] * h[j];
-            }
-        }
-        double tmp[8][8] = {{0.0}};
-        for (int i = 0; i < 8; ++i) {
-            for (int j = 0; j < 8; ++j) {
-                for (int k = 0; k < 8; ++k) {
-                    tmp[i][j] += I_Kh[i][k] * P[k][j];
-                }
-            }
-        }
-        for (int i = 0; i < 8; ++i) {
-            for (int j = 0; j < 8; ++j) {
-                double sum = 0.0;
-                for (int k = 0; k < 8; ++k) {
-                    sum += tmp[i][k] * I_Kh[j][k];
-                }
-                P[i][j] = sum + K[i] * R_var * K[j];
-            }
-        }
-        // Enforce exact symmetry
-        for (int i = 0; i < 8; ++i) {
-            for (int j = i + 1; j < 8; ++j) {
-                double avg = 0.5 * (P[i][j] + P[j][i]);
-                P[i][j] = P[j][i] = avg;
-            }
-        }
-    }
-};
-
 static NavEkf g_ekf;
 static double g_last_nom_tow = -1.0;
-
+static double g_last_clk_bias_m = 0.0;
 } // namespace
 
 void PvtSolver::reset_ekf() {
     g_ekf.reset();
     g_last_nom_tow = -1.0;
+    g_last_clk_bias_m = 0.0;
 }
 
 PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSolution& last_fix) {
@@ -387,12 +41,12 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
     if (coarse_obs.size() < 4) return sol;
 
-    // Always seed from EKF or last known good ECEF (from live fix or NVRAM), even if last_fix.valid was cleared for UI
+    // Seed from EKF or last known good ECEF (from live fix or NVRAM)
     bool has_prior_pos = (std::fabs(last_fix.x_ecef) > 1000.0 || std::fabs(last_fix.y_ecef) > 1000.0);
     double xu = g_ekf.initialized ? g_ekf.x[0] : (has_prior_pos ? last_fix.x_ecef : 0.0);
     double yu = g_ekf.initialized ? g_ekf.x[1] : (has_prior_pos ? last_fix.y_ecef : 0.0);
     double zu = g_ekf.initialized ? g_ekf.x[2] : (has_prior_pos ? last_fix.z_ecef : 0.0);
-    double cdt = last_fix.valid ? last_fix.clock_bias_m : 0.0;
+    double cdt = g_ekf.initialized ? g_ekf.x[3] : (last_fix.valid ? last_fix.clock_bias_m : g_last_clk_bias_m);
 
     const size_t M_coarse = coarse_obs.size();
     std::vector<double> c_svx(M_coarse), c_svy(M_coarse), c_svz(M_coarse), c_clk(M_coarse), c_rx_gps(M_coarse);
@@ -416,8 +70,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
     }
 
-    // Until the first valid 3D fix anchors (xu, yu, zu) within 150 km (0.5 ms),
-    // require 4 GPS satellites so a WAAS GEO integer-ms synthesis isn't seeded from (-1288km, -4720km, 4070km)
     if (gps_rx_list.size() < 4) return sol;
     std::sort(gps_rx_list.begin(), gps_rx_list.end());
     double med_rx_gps = gps_rx_list[gps_rx_list.size() / 2];
@@ -451,35 +103,41 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     if (t_rx_grid < 0.0)       t_rx_grid += 604800.0;
 
     double t_rx_nom = 0.0;
-    if (last_fix.valid && g_last_nom_tow > 0.0) {
-        double prev_rx_gps = g_last_nom_tow - (last_fix.clock_bias_m / C_MPS);
+    double step_shift_m = 0.0;
+    if (g_last_nom_tow > 0.0) {
+        double prev_rx_gps = g_last_nom_tow - (g_last_clk_bias_m / C_MPS);
         double dt_gps = wrap_week_crossover(med_rx_gps - prev_rx_gps);
-        double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
-        t_rx_nom = g_last_nom_tow + dt_hw_ms;
+        if (std::fabs(dt_gps) < 60.0) {
+            double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
+            t_rx_nom = g_last_nom_tow + dt_hw_ms;
 
-        // Keep virtual receiver clock bias bounded within +/- 0.5 ms
-        double prev_bias_sec = last_fix.clock_bias_m / C_MPS;
-        if (prev_bias_sec >= 0.0005) {
-            t_rx_nom -= 0.001;
-            cdt -= 0.001 * C_MPS;
-        } else if (prev_bias_sec <= -0.0005) {
-            t_rx_nom += 0.001;
-            cdt += 0.001 * C_MPS;
+            // Keep virtual receiver clock bias bounded within +/- 0.5 ms and sync EKF atomically
+            double prev_bias_sec = g_last_clk_bias_m / C_MPS;
+            if (prev_bias_sec >= 0.0005) {
+                t_rx_nom     -= 0.001;
+                step_shift_m  = -0.001 * C_MPS;
+                cdt          += step_shift_m;
+            } else if (prev_bias_sec <= -0.0005) {
+                t_rx_nom     += 0.001;
+                step_shift_m  = +0.001 * C_MPS;
+                cdt          += step_shift_m;
+            }
+
+            if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
+            if (t_rx_nom < 0.0)       t_rx_nom += 604800.0;
+        } else {
+            t_rx_nom = med_rx_gps;
+            cdt = 0.0;
         }
-
-        if (t_rx_nom >= 604800.0) t_rx_nom -= 604800.0;
-        if (t_rx_nom < 0.0)       t_rx_nom += 604800.0;
     } else {
         t_rx_nom = med_rx_gps;
         cdt = 0.0;
     }
 
-    // Report the exact 200 ms grid epoch once hardware harvesting is aligned within +/- 1.5 ms
     sol.rx_tow_sec = (std::fabs(sol.latch_offset_ms) < 1.5) ? t_rx_grid : t_rx_nom;
 
-    // Only treat last_fix as a live prior if EKF is initialized and last_fix is within 2.5 seconds
-    double prior_age_sec = (last_fix.valid && last_fix.rx_tow_sec > 0.0)
-                               ? std::fabs(wrap_week_crossover(t_rx_nom - last_fix.rx_tow_sec))
+    double prior_age_sec = (g_last_nom_tow > 0.0)
+                               ? std::fabs(wrap_week_crossover(t_rx_nom - g_last_nom_tow))
                                : 999.0;
     if (g_ekf.initialized && prior_age_sec > 10.0) {
         g_ekf.reset();
@@ -488,7 +146,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
                                ? std::fabs(wrap_week_crossover(t_rx_nom - last_fix.rx_tow_sec))
                                : 999.0;
     bool has_live_prior = (g_ekf.initialized && prior_age_sec < 2.5);
-    // Scale range gate by outage duration (150 m base + 300 m/s max airborne velocity)
     double dynamic_gate_m = has_prior_pos ? std::min(25000.0, 150.0 + 300.0 * std::min(prior_age_any, 60.0)) : 25000.0;
     double gate_sec = (has_live_prior ? 150.0 : dynamic_gate_m) / C_MPS;
 
@@ -507,8 +164,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
     }
 
-    // --- DO-229E §2.1.1.5.2(b) & Appendix R (§R.3.2.1): Pre-Fit Step Detector ---
-    // If EKF is converged, screen out any satellite with a >12.0 m range step relative to the median clock innovation
+    // DO-229E §2.1.1.5.2(b) & Appendix R (§R.3.2.1): Pre-Fit Step Detector
     if (g_ekf.initialized && clean_obs.size() >= 5 && last_fix.pdop < 5.0) {
         std::vector<double> inno(clean_obs.size(), 0.0);
         std::vector<double> gps_inno;
@@ -528,8 +184,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             std::sort(gps_inno.begin(), gps_inno.end());
             double med_clk_m = gps_inno[gps_inno.size() / 2];
 
-            // Count how many satellites disagree with g_ekf.x; if >= 2 GPS SVs disagree,
-            // g_ekf.x itself has drifted—do NOT erase healthy satellites!
             int disagree_cnt = 0;
             for (size_t i = 0; i < clean_obs.size(); ++i) {
                 if (!clean_obs[i].is_sbas && std::fabs(inno[i] - med_clk_m) > 12.0) {
@@ -555,7 +209,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     double ref_lat = 0.0, ref_lon = 0.0, ref_alt = 0.0;
     ecef_to_lla(xu, yu, zu, ref_lat, ref_lon, ref_alt);
 
-    // [FILTER 3: DO-229E §2.1.4.1 & §2.5.8.1] Strict 5.0-degree Antenna Elevation Mask Angle
+    // DO-229E §2.1.4.1 & §2.5.8.1: Strict 5.0-degree Antenna Elevation Mask Angle
     if ((has_live_prior || g_ekf.initialized) && clean_obs.size() > 4) {
         for (int i = (int)clean_obs.size() - 1; i >= 0; --i) {
             double az_d = 0.0, el_d = 45.0;
@@ -579,7 +233,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     int clean_gps_sats = (int)N - sol.num_waas;
     if (N < 4 || clean_gps_sats < 4) return sol;
 
-    // --- DO-229E §2.1.2.2.2.2 & Appendix J: Total Measurement Variance (w_i = 1 / sigma_i^2) ---
+    // DO-229E §2.1.2.2.2.2 & Appendix J: Total Measurement Variance (w_i = 1 / sigma_i^2)
     std::vector<double> w_sat(N, 1.0);
     std::vector<double> sigma_sat(N, 3.0);
     for (size_t i = 0; i < N; ++i) {
@@ -590,10 +244,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double sin_el     = std::sin(el_rad);
         double cos_el     = std::cos(el_rad);
 
-        // 1. DO-229E Appendix J (§J.2.4): Airborne Multipath sigma_mp = 0.13 + 0.53 * exp(-el / 10 deg)
         double sigma_mp = 0.13 + 0.53 * std::exp(-el_clamped / 10.0);
 
-        // 2. DO-229E Appendix J (§J.2.4): Airborne Receiver DLL Thermal Noise Variance (scaled by C/N0)
         double cn0 = std::clamp(clean_obs[i].cn0_dbhz, 30.0, 55.0);
         double var_noise = 0.0625 * std::pow(10.0, (45.0 - cn0) / 10.0);
         if (cn0 < 41.0) {
@@ -601,17 +253,13 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
         double var_air = (sigma_mp * sigma_mp) + var_noise;
 
-        // 3. DO-229E §2.1.2.2.2.2: Tropospheric Variance sigma_tropo = 0.12 * m(E)
         double var_tropo = (0.12 * 1.001) * (0.12 * 1.001) / (0.002001 + sin_el * sin_el);
 
-        // [FILTER 5: DO-229E Appendix J (§J.2.2)] Thin-Shell Ionospheric Obliquity Factor F_pp & UIRE Variance
-        // R_e = 6378.1363 km, h_I = 350.0 km -> R_e / (R_e + h_I) = 0.9479801
         double sin_z_prime = 0.9479801 * cos_el;
         double f_pp_sq     = 1.0 / std::max(0.1, 1.0 - sin_z_prime * sin_z_prime);
-        double var_uire    = 2.25 * f_pp_sq; // Residual Klobuchar slant variance
+        double var_uire    = 2.25 * f_pp_sq;
 
-        // 4. Space & Control Segment Variance (URA)
-        double var_flt = clean_obs[i].is_sbas ? 12.0 : 4.0; // Nominal URA index 0 = 2.0 m (var = 4.0 m^2)
+        double var_flt = clean_obs[i].is_sbas ? 12.0 : 4.0;
 
         double var_total = var_flt + var_uire + var_tropo + var_air;
         sigma_sat[i]     = std::sqrt(var_total);
@@ -710,7 +358,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     sol.clock_bias_m = cdt;
     ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
-    // --- DO-229E §2.1.1.5: Post-Fit Fault Detection & Exclusion (FDE) ---
+    // DO-229E §2.1.1.5: Post-Fit Fault Detection & Exclusion (FDE)
     double max_norm_res = 0.0;
     size_t worst_sat_idx = 0;
 
@@ -724,7 +372,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (sv_z[i] - zu)*(sv_z[i] - zu));
 
         double err = std::fabs(pr_m[i] - (rho + cdt));
-        // 4-sigma normalized residual threshold (clamped between 10 m and 25 m)
         double limit = std::clamp(4.0 * sigma_sat[i], 10.0, 25.0);
         double norm_err = err / limit;
 
@@ -750,13 +397,11 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
                                     (zu - g_ekf.x[2])*(zu - g_ekf.x[2]));
         if (pos_jump > 150.0) {
             if (well_constrained_wls) {
-                // WLS has 5+ self-consistent GPS SVs with tight RAIM; EKF state drifted, so snap EKF to WLS
                 g_ekf.reset();
             } else {
                 step_ok = false;
             }
         } else if (pos_jump > 30.0 && well_constrained_wls) {
-            // Re-center EKF on clean WLS fix if EKF wandered > 30m during a prior high-PDOP window
             g_ekf.reset();
         }
     } else if (has_prior_pos && prior_age_any < 60.0) {
@@ -773,12 +418,15 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
         sol.valid = true;
         g_last_nom_tow = t_rx_nom;
+        if (step_shift_m != 0.0) {
+            g_ekf.shift_clock_bias_m(step_shift_m);
+        }
         sol.used_prns.clear();
         for (const auto& co : clean_obs) {
             sol.used_prns.push_back(co.prn);
         }
 
-        // --- 4x4 Weighted Least Squares Doppler Velocity & Clock Drift Solver ---
+        // 4x4 Weighted Least Squares Doppler Velocity & Clock Drift Solver
         constexpr double L1_WAVELENGTH_M = C_MPS / 1575420000.0;
         double HT_Hv[4][4] = {{0}};
         double HT_zv[4]    = {0};
@@ -863,7 +511,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             }
         }
 
-        // --- 8-State Extended Kalman Filter (EKF) Fusion ---
+        // 8-State Extended Kalman Filter (EKF) Fusion
         double dt_ekf = g_ekf.initialized ? wrap_week_crossover(t_rx_nom - g_ekf.last_tow_sec) : 0.0;
         if (!g_ekf.initialized) {
             if (sol.pdop < 6.5 && gps_vel_sats >= 4) {
@@ -886,7 +534,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             g_ekf.predict(dt_clamped, sol.clock_bias_m);
             g_ekf.last_tow_sec = t_rx_nom;
 
-            // 1. Sequential Pseudorange Measurement Updates
             for (size_t i = 0; i < N; ++i) {
                 double dx0 = sv_x[i] - g_ekf.x[0];
                 double dy0 = sv_y[i] - g_ekf.x[1];
@@ -905,15 +552,12 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
                 double h_pr[8] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0, 0.0, 0.0, 0.0, 0.0 };
                 double res_pr  = pr_m[i] - (rho_hat + g_ekf.x[3]);
-                // Use exact DO-229E variance (1.0 / w_sat[i])
                 double pdop_scale = (sol.pdop > 3.5) ? std::min(9.0, sol.pdop) : 1.0;
                 double R_pr    = std::max(2.0, (1.0 / w_sat[i]) * pdop_scale);
                 g_ekf.scalar_update(h_pr, res_pr, R_pr);
             }
 
-            // 2. Sequential Doppler Range-Rate Measurement Updates
             if (gps_vel_sats >= 4) {
-            //if (sol.vel_valid) { // Creates a lock-out of some sort.
                 for (size_t i = 0; i < N; ++i) {
                     if (gps_vel_sats >= 4 && clean_obs[i].is_sbas) continue;
                     if (hx_v[i] == 0.0 && hy_v[i] == 0.0 && hz_v[i] == 0.0) continue;
@@ -927,7 +571,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
                 }
             }
 
-            // Export EKF-filtered state back to PvtSolution
             sol.x_ecef = g_ekf.x[0];
             sol.y_ecef = g_ekf.x[1];
             sol.z_ecef = g_ekf.x[2];
@@ -953,6 +596,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             sol.heading_deg = std::atan2(sol.v_east_mps, sol.v_north_mps) * (180.0 / M_PI);
             if (sol.heading_deg < 0.0) sol.heading_deg += 360.0;
         }
+        g_last_clk_bias_m = sol.clock_bias_m;
     }
 
     return sol;
