@@ -77,13 +77,48 @@ bool    hal_time_discipline_pps_and_rtc(int spc_fd,
                                         double *out_step_err_sec);
 
 // =============================================================================
-// 4. Non-Volatile Storage HAL (MAX31343 NVRAM with CRC-32)
+// 4. Non-Volatile Storage HAL (MAX31343 NVRAM & 24CS256 I2C EEPROM)
 // =============================================================================
+#define HAL_EEPROM_I2C_DEV     "/dev/i2c-0"
+#define HAL_EEPROM_I2C_ADDR    0x50
+#define HAL_EEPROM_BASE_SF123  0x0000
+#define HAL_EEPROM_BASE_SF4    0x1800
+#define HAL_EEPROM_BASE_SF5    0x2000
+
 uint32_t    hal_crc32(const void *data, size_t len);
 const char* hal_nvram_find_path(void);
 bool        hal_nvram_save(struct HotStartNavState st);
 bool        hal_nvram_load(struct HotStartNavState *st);
 bool        hal_nvram_purge(void);
+
+bool        hal_eeprom_calc_subframe_addr(int prn, int subframe_id, int page_id, uint16_t *out_addr);
+bool        hal_eeprom_write_block(uint16_t mem_addr, const uint8_t *data, size_t len);
+bool        hal_eeprom_read_block(uint16_t mem_addr, uint8_t *buffer, size_t len);
+bool        hal_eeprom_read_subframe_words(uint16_t mem_addr, uint32_t words[10]);
+
+// =============================================================================
+// 5. Baseband Snapshot FIFO (/dev/uio_snap) & CoreFFT (/dev/uio0) HAL
+// =============================================================================
+typedef struct {
+    int               uio_fd;
+    void             *map_base;
+    volatile uint32_t *ctrl_reg;
+    volatile uint32_t *data_in;
+    volatile uint32_t *data_out;
+} hal_fft_dev_t;
+
+// Captures ms_to_process milliseconds (16,368 ComplexSamples per ms) from /dev/uio_snap.
+// out_samples must point to a buffer of at least (ms_to_process * L1IF_SAMPLES_PER_MS) elements.
+bool hal_snap_capture_ms(int ms_to_process, struct ComplexSample *out_samples);
+
+bool hal_fft_open(hal_fft_dev_t *dev);
+void hal_fft_close(hal_fft_dev_t *dev);
+void hal_fft_lock(hal_fft_dev_t *dev);
+void hal_fft_unlock(hal_fft_dev_t *dev);
+
+// Streams 16,384 packed (Q<<16 | I) 32-bit words into CoreFFT, waits for completion,
+// and reads out 16,384 packed (Im<<16 | Re) frequency bins.
+void hal_fft_execute_16k(hal_fft_dev_t *dev, const uint32_t *in_packed, uint32_t *out_packed);
 
 #ifdef __cplusplus
 }

@@ -141,16 +141,7 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
         std::vector<ComplexSample> baseband;
         {
             std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
-            int snap_fd = open("/dev/uio_snap", O_RDWR);
-            if (snap_fd < 0) {
-                ui_log_cb("[-] Native Scan failed: Could not open /dev/uio_snap");
-                debug_log_cb("[-] Native Scan failed: Could not open /dev/uio_snap");
-                last_scan_time_ = std::chrono::steady_clock::now();
-                scan_in_progress_.store(false);
-                return;
-            }
-            baseband = acq_eng.capture_baseband(snap_fd, search_ms_);
-            close(snap_fd);
+            baseband = acq_eng.capture_baseband(search_ms_);
         }
 
         if (baseband.empty()) {
@@ -413,18 +404,13 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         AcquisitionResult fft_res = {false, t.prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
         {
             std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
-            int snap_fd = open("/dev/uio_snap", O_RDWR);
-            if (snap_fd >= 0) {
-                auto bb = handoff_acq_eng_.capture_baseband(snap_fd, refine_ms);
-                close(snap_fd);
-
-                if (!bb.empty()) {
-                    int c_bin = (int)std::round(center_dop / 500.0);
-                    // Search ±1 bin (±500 Hz) around predicted Doppler first for fast lock, fallback to ±2 bins
-                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
-                    if (!fft_res.found || fft_res.snr <= 10.5f) {
-                        fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, refine_ms);
-                    }
+            auto bb = handoff_acq_eng_.capture_baseband(refine_ms);
+            if (!bb.empty()) {
+                int c_bin = (int)std::round(center_dop / 500.0);
+                // Search ±1 bin (±500 Hz) around predicted Doppler first for fast lock, fallback to ±2 bins
+                fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
+                if (!fft_res.found || fft_res.snr <= 10.5f) {
+                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, refine_ms);
                 }
             }
         }

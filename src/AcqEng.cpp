@@ -12,23 +12,9 @@
 #include <cstdlib>
 #include <algorithm>
 
-__attribute__((optimize("O0"), noinline))
-void strict_apb_read(volatile uint32_t* fifo, uint32_t* buffer, int words) {
-    for (int i = 0; i < words; i++) {
-        buffer[i] = fifo[0]; 
-    }
-}
-
-static inline void wait_fft_complete(volatile uint32_t *ctrl_reg) {
-    usleep(2900);
-    for (int spin = 0; spin < 100000; ++spin) {
-        if ((*ctrl_reg) & 0x02) return;
-    }
-}
-
 static void generate_carrier_16368(double doppler_hz, std::vector<ComplexSample> &carrier) {
-    const double dtheta = 2.0 * M_PI * (ReceiverConfig::L1_IF_HZ + doppler_hz) / ReceiverConfig::DEF_SAMPLE_RATE;
-    for (int n = 0; n < ReceiverConfig::SAMPLES_PER_MS; ++n) {
+    const double dtheta = 2.0 * M_PI * (L1IF_IF_HZ + doppler_hz) / L1IF_SCLK_HZ;
+    for (int n = 0; n < L1IF_SAMPLES_PER_MS; ++n) {
         double theta = dtheta * n;
         carrier[n].i = (int16_t)std::lrint(-32767.0 * std::sin(theta));
         carrier[n].q = (int16_t)std::lrint( 32767.0 * std::cos(theta));
@@ -36,83 +22,20 @@ static void generate_carrier_16368(double doppler_hz, std::vector<ComplexSample>
 }
 
 AcquisitionEngine::AcquisitionEngine() {
-    uio_fd = open("/dev/uio0", O_RDWR);
-    if (uio_fd >= 0) {
-        map_base = mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_SHARED, uio_fd, 0);
-        ctrl_reg = (volatile uint32_t *)((uint8_t *)map_base + 0x00);
-        data_in  = (volatile uint32_t *)((uint8_t *)map_base + 0x04);
-        data_out = (volatile uint32_t *)((uint8_t *)map_base + 0x10);
-    } else {
-        map_base = MAP_FAILED;
-        perror("[-] AcqEng: Failed to open /dev/uio0");
+    if (!hal_fft_open(&fft_dev_)) {
+        perror("[-] AcqEng: Failed to open /dev/uio0 via C HAL");
     }
 }
 
 AcquisitionEngine::~AcquisitionEngine() {
-    if (map_base && map_base != MAP_FAILED) munmap(map_base, 0x1000);
-    if (uio_fd >= 0) close(uio_fd);
+    hal_fft_close(&fft_dev_);
 }
 
-std::vector<ComplexSample> AcquisitionEngine::capture_baseband(int snap_fd, int ms_to_process) {
-    flock(snap_fd, LOCK_EX);
-    int total_samples = ReceiverConfig::SAMPLES_PER_MS * ms_to_process;
-    std::vector<ComplexSample> baseband(total_samples);
-    
-    void* map_snap = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, snap_fd, 0);
-    if (map_snap == MAP_FAILED) {
-        flock(snap_fd, LOCK_UN);
+std::vector<ComplexSample> AcquisitionEngine::capture_baseband(int ms_to_process) {
+    std::vector<ComplexSample> baseband(L1IF_SAMPLES_PER_MS * ms_to_process);
+    if (!hal_snap_capture_ms(ms_to_process, baseband.data())) {
         return {};
     }
-
-    volatile uint32_t* snap_fifo = (volatile uint32_t*)map_snap;
-    std::vector<uint32_t> raw_buffer(2046 * ms_to_process);
-
-    snap_fifo[2] = 1;
-    usleep(10);
-
-    int flags = fcntl(snap_fd, F_GETFL, 0);
-    fcntl(snap_fd, F_SETFL, flags | O_NONBLOCK);
-    uint32_t unmask = 1, irq_count = 0;
-    for (int f = 0; f < 3; ++f) {
-        if (write(snap_fd, &unmask, sizeof(unmask)) > 0) {}
-        usleep(5);
-        while (read(snap_fd, &irq_count, sizeof(irq_count)) > 0) {}
-    }
-    fcntl(snap_fd, F_SETFL, flags);
-
-    snap_fifo[2] = 0;
-    usleep(5);
-    snap_fifo[2] = 1;
-    usleep(5);
-    snap_fifo[2] = 0;
-
-    if (write(snap_fd, &unmask, sizeof(unmask)) > 0) {}
-
-    bool first_capture = true;
-
-    for (int m = 0; m < ms_to_process; m++) {
-        if (read(snap_fd, &irq_count, sizeof(irq_count)) < 0) {}
-
-        if (m + 1 < ms_to_process) {
-            if (write(snap_fd, &unmask, sizeof(unmask)) > 0) {}
-        }
-        
-        if (first_capture) {
-            uint32_t ts = snap_fifo[0];
-            (void)ts;
-            first_capture = false;
-        }
-        strict_apb_read(snap_fifo, &raw_buffer[m * 2046], 2046);
-    }
-    munmap(map_snap, 4096);
-
-    const UnpackEntry* bvf_lut = GetLUT_BVF();
-    uint8_t* byte_ptr = reinterpret_cast<uint8_t*>(raw_buffer.data());
-    
-    for (size_t i = 0; i < raw_buffer.size() * sizeof(uint32_t); i++) {
-        unpackL1IF_LUT(byte_ptr[i], bvf_lut, &baseband[(i * 2)], &baseband[(i * 2) + 1]);
-    }
-    flock(snap_fd, LOCK_UN); // <-- Unlocked BEFORE return!
     return baseband;
 }
 
@@ -125,30 +48,24 @@ std::vector<ComplexSample> AcquisitionEngine::get_prn_spectrum(int prn) {
     g2init_t ca_ctx;
     g2init(&ca_ctx, (uint8_t)prn);
 
-    std::vector<ComplexSample> spectrum(ReceiverConfig::PCS_FFT_SIZE);
+    std::vector<uint32_t> in_packed(L1IF_FFT_SIZE, 0);
+    std::vector<uint32_t> out_packed(L1IF_FFT_SIZE, 0);
+    std::vector<ComplexSample> spectrum(L1IF_FFT_SIZE);
 
-    *ctrl_reg = 0x03; // Reset FFT
-    *ctrl_reg = 0x01; // Forward FFT mode
-
-    for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
-        int16_t chip_val = 0;
-        if (i < ReceiverConfig::SAMPLES_PER_MS) {
-            int chip_idx = i / ReceiverConfig::SAMPLES_PER_CHIP; // i / 16
-            // Scale the +1/-1 chips to match previous offline scaling amplitude
-            chip_val = (int16_t)(ca_ctx.CODE[chip_idx] * 2048);
-        }
-        *data_in = ((uint32_t)0 << 16) | (uint16_t)chip_val;
+    for (int i = 0; i < L1IF_SAMPLES_PER_MS; i++) {
+        int chip_idx = i / L1IF_SAMPLES_PER_CHIP;
+        int16_t chip_val = (int16_t)(ca_ctx.CODE[chip_idx] * 2048);
+        in_packed[i] = (uint16_t)chip_val;
     }
 
-    wait_fft_complete(ctrl_reg);
+    hal_fft_execute_16k(&fft_dev_, in_packed.data(), out_packed.data());
 
-    for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
-        uint32_t out_val = *data_out;
+    for (int i = 0; i < L1IF_FFT_SIZE; i++) {
+        uint32_t out_val = out_packed[i];
         int16_t re = (int16_t)(out_val & 0xFFFF);
         int16_t im = (int16_t)((out_val >> 16) & 0xFFFF);
-        
         spectrum[i].i = re;
-        spectrum[i].q = -im; // Store complex conjugate for correlation
+        spectrum[i].q = -im; // Complex conjugate for correlation
     }
 
     prn_spectrum_cache_[prn] = spectrum;
@@ -157,12 +74,12 @@ std::vector<ComplexSample> AcquisitionEngine::get_prn_spectrum(int prn) {
 
 AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int max_bin, const std::vector<ComplexSample>& baseband, int ms_to_process) {
     AcquisitionResult res = {false, prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
-    if (map_base == MAP_FAILED) return res;
+    if (fft_dev_.map_base == MAP_FAILED || !fft_dev_.map_base) return res;
 
-    flock(uio_fd, LOCK_EX);
+    hal_fft_lock(&fft_dev_);
     std::vector<ComplexSample> prn_fft = get_prn_spectrum(prn);
     if (prn_fft[0].i == 0 && prn_fft[0].q == 0) {
-        flock(uio_fd, LOCK_UN);
+        hal_fft_unlock(&fft_dev_);
         return res;
     }
 
@@ -170,30 +87,29 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
     int best_doppler = 0;
     int best_idx = 0;
 
-    std::vector<ComplexSample> fwd_bins(ReceiverConfig::PCS_FFT_SIZE);
-    std::vector<ComplexSample> carrier(ReceiverConfig::SAMPLES_PER_MS);
+    std::vector<ComplexSample> fwd_bins(L1IF_FFT_SIZE);
+    std::vector<ComplexSample> carrier(L1IF_SAMPLES_PER_MS);
+    std::vector<uint32_t> fft_in(L1IF_FFT_SIZE, 0);
+    std::vector<uint32_t> fft_out(L1IF_FFT_SIZE, 0);
 
     auto test_freq = [&](int freq_hz) {
         generate_carrier_16368((double)freq_hz, carrier);
-        std::vector<uint64_t> integrated_peaks(ReceiverConfig::PCS_FFT_SIZE, 0); 
+        std::vector<uint64_t> integrated_peaks(L1IF_FFT_SIZE, 0); 
 
         for (int ms = 0; ms < ms_to_process; ms++) {
             int64_t sum_i = 0, sum_q = 0;
-            for (int i = 0; i < ReceiverConfig::SAMPLES_PER_MS; i++) {
-                int bb_idx = (ms * ReceiverConfig::SAMPLES_PER_MS) + i;
+            for (int i = 0; i < L1IF_SAMPLES_PER_MS; i++) {
+                int bb_idx = (ms * L1IF_SAMPLES_PER_MS) + i;
                 sum_i += baseband[bb_idx].i;
                 sum_q += baseband[bb_idx].q;
             }
-            float mean_i = (float)sum_i / ReceiverConfig::SAMPLES_PER_MS;
-            float mean_q = (float)sum_q / ReceiverConfig::SAMPLES_PER_MS;
+            float mean_i = (float)sum_i / L1IF_SAMPLES_PER_MS;
+            float mean_q = (float)sum_q / L1IF_SAMPLES_PER_MS;
 
-            *ctrl_reg = 0x03; 
-            *ctrl_reg = 0x01; 
-
-            for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
+            for (int i = 0; i < L1IF_FFT_SIZE; i++) {
                 int16_t final_i = 0, final_q = 0;
-                if (i < ReceiverConfig::SAMPLES_PER_MS) {
-                    int bb_idx = (ms * ReceiverConfig::SAMPLES_PER_MS) + i;
+                if (i < L1IF_SAMPLES_PER_MS) {
+                    int bb_idx = (ms * L1IF_SAMPLES_PER_MS) + i;
                     float bb_i = baseband[bb_idx].i - mean_i;
                     float bb_q = baseband[bb_idx].q - mean_q;
                     
@@ -203,22 +119,22 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
                     final_i = (int16_t)(mix_i / 6.0f);
                     final_q = (int16_t)(mix_q / 6.0f);
                 }
-                *data_in = ((uint32_t)(uint16_t)final_q << 16) | (uint16_t)final_i;
+                fft_in[i] = ((uint32_t)(uint16_t)final_q << 16) | (uint16_t)final_i;
             }
 
-            wait_fft_complete(ctrl_reg);
+            hal_fft_execute_16k(&fft_dev_, fft_in.data(), fft_out.data());
 
-            for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
-                uint32_t out_val = *data_out;
+            for (int i = 0; i < L1IF_FFT_SIZE; i++) {
+                uint32_t out_val = fft_out[i];
                 fwd_bins[i].i = out_val & 0xFFFF;
                 fwd_bins[i].q = (out_val >> 16) & 0xFFFF;
             }
 
-            std::vector<int32_t> prod_re_arr(ReceiverConfig::PCS_FFT_SIZE);
-            std::vector<int32_t> prod_im_arr(ReceiverConfig::PCS_FFT_SIZE);
+            std::vector<int32_t> prod_re_arr(L1IF_FFT_SIZE);
+            std::vector<int32_t> prod_im_arr(L1IF_FFT_SIZE);
             int32_t max_val = 0;
 
-            for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
+            for (int i = 0; i < L1IF_FFT_SIZE; i++) {
                 int32_t f_re = fwd_bins[i].i, f_im = fwd_bins[i].q;
                 int32_t p_re = prn_fft[i].i,  p_im = prn_fft[i].q;
 
@@ -238,18 +154,16 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
                 shift++;
             }
 
-            *ctrl_reg = 0x03; 
-            *ctrl_reg = 0x01; 
-            for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
+            for (int i = 0; i < L1IF_FFT_SIZE; i++) {
                 int16_t safe_re = prod_re_arr[i] >> shift;
                 int16_t safe_im = prod_im_arr[i] >> shift;
-                *data_in = ((uint32_t)(uint16_t)safe_im << 16) | (uint16_t)safe_re;
+                fft_in[i] = ((uint32_t)(uint16_t)safe_im << 16) | (uint16_t)safe_re;
             }
 
-            wait_fft_complete(ctrl_reg);
+            hal_fft_execute_16k(&fft_dev_, fft_in.data(), fft_out.data());
 
-            for (int i = 0; i < ReceiverConfig::PCS_FFT_SIZE; i++) {
-                uint32_t out_val = *data_out;
+            for (int i = 0; i < L1IF_FFT_SIZE; i++) {
+                uint32_t out_val = fft_out[i];
                 int16_t raw_re = out_val & 0xFFFF;
                 int16_t raw_im = -((out_val >> 16) & 0xFFFF); 
                 integrated_peaks[i] += ((int64_t)raw_re * raw_re) + ((int64_t)raw_im * raw_im);
@@ -298,7 +212,7 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
         }
     }
 
-    flock(uio_fd, LOCK_UN); // Unlocked safely before return
+    hal_fft_unlock(&fft_dev_);
 
     if (best_snr > 10.5f) {
         res.found = true;
