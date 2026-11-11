@@ -2,16 +2,15 @@
 #include <math.h>
 #include <string.h>
 #include "trkchan.h"
+#include "l1if_hal.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-#define TWO_POW_32_DOUBLE 4294967296.0
 
-static uint32_t hz_to_nco(double freq_hz)
+static inline uint32_t hz_to_nco(double freq_hz)
 {
-    double val = (freq_hz / 16368000.0) * TWO_POW_32_DOUBLE;
-    return (uint32_t)((int64_t)val);
+    return l1if_hz_to_nco(freq_hz);
 }
 
 static void calculate_loop_coeffs(channel_tracker_t *trk, float carr_Bn, float code_Bn)

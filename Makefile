@@ -20,7 +20,8 @@ BUILD_DIR = build
 # Shared C library objects
 C_LIB_OBJ = $(BUILD_DIR)/osal_linux.o \
             $(BUILD_DIR)/l1ifutil.o \
-            $(BUILD_DIR)/g2init.o
+            $(BUILD_DIR)/g2init.o \
+            $(BUILD_DIR)/l1if_hal.o
 
 # 1. Navigation Shell (C++)
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \

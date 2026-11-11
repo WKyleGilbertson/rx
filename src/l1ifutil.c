@@ -51,18 +51,13 @@ const struct UnpackEntry* GetLUT_FNHN(void) { init_luts(); return fnhn_lut; }
 const struct UnpackEntry* GetLUT_FNLN(void) { init_luts(); return fnln_lut; }
 const struct UnpackEntry* GetLUT_BVF(void) { init_luts(); return bvf_lut; }
 
+#include "l1if_hal.h"
+
 bool save_hotstart_state(const struct HotStartNavState *st) {
-    int fd = open("/sys/class/rtc/rtc0/device/userram", O_WRONLY);
-    if (fd < 0) return false;
-    ssize_t w = pwrite(fd, st, sizeof(*st), 0);
-    close(fd);
-    return w == sizeof(*st);
+    if (!st) return false;
+    return hal_nvram_save(*st);
 }
 
 bool load_hotstart_state(struct HotStartNavState *st) {
-    int fd = open("/sys/class/rtc/rtc0/device/userram", O_RDONLY);
-    if (fd < 0) return false;
-    ssize_t r = pread(fd, st, sizeof(*st), 0);
-    close(fd);
-    return (r == sizeof(*st) && st->magic == 0x484F5453);
+    return hal_nvram_load(st);
 }

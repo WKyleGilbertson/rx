@@ -18,6 +18,7 @@
 
 #include "tracking_ipc.h"
 #include "spc.h"
+#include "l1if_hal.h"
 #include "trkchan.h"
 #include "g2init.h"
 #include "l1ifutil.h"
@@ -131,8 +132,8 @@ int main(int argc, char *argv[])
     if (!cmd_queue)
         return 1;
 
-    // 3. Open Hardware Harvester Device
-    int spc_fd = open("/dev/spc", O_RDWR);
+    // 3. Open Hardware Harvester Device via C HAL
+    int spc_fd = hal_spc_open();
     if (spc_fd < 0)
     {
         perror("[-] Failed to open /dev/spc. Is spc.ko loaded?");
@@ -183,34 +184,9 @@ int main(int argc, char *argv[])
                     trk_chan_init(&ch->tracker, (float)cmd.seed_doppler_hz);
                     ch->pipeline_flush_count = 3; // Ensure 3-epoch warmup flush
 
-                    double real_if = 4092000.0;
-                    double real_code = 1023000.0;
-                    double tcxo_hz = 16368000.0;
-                    uint32_t seed_carr = (uint32_t)(((real_if + cmd.seed_doppler_hz) / tcxo_hz) * 4294967296.0);
-                    uint32_t seed_code = (uint32_t)(((real_code - (cmd.seed_doppler_hz / 1540.0)) / tcxo_hz) * 4294967296.0);
-
-                    uint16_t chip = ((uint16_t)cmd.seed_code_phase_chips) % 1023;
-
-                    g2init_t ca_engine;
-                    g2init(&ca_engine, ch->prn);
-
                     channel_config_t cfg = {0};
-                    cfg.channel_idx = cmd.channel_idx;
-                    cfg.ctrl_strobe = SPC_STROBE_ARM_ALL;
-                    cfg.spacing = 8;
-                    cfg.nms = 0;
-                    cfg.carr_freq = seed_carr;
-                    cfg.code_freq = seed_code;
-                    cfg.g1_seed = ca_engine.G1[chip];
-                    cfg.g2_seed = ca_engine.G2[chip];
-                    cfg.code_phase = chip;
-
-                    // Force a clean G1/G2 toggle in hardware even if new chip shares the same G1 seed
-                    channel_config_t dummy_cfg = cfg;
-                    dummy_cfg.g1_seed = (cfg.g1_seed == 0x3FF) ? 0x1FF : 0x3FF;
-                    ioctl(spc_fd, SPC_IOC_CONFIG_CH, &dummy_cfg);
-
-                    ioctl(spc_fd, SPC_IOC_CONFIG_CH, &cfg);
+                    hal_spc_assign_channel(spc_fd, cmd.channel_idx, ch->prn,
+                                           cmd.seed_doppler_hz, cmd.seed_code_phase_chips, &cfg);
                     ch->diag_epochs = 0;
                     ch->prev_ip = 0;
                     ch->prev_qp = 0;
@@ -218,7 +194,7 @@ int main(int argc, char *argv[])
                     ch->zombie_count = 0;
 
                     trkd_log("[+] ASSIGN CH %d -> PRN %02d | Dop: %+7.1f Hz | Chip: %4u | G1: 0x%03X (o%04o) | G2: 0x%03X (o%04o) | CarrNCO: 0x%08X | CodeNCO: 0x%08X",
-                             (int)cmd.channel_idx, (int)ch->prn, cmd.seed_doppler_hz, chip,
+                             (int)cmd.channel_idx, (int)ch->prn, cmd.seed_doppler_hz, cfg.code_phase,
                              cfg.g1_seed, cfg.g1_seed, cfg.g2_seed, cfg.g2_seed,
                              cfg.carr_freq, cfg.code_freq);
                 }
@@ -261,7 +237,7 @@ int main(int argc, char *argv[])
         }
 
         // -- B. Blocking Hardware Synchronization (1 kHz) --
-        ssize_t bytes = read(spc_fd, &raw_epoch, sizeof(raw_epoch));
+        ssize_t bytes = hal_spc_read_epoch(spc_fd, &raw_epoch);
         if (!g_running)
             break;
 
@@ -322,15 +298,7 @@ int main(int argc, char *argv[])
                 {
                     trkd_log("[!] ZOMBIE WATCHDOG: CH %u (PRN %02u) frozen at IP=%d QP=%d idx=%u for %u ms! Resetting channel.",
                              c, ch->prn, hw->ip, hw->qp, hw->epoch_idx, ch->zombie_count);
-                    channel_config_t rst_cfg = {0};
-                    rst_cfg.channel_idx = c;
-                    rst_cfg.ctrl_strobe = SPC_STROBE_ARM_ALL;
-                    rst_cfg.spacing = 8;
-                    rst_cfg.carr_freq = 0x40000000;
-                    rst_cfg.code_freq = 0x10000000;
-                    rst_cfg.g1_seed = 0x3FF;
-                    rst_cfg.g2_seed = 0x3FF;
-                    ioctl(spc_fd, SPC_IOC_CONFIG_CH, &rst_cfg);
+                    hal_spc_reset_channel(spc_fd, c);
 
                     if (ch->debug_log)
                     {
@@ -355,7 +323,7 @@ int main(int argc, char *argv[])
 
             // Unconditionally process 1ms tracking epochs since IRQ 176 handles pacing
             channel_nco_update_t upd = trk_chan_process_epoch(&ch->tracker, hw, c);
-            ioctl(spc_fd, SPC_IOC_UPDATE_NCO, &upd);
+            hal_spc_update_nco(spc_fd, &upd);
 
             obs->c_n0_db_hz = trk_chan_get_cn0_dbhz(&ch->tracker);
             obs->doppler_hz = trk_chan_get_doppler(&ch->tracker);
@@ -406,7 +374,7 @@ int main(int argc, char *argv[])
     trkd_log("[+] Shutting down Tracking Daemon...");
     ipc_queue_destroy(cmd_queue);
     mq_unlink("/l1if_cmd_queue");
-    close(spc_fd);
+    hal_spc_close(spc_fd);
     munmap(ring_buffer, sizeof(c_spsc_ring_buffer_t));
     shm_unlink("/l1if_telemetry");
 
