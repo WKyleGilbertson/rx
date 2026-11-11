@@ -2,11 +2,8 @@
 
 ChannelManager::ChannelManager()
 {
-    auto now = std::chrono::steady_clock::now();
     for (int c = 0; c < NUM_CHANNELS; c++)
     {
-        narrow_start_time_[c] = now;
-        prev_state_[c] = TrackingState::IDLE;
         decoders_[c] = nullptr;
         waas_decoders_[c] = nullptr;
         eviction_pending_[c] = false;
@@ -33,10 +30,8 @@ void ChannelManager::sync_on_startup(SpscRingBuffer<TrackingEpochSnapshot, RING_
     {
         drained++;
     }
-    auto now = std::chrono::steady_clock::now();
     for (int c = 0; c < NUM_CHANNELS; c++)
     {
-        narrow_start_time_[c] = now;
         chan_pli_[c] = 1.0f;
         eviction_pending_[c] = false;
     }
@@ -60,12 +55,12 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             continue;
         }
 
-        if (ch.prn != last_prn_[c])
+        if (ch.prn != last_prn_[c] || ch.assign_seq != last_assign_seq_[c])
         {
             eviction_pending_[c] = false;
             reset_channel_locked(c, last_prn_[c]);
             last_prn_[c] = ch.prn;
-            narrow_start_time_[c] = std::chrono::steady_clock::now();
+            last_assign_seq_[c] = ch.assign_seq;
         }
 
         if (ch.state == TrackingState::NARROW_TRACKING)
@@ -88,11 +83,8 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             prev_epoch_idx_[c] = ch.epoch_idx;
             has_prev_epoch_[c] = true;
 
-            // 1. Calculate instantaneous and smoothed Costas Phase Lock Indicator (PLI) first
-            float i = (float)ch.i_prompt;
-            float q = (float)ch.q_prompt;
-            float inst_pli = (i * i - q * q) / (i * i + q * q + 1.0f);
-            chan_pli_[c] = 0.99f * chan_pli_[c] + 0.01f * inst_pli;
+            // 1. Use authoritative Costas Phase Lock Indicator (PLI) directly from pure-C trkchan
+            chan_pli_[c] = ch.pli;
 
             // 2. DO-229E §2.1.4.1.2 & §3.6.1: 100s Carrier-Smoothed Code (Hatch Filter)
             // Reset smoothing if carrier phase lock degrades (cycle slip protection) or C/N0 fades
@@ -319,12 +311,12 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             continue;
         }
 
-        if (ch.prn != last_prn_[c])
+        if (ch.prn != last_prn_[c] || ch.assign_seq != last_assign_seq_[c])
         {
             eviction_pending_[c] = false;
             reset_channel_locked(c, last_prn_[c]);
             last_prn_[c] = ch.prn;
-            narrow_start_time_[c] = std::chrono::steady_clock::now();
+            last_assign_seq_[c] = ch.assign_seq;
         }
 
         if (eviction_pending_[c])
@@ -402,15 +394,8 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                 }
             }
 
-            if (prev_state_[c] != TrackingState::NARROW_TRACKING)
-            {
-                chan_pli_[c] = 1.0f;
-                narrow_start_time_[c] = std::chrono::steady_clock::now();
-            }
-
-            auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                  std::chrono::steady_clock::now() - narrow_start_time_[c])
-                                  .count();
+            // Hardware-deterministic narrow-tracking elapsed time (since FLL->PLL handover at 250 ms)
+            int64_t elapsed_ms = (ch.tracked_ms > 250U) ? (int64_t)(ch.tracked_ms - 250U) : 0;
 
             bool is_masked = masked_prns.count(ch.prn) > 0;
             bool has_locked_nav = is_sbas
@@ -474,7 +459,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
 
         // --- Heavy EMA for I and Q ---
         const float alpha = 0.02f;
-        if (prev_state_[c] == TrackingState::IDLE)
+        if (ema_i_[c] == 0.0f && ema_q_[c] == 0.0f)
         {
             ema_i_[c] = (float)ch.i_prompt;
             ema_q_[c] = (float)ch.q_prompt;
@@ -484,8 +469,6 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             ema_i_[c] = (alpha * (float)ch.i_prompt) + ((1.0f - alpha) * ema_i_[c]);
             ema_q_[c] = (alpha * (float)ch.q_prompt) + ((1.0f - alpha) * ema_q_[c]);
         }
-
-        prev_state_[c] = ch.state;
         u.cn0 = ema_cn0_[c];
         u.pli = chan_pli_[c];
         u.doppler = ema_doppler_[c];
@@ -571,12 +554,12 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         if (ch.state == TrackingState::NARROW_TRACKING)
         {
             // DO-229E §2.1.4.1.2: Measurement Quality Monitoring (SNR, Phase Lock, & Smoothing Convergence)
-            float min_cn0 = is_sbas ? 36.0f : 38.5f;
-            float min_pli = 0.85f;
+            // Gate on smoothed ema_cn0_ and authoritative trkchan PLI so 1-ms thermal noise dips don't flicker SVs
+            float min_cn0 = is_sbas ? 36.0f : 37.5f;
+            float min_pli = 0.80f;
             int min_hatch_ms = is_sbas ? 15000 : 3000;
 
-            if (chan_pli_[c] < min_pli || ema_cn0_[c] < min_cn0 || ch.c_n0_db_hz < (min_cn0 - 1.5f) ||
-                hatch_count_[c] < min_hatch_ms)
+            if (chan_pli_[c] < min_pli || ema_cn0_[c] < min_cn0 || hatch_count_[c] < min_hatch_ms)
             {
                 continue;
             }

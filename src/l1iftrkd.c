@@ -42,6 +42,7 @@ struct ActiveChannel
 {
     bool enabled;
     uint8_t prn;
+    uint32_t assign_seq;
     channel_tracker_t tracker;
     int pipeline_flush_count;
     FILE *debug_log;
@@ -181,6 +182,8 @@ int main(int argc, char *argv[])
                     }
 
                     ch->prn = cmd.target_prn;
+                    ch->assign_seq++;
+                    if (ch->assign_seq == 0) ch->assign_seq = 1;
                     trk_chan_init(&ch->tracker, (float)cmd.seed_doppler_hz);
                     ch->pipeline_flush_count = 3; // Ensure 3-epoch warmup flush
 
@@ -274,11 +277,15 @@ int main(int argc, char *argv[])
             obs->epoch_idx = hw->epoch_idx;
             obs->epoch_cnt = hw->epoch_cnt;
 
+            obs->assign_seq = ch->assign_seq;
+
             if (!ch->enabled)
             {
                 obs->state = 0; // IDLE
                 obs->c_n0_db_hz = 0.0f;
+                obs->pli = 0.0f;
                 obs->doppler_hz = 0.0f;
+                obs->tracked_ms = 0;
                 continue;
             }
 
@@ -286,6 +293,8 @@ int main(int argc, char *argv[])
             if (ch->pipeline_flush_count > 0)
             {
                 obs->state = 2; // PULL_IN
+                obs->pli = 1.0f;
+                obs->tracked_ms = 0;
                 ch->pipeline_flush_count--;
                 continue;
             }
@@ -309,7 +318,9 @@ int main(int argc, char *argv[])
                     ch->zombie_count = 0;
                     obs->state = 0; // IDLE
                     obs->c_n0_db_hz = 0.0f;
+                    obs->pli = 0.0f;
                     obs->doppler_hz = 0.0f;
+                    obs->tracked_ms = 0;
                     continue;
                 }
             }
@@ -326,7 +337,9 @@ int main(int argc, char *argv[])
             hal_spc_update_nco(spc_fd, &upd);
 
             obs->c_n0_db_hz = trk_chan_get_cn0_dbhz(&ch->tracker);
+            obs->pli = trk_chan_get_pli(&ch->tracker);
             obs->doppler_hz = trk_chan_get_doppler(&ch->tracker);
+            obs->tracked_ms = trk_chan_get_tracked_ms(&ch->tracker);
             obs->state = trk_chan_is_fll(&ch->tracker) ? 3 : 4; 
             obs->carr_dphase = upd.carr_freq;
             obs->code_dphase = upd.code_freq;

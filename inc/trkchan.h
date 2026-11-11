@@ -49,6 +49,8 @@ bool trk_chan_is_fll(const channel_tracker_t *trk);
 float trk_chan_get_fll_err(const channel_tracker_t *trk);
 float trk_chan_get_pll_err(const channel_tracker_t *trk);
 float trk_chan_get_cn0_dbhz(const channel_tracker_t *trk);
+float trk_chan_get_pli(const channel_tracker_t *trk);
+uint32_t trk_chan_get_tracked_ms(const channel_tracker_t *trk);
 
 #ifdef __cplusplus
 }

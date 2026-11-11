@@ -68,11 +68,10 @@ private:
 
     std::mutex mtx_;
     uint8_t last_prn_[NUM_CHANNELS] = {0};
+    uint32_t last_assign_seq_[NUM_CHANNELS] = {0};
     float ema_doppler_[NUM_CHANNELS] = {0.0f};
     float chan_pli_[NUM_CHANNELS] = {0.0f};
     int chan_fault_count_[NUM_CHANNELS] = {0};
-    std::chrono::steady_clock::time_point narrow_start_time_[NUM_CHANNELS];
-    TrackingState prev_state_[NUM_CHANNELS];
     bool eph_logged_[NUM_CHANNELS] = {false};
     bool eviction_pending_[NUM_CHANNELS] = {false};
 

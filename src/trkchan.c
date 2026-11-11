@@ -178,3 +178,7 @@ bool trk_chan_is_fll(const channel_tracker_t *trk) { return trk->use_fll; }
 float trk_chan_get_fll_err(const channel_tracker_t *trk) { return trk->last_fll_error; }
 float trk_chan_get_pll_err(const channel_tracker_t *trk) { return trk->last_pll_error; }
 float trk_chan_get_cn0_dbhz(const channel_tracker_t *trk) { return trk->current_cn0_dbhz; }
+float trk_chan_get_pli(const channel_tracker_t *trk) { return trk->filtered_pli; }
+uint32_t trk_chan_get_tracked_ms(const channel_tracker_t *trk) {
+    return (trk->tracked_ms > 0xFFFFFFFFULL) ? 0xFFFFFFFFU : (uint32_t)trk->tracked_ms;
+}

@@ -90,7 +90,10 @@ struct ChannelObservables {
     uint8_t       epoch_cnt;
     
     float         c_n0_db_hz;
+    float         pli;
     float         doppler_hz;
+    uint32_t      tracked_ms;
+    uint32_t      assign_seq;
     uint32_t      carr_dphase;
     uint32_t      code_dphase;       
 };
