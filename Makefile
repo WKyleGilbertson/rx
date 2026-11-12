@@ -18,8 +18,7 @@ LDFLAGS   = -lrt -lncurses -lm -lpthread
 BUILD_DIR = build
 
 # Shared C library objects
-C_LIB_OBJ = $(BUILD_DIR)/osal_linux.o \
-            $(BUILD_DIR)/l1ifutil.o \
+C_LIB_OBJ = $(BUILD_DIR)/l1ifutil.o \
             $(BUILD_DIR)/g2init.o \
             $(BUILD_DIR)/l1if_hal.o
 

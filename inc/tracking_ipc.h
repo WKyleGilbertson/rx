@@ -10,6 +10,7 @@
 
 constexpr uint8_t  NUM_CHANNELS     = 8;
 constexpr uint32_t RING_BUFFER_SIZE = 1024;
+constexpr uint32_t CMD_RING_SIZE    = 32;
 
 enum class TrackingState : uint8_t {
     IDLE = 0,
@@ -26,8 +27,11 @@ enum class IpcStatus : uint8_t {
     IPC_ERROR
 };
 #else
+#include <stdatomic.h>
+
 #define NUM_CHANNELS     8
 #define RING_BUFFER_SIZE 1024
+#define CMD_RING_SIZE    32
 
 typedef enum {
     TRACKING_STATE_IDLE = 0,
@@ -49,7 +53,7 @@ typedef enum {
 #endif
 
 // ============================================================================
-// COMMON IPC COMMAND STRUCT & QUEUE HANDLE
+// COMMON IPC COMMAND STRUCT
 // ============================================================================
 
 struct ChannelControlCommand {
@@ -60,9 +64,6 @@ struct ChannelControlCommand {
     double   seed_code_phase_chips;
     bool     force_reacquire;
 };
-
-// Opaque handle for the underlying OS-specific message queue (declared early for C & C++)
-typedef struct ipc_queue_t ipc_queue_t;
 
 // ============================================================================
 // 1. FAST PATH: Lockless Telemetry (Tracking Daemon -> Nav Shell)
@@ -116,6 +117,11 @@ class SpscRingBuffer {
 public:
     SpscRingBuffer() : head_(0), tail_(0) {}
 
+    void init() {
+        head_.store(0, std::memory_order_relaxed);
+        tail_.store(0, std::memory_order_relaxed);
+    }
+
     bool push(const T& item) {
         const size_t current_head = head_.load(std::memory_order_relaxed);
         if ((current_head - tail_.load(std::memory_order_acquire)) == Capacity) {
@@ -141,21 +147,92 @@ private:
     alignas(64) std::atomic<size_t> head_;
     alignas(64) std::atomic<size_t> tail_;
 };
-#endif
 
-// ============================================================================
-// 2. SLOW PATH: OSAL Command Queue (Nav Shell -> Tracking Daemon)
-// ============================================================================
+using c_spsc_ring_buffer_t = SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>;
+using c_spsc_cmd_ring_t    = SpscRingBuffer<ChannelControlCommand, CMD_RING_SIZE>;
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#else
+// Pure C11 Lockless SPSC Telemetry & Command Rings (100% OS-Agnostic)
+typedef struct {
+    struct TrackingEpochSnapshot buffer[RING_BUFFER_SIZE];
+    _Alignas(64) _Atomic size_t head;
+    _Alignas(64) _Atomic size_t tail;
+} c_spsc_ring_buffer_t;
 
-ipc_queue_t* ipc_queue_create(size_t item_size, size_t max_items);
-IpcStatus    ipc_queue_send(ipc_queue_t *q, const void *msg, uint32_t timeout_ms);
-IpcStatus    ipc_queue_recv(ipc_queue_t *q, void *msg, uint32_t timeout_ms);
-void         ipc_queue_destroy(ipc_queue_t *q);
+typedef struct {
+    struct ChannelControlCommand buffer[CMD_RING_SIZE];
+    _Alignas(64) _Atomic size_t head;
+    _Alignas(64) _Atomic size_t tail;
+} c_spsc_cmd_ring_t;
 
-#ifdef __cplusplus
+static inline bool c_spsc_push(c_spsc_ring_buffer_t *rb, const struct TrackingEpochSnapshot *item) {
+    size_t current_head = atomic_load_explicit(&rb->head, memory_order_relaxed);
+    size_t current_tail = atomic_load_explicit(&rb->tail, memory_order_acquire);
+    if ((current_head - current_tail) == RING_BUFFER_SIZE) {
+        return false;
+    }
+    rb->buffer[current_head & (RING_BUFFER_SIZE - 1)] = *item;
+    atomic_store_explicit(&rb->head, current_head + 1, memory_order_release);
+    return true;
+}
+
+static inline bool c_spsc_cmd_push(c_spsc_cmd_ring_t *rb, const struct ChannelControlCommand *cmd) {
+    size_t current_head = atomic_load_explicit(&rb->head, memory_order_relaxed);
+    size_t current_tail = atomic_load_explicit(&rb->tail, memory_order_acquire);
+    if ((current_head - current_tail) == CMD_RING_SIZE) {
+        return false;
+    }
+    rb->buffer[current_head & (CMD_RING_SIZE - 1)] = *cmd;
+    atomic_store_explicit(&rb->head, current_head + 1, memory_order_release);
+    return true;
+}
+
+static inline bool c_spsc_cmd_pop(c_spsc_cmd_ring_t *rb, struct ChannelControlCommand *cmd) {
+    size_t current_tail = atomic_load_explicit(&rb->tail, memory_order_relaxed);
+    size_t current_head = atomic_load_explicit(&rb->head, memory_order_acquire);
+    if (current_tail == current_head) {
+        return false;
+    }
+    *cmd = rb->buffer[current_tail & (CMD_RING_SIZE - 1)];
+    atomic_store_explicit(&rb->tail, current_tail + 1, memory_order_release);
+    return true;
 }
 #endif
+
+// ============================================================================
+// 2. UNIFIED SHARED MEMORY BLOCK (Telemetry + Command Rings in 1 SHM Segment)
+// ============================================================================
+
+typedef struct {
+    c_spsc_ring_buffer_t telemetry;
+    c_spsc_cmd_ring_t    cmd_ring;
+} l1if_shm_block_t;
+
+// Alias ipc_queue_t to c_spsc_cmd_ring_t so existing C/C++ callers work unchanged
+typedef c_spsc_cmd_ring_t ipc_queue_t;
+
+static inline IpcStatus ipc_queue_send(ipc_queue_t *q, const void *msg, uint32_t timeout_ms) {
+    (void)timeout_ms;
+#ifdef __cplusplus
+    if (!q || !msg) return IpcStatus::IPC_ERROR;
+    return q->push(*static_cast<const ChannelControlCommand*>(msg))
+               ? IpcStatus::IPC_OK : IpcStatus::IPC_TIMEOUT;
+#else
+    if (!q || !msg) return IPC_ERROR;
+    return c_spsc_cmd_push(q, (const struct ChannelControlCommand *)msg)
+               ? IPC_OK : IPC_TIMEOUT;
+#endif
+}
+
+static inline IpcStatus ipc_queue_recv(ipc_queue_t *q, void *msg, uint32_t timeout_ms) {
+    (void)timeout_ms;
+#ifdef __cplusplus
+    if (!q || !msg) return IpcStatus::IPC_ERROR;
+    return q->pop(*static_cast<ChannelControlCommand*>(msg))
+               ? IpcStatus::IPC_OK : IpcStatus::IPC_TIMEOUT;
+#else
+    if (!q || !msg) return IPC_ERROR;
+    return c_spsc_cmd_pop(q, (struct ChannelControlCommand *)msg)
+               ? IPC_OK : IPC_TIMEOUT;
+#endif
+}

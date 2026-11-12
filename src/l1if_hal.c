@@ -102,6 +102,34 @@ void hal_pps_init(hal_pps_discipliner_t *ctx) {
     ctx->pps_frac_accum = 0.0;
 }
 
+bool l1if_hal_rtc_set_utc(time_t utc_sec) {
+    struct tm tm_utc;
+    memset(&tm_utc, 0, sizeof(tm_utc));
+    gmtime_r(&utc_sec, &tm_utc);
+
+    char rtc_dev[32] = "/dev/rtc1";
+    for (int i = 0; i < 4; ++i) {
+        char name_path[64];
+        snprintf(name_path, sizeof(name_path), "/sys/class/rtc/rtc%d/device/name", i);
+        FILE *fp = fopen(name_path, "r");
+        if (fp) {
+            char name[32] = {0};
+            if (fgets(name, sizeof(name), fp) && strstr(name, "max31343") != NULL) {
+                snprintf(rtc_dev, sizeof(rtc_dev), "/dev/rtc%d", i);
+                fclose(fp);
+                break;
+            }
+            fclose(fp);
+        }
+    }
+
+    int rtc_fd = open(rtc_dev, O_WRONLY);
+    if (rtc_fd < 0) return false;
+    int ret = ioctl(rtc_fd, RTC_SET_TIME, &tm_utc);
+    close(rtc_fd);
+    return (ret == 0);
+}
+
 static uint32_t clamp_u32(uint32_t val, uint32_t lo, uint32_t hi) {
     if (val < lo) return lo;
     if (val > hi) return hi;
@@ -166,15 +194,7 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
         ts_set.tv_sec  = (time_t)floor(now_unix_sec);
         ts_set.tv_nsec = (long)((now_unix_sec - (double)ts_set.tv_sec) * 1e9);
         if (clock_settime(CLOCK_REALTIME, &ts_set) == 0) {
-            time_t rtc_t = ts_set.tv_sec;
-            struct tm tm_utc;
-            memset(&tm_utc, 0, sizeof(tm_utc));
-            gmtime_r(&rtc_t, &tm_utc);
-            int rtc_fd = open("/dev/rtc1", O_WRONLY);
-            if (rtc_fd >= 0) {
-                ioctl(rtc_fd, RTC_SET_TIME, &tm_utc);
-                close(rtc_fd);
-            }
+            l1if_hal_rtc_set_utc(ts_set.tv_sec);
             ctx->pps_jammed = false; // Re-verify PPS jam alignment on next epoch
             if (out_step_err_sec) *out_step_err_sec = time_err_sec;
             return true;

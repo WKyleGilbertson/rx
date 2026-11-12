@@ -74,13 +74,16 @@ int main(int argc, char *argv[])
         std::cerr << "[-] Failed to open /dev/shm/l1if_telemetry. Is l1iftrkd running?\n";
         return 1;
     }
-    auto *ring_buffer = (SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE> *)
-        mmap(0, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>),
+    auto *shm_block = (l1if_shm_block_t *)
+        mmap(0, sizeof(l1if_shm_block_t),
              PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
-
-    ipc_queue_t *cmd_queue = ipc_queue_create(sizeof(ChannelControlCommand), 10);
-    if (!cmd_queue)
+    if (shm_block == MAP_FAILED)
+    {
+        std::cerr << "[-] Failed to mmap /dev/shm/l1if_telemetry\n";
         return 1;
+    }
+    auto *ring_buffer      = &shm_block->telemetry;
+    ipc_queue_t *cmd_queue = &shm_block->cmd_ring;
 
     NcursesDisplay display;
     if (!display.init())
@@ -462,8 +465,7 @@ int main(int argc, char *argv[])
     }
 
     display.shutdown();
-    ipc_queue_destroy(cmd_queue);
-    munmap(ring_buffer, sizeof(SpscRingBuffer<TrackingEpochSnapshot, RING_BUFFER_SIZE>));
+    munmap(shm_block, sizeof(l1if_shm_block_t));
     close(shm_fd);
     hal_spc_close(spc_fd);
 

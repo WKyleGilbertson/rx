@@ -13,7 +13,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sched.h>
-#include <mqueue.h>
 #include <errno.h>
 
 #include "tracking_ipc.h"
@@ -54,26 +53,7 @@ struct ActiveChannel
     uint16_t zombie_count;
 };
 
-// Exact C mirror of the C++ SpscRingBuffer layout
-typedef struct
-{
-    struct TrackingEpochSnapshot buffer[RING_BUFFER_SIZE];
-    _Alignas(64) _Atomic size_t head;
-    _Alignas(64) _Atomic size_t tail;
-} c_spsc_ring_buffer_t;
-
-static bool c_spsc_push(c_spsc_ring_buffer_t *rb, const struct TrackingEpochSnapshot *item)
-{
-    size_t current_head = atomic_load_explicit(&rb->head, memory_order_relaxed);
-    size_t current_tail = atomic_load_explicit(&rb->tail, memory_order_acquire);
-    if ((current_head - current_tail) == RING_BUFFER_SIZE)
-    {
-        return false; // Full
-    }
-    rb->buffer[current_head & (RING_BUFFER_SIZE - 1)] = *item;
-    atomic_store_explicit(&rb->head, current_head + 1, memory_order_release);
-    return true;
-}
+// Lockless SPSC Telemetry & Command rings provided by tracking_ipc.h
 
 static void init_daemon_runtime(void)
 {
@@ -108,30 +88,33 @@ int main(int argc, char *argv[])
     signal(SIGUSR1, sigusr1_handler);
 
     shm_unlink("/l1if_telemetry");
-    mq_unlink("/l1if_cmd_queue");
 
-    // 1. Initialize Fast Path: Lockless Shared Memory Ring Buffer in pure C
+    // 1. Initialize Unified Lockless Shared Memory Block (Telemetry + Command Rings)
     int shm_fd = shm_open("/l1if_telemetry", O_CREAT | O_RDWR, 0666);
     if (shm_fd < 0)
     {
         perror("[-] Failed to open shared memory");
         return 1;
     }
-    if (ftruncate(shm_fd, sizeof(c_spsc_ring_buffer_t)) < 0)
+    if (ftruncate(shm_fd, sizeof(l1if_shm_block_t)) < 0)
     {
         perror("[-] Failed to size shared memory");
         return 1;
     }
 
-    c_spsc_ring_buffer_t *ring_buffer = (c_spsc_ring_buffer_t *)mmap(
-        NULL, sizeof(c_spsc_ring_buffer_t), PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
+    l1if_shm_block_t *shm_block = (l1if_shm_block_t *)mmap(
+        NULL, sizeof(l1if_shm_block_t), PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd, 0);
+    if (shm_block == MAP_FAILED)
+    {
+        perror("[-] Failed to mmap shared memory");
+        return 1;
+    }
+    c_spsc_ring_buffer_t *ring_buffer = &shm_block->telemetry;
+    ipc_queue_t *cmd_queue            = &shm_block->cmd_ring;
     atomic_init(&ring_buffer->head, 0);
     atomic_init(&ring_buffer->tail, 0);
-
-    // 2. Initialize Slow Path: OSAL Command Queue
-    ipc_queue_t *cmd_queue = ipc_queue_create(sizeof(struct ChannelControlCommand), 10);
-    if (!cmd_queue)
-        return 1;
+    atomic_init(&cmd_queue->head, 0);
+    atomic_init(&cmd_queue->tail, 0);
 
     // 3. Open Hardware Harvester Device via C HAL
     int spc_fd = hal_spc_open();
@@ -385,10 +368,9 @@ int main(int argc, char *argv[])
     }
 
     trkd_log("[+] Shutting down Tracking Daemon...");
-    ipc_queue_destroy(cmd_queue);
-    mq_unlink("/l1if_cmd_queue");
     hal_spc_close(spc_fd);
-    munmap(ring_buffer, sizeof(c_spsc_ring_buffer_t));
+    munmap(shm_block, sizeof(l1if_shm_block_t));
+    close(shm_fd);
     shm_unlink("/l1if_telemetry");
 
     for (int i = 0; i < NUM_CHANNELS; i++)

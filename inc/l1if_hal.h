@@ -61,6 +61,9 @@ typedef struct {
 
 void    hal_pps_init(hal_pps_discipliner_t *ctx);
 
+// Synchronizes the onboard MAX31343 I2C hardware RTC to the given UTC Unix timestamp.
+bool    l1if_hal_rtc_set_utc(time_t utc_sec);
+
 // Steers the 24-bit FPGA 1PPS generator (0x810..0x81C) and, if CLOCK_REALTIME
 // diverges by > 25 ms, steps system time & updates MAX31343 (/dev/rtc1).
 // Returns true if a system/RTC clock step was performed ( setting *out_step_err_sec ).
