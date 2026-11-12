@@ -37,6 +37,9 @@ public:
                          std::function<void(const std::string&)> ui_log_cb);
 
     // NTRIP v1 TCP Client (via l1if_hal)
+    bool load_and_connect_ntrip(const std::string& conf_path, std::string& out_status);
+    void disconnect_ntrip();
+    bool is_ntrip_connected() const { return ntrip_fd_ >= 0; }
     bool connect_ntrip(const std::string& host, int port,
                        const std::string& mountpoint,
                        const std::string& username,

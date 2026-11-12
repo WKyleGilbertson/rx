@@ -2,6 +2,8 @@
 #include <cstring>
 #include <cstdio>
 #include <ctime>
+#include <fstream>
+#include <sstream>
 
 NetworkInterface::NetworkInterface() {
     rx_buf_.reserve(4096);
@@ -151,6 +153,61 @@ std::string NetworkInterface::base64_encode(const std::string& in) {
     if (valb > -6) out.push_back(b64[((val << 8) >> (valb + 8)) & 0x3F]);
     while (out.size() % 4) out.push_back('=');
     return out;
+}
+
+void NetworkInterface::disconnect_ntrip() {
+    hal_net_close(ntrip_fd_);
+    ntrip_fd_ = -1;
+    ntrip_header_done_ = false;
+    header_buf_.clear();
+    rx_buf_.clear();
+}
+
+bool NetworkInterface::load_and_connect_ntrip(const std::string& conf_path, std::string& out_status) {
+    disconnect_ntrip();
+    std::ifstream fp(conf_path);
+    if (!fp.is_open()) {
+        out_status = "[*] NTRIP disabled (no " + conf_path + ")";
+        return false;
+    }
+
+    bool enabled = false;
+    std::string host = "rtk2go.com", mountpoint = "bldr_SparkFun1", user = "", password = "none";
+    int port = 2101;
+
+    auto trim = [](std::string s) {
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) s.erase(s.begin());
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) s.pop_back();
+        return s;
+    };
+
+    std::string line;
+    while (std::getline(fp, line)) {
+        auto hash_pos = line.find('#');
+        if (hash_pos != std::string::npos) line = line.substr(0, hash_pos);
+        auto eq_pos = line.find('=');
+        if (eq_pos == std::string::npos) continue;
+        std::string k = trim(line.substr(0, eq_pos));
+        std::string v = trim(line.substr(eq_pos + 1));
+        if (k == "enabled")         enabled = (v == "true" || v == "1" || v == "yes");
+        else if (k == "host")       host = v;
+        else if (k == "port")       port = std::atoi(v.c_str());
+        else if (k == "mountpoint") mountpoint = v;
+        else if (k == "user")       user = v;
+        else if (k == "password")   password = v;
+    }
+
+    if (!enabled) {
+        out_status = "[*] RTK/NTRIP Partition: DISABLED in " + conf_path + " (Pure DO-229E Mode)";
+        return false;
+    }
+
+    if (connect_ntrip(host, port, mountpoint, user, password)) {
+        out_status = "[+] RTK/NTRIP Partition connected: " + host + ":" + std::to_string(port) + "/" + mountpoint;
+        return true;
+    }
+    out_status = "[-] RTK/NTRIP connection failed: " + host + "/" + mountpoint;
+    return false;
 }
 
 bool NetworkInterface::connect_ntrip(const std::string& host, int port,

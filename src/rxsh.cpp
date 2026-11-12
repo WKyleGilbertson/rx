@@ -156,14 +156,12 @@ int main(int argc, char *argv[])
     {
         push_log("[-] UDP Broadcaster failed to initialize");
     }
-    // RTK NTRIP Server Connect
-    if (net_if.connect_ntrip("ntrip.rtkdirect.com", 2101, "VLC4WE", "9C7XIQ", "PCG7JW"))
+    // Optional RTK/NTRIP Partition (Loaded from ntrip.conf, disabled by default for DO-229E)
     {
-        push_log("[+] Connected to RTK Direct / VLC4WE");
-    }
-    else
-    {
-        push_log("[-] RTK Direct connection failed");
+        std::string ntrip_status;
+        net_if.load_and_connect_ntrip("ntrip.conf", ntrip_status);
+        push_log(ntrip_status);
+        write_debug_log(ntrip_status);
     }
 
     while (g_running)

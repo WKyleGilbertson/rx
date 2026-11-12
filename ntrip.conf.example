@@ -1,0 +1,8 @@
+# L1IFCape Optional NTRIP / RTK Partition Configuration
+# Kept strictly separate from DO-229E primary navigation solution.
+enabled    = false
+host       = rtk2go.com
+port       = 2101
+mountpoint = bldr_SparkFun1
+user       = wkyleg@gmail.com
+password   = none
