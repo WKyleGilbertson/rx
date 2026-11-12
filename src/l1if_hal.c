@@ -154,7 +154,8 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
     }
 
     uint32_t full_week = (gps_week_mod1024 < 1024) ? (gps_week_mod1024 + 2048) : gps_week_mod1024;
-    double exact_gps_tow  = rx_tow_sec - (clock_bias_m / C_MPS_HAL);
+    (void)clock_bias_m;
+    double exact_gps_tow  = rx_tow_sec;
     double exact_unix_sec = 315964800.0 + (double)full_week * 604800.0 + exact_gps_tow - (double)leap_secs;
 
     struct timespec ts_now;
@@ -193,8 +194,11 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
         struct timespec ts_set;
         ts_set.tv_sec  = (time_t)floor(now_unix_sec);
         ts_set.tv_nsec = (long)((now_unix_sec - (double)ts_set.tv_sec) * 1e9);
-        if (clock_settime(CLOCK_REALTIME, &ts_set) == 0) {
-            l1if_hal_rtc_set_utc(ts_set.tv_sec);
+        spc_sys_time_t k_ts = { (int64_t)ts_set.tv_sec, (int64_t)ts_set.tv_nsec };
+        bool sys_ok = (spc_fd >= 0 && ioctl(spc_fd, SPC_IOC_SET_SYS_TIME, &k_ts) == 0) ||
+                      (clock_settime(CLOCK_REALTIME, &ts_set) == 0);
+        bool rtc_ok = l1if_hal_rtc_set_utc(ts_set.tv_sec);
+        if (sys_ok || rtc_ok) {
             ctx->pps_jammed = false; // Re-verify PPS jam alignment on next epoch
             if (out_step_err_sec) *out_step_err_sec = time_err_sec;
             return true;

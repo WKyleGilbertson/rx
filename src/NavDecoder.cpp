@@ -325,6 +325,7 @@ void NavDecoder::decode_subframe(int subframeID) {
             utc.dn     = _subframeWords[8] & 0xFFU;
             utc.dt_lsf = (int8_t)extend_sign((_subframeWords[9] >> 16) & 0xFFU, 8);
             utc.isValid = true;
+            ConstellationManager::getInstance().commitUtc(utc);
             // ---------------------------------------------------------------
             
             // Queue Subframe 4, Page 18 to be written to EEPROM

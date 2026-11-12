@@ -57,11 +57,14 @@ public:
     }
 
     static std::string format_rtc_hms() {
-        std::time_t now = std::time(nullptr);
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
         struct tm utc_tm;
-        gmtime_r(&now, &utc_tm);
+        gmtime_r(&ts.tv_sec, &utc_tm);
+        int ms = (int)(ts.tv_nsec / 1000000L);
         char buf[32];
-        std::snprintf(buf, sizeof(buf), "%02d:%02d:%02dZ", utc_tm.tm_hour, utc_tm.tm_min, utc_tm.tm_sec);
+        std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d.%03dZ",
+                      utc_tm.tm_hour, utc_tm.tm_min, utc_tm.tm_sec, ms);
         return std::string(buf);
     }
 
@@ -95,7 +98,7 @@ public:
         const char* search_str = is_scanning ? "SCANNING SKY..." :
                                  (paradigm == SearchParadigm::ALMANAC_TARGETED ? "ALMANAC TARGET" : "OPEN-SKY (5m)");
 
-        mvprintw(2, 2, "Mode: %-10s | Search: %-15s | UTC: ", mode_str, search_str);
+        mvprintw(2, 2, "Mode: %-10s | Search: %-15s | TOF: ", mode_str, search_str);
 
         if (is_current_fix && gps_week > 0) {
             std::string iso_time = SystemUtils::gps_to_iso8601_ms(gps_week, pvt.rx_tow_sec);

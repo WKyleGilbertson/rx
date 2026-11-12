@@ -249,6 +249,18 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             VelocitySolver::update_enu_velocity(sol);
         }
         g_last_clk_bias_m = sol.clock_bias_m;
+
+        // Compute exact bias-corrected Time of Fix (TOF) and 200ms grid offset
+        double true_rx_gps = prep.t_rx_nom - (sol.clock_bias_m / C_MPS);
+        if (true_rx_gps >= 604800.0) true_rx_gps -= 604800.0;
+        if (true_rx_gps < 0.0)       true_rx_gps += 604800.0;
+
+        double t_rx_grid = std::round(true_rx_gps * 5.0) * 0.200;
+        sol.latch_offset_ms = wrap_week_crossover(t_rx_grid - true_rx_gps) * 1000.0;
+        if (t_rx_grid >= 604800.0) t_rx_grid -= 604800.0;
+        if (t_rx_grid < 0.0)       t_rx_grid += 604800.0;
+
+        sol.rx_tow_sec = (std::fabs(sol.latch_offset_ms) < 1.5) ? t_rx_grid : true_rx_gps;
     }
 
     return sol;

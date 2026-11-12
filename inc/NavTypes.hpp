@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <ctime>
 #include <cmath>
+#include "ConstellationManager.hpp"
 
 struct SeedTarget {
     uint8_t prn;
@@ -70,16 +71,23 @@ public:
         if (full_week < 1024) full_week += 2048;
 
         const int64_t GPS_EPOCH_UNIX = 315964800LL;
-        const int64_t LEAP_SECONDS   = 18LL;
+        int64_t leap_seconds = 18LL;
+        double utc_bias_sec  = 0.0;
+        auto utc_p = ConstellationManager::getInstance().getUtc();
+        if (utc_p.isValid && utc_p.dt_ls > 0) {
+            leap_seconds = (int64_t)utc_p.dt_ls;
+            utc_bias_sec = utc_p.A0;
+        }
 
-        double int_sec_d = std::floor(tow_sec);
-        int ms = (int)std::round((tow_sec - int_sec_d) * 1000.0);
+        double corr_tow = tow_sec - utc_bias_sec;
+        double int_sec_d = std::floor(corr_tow);
+        int ms = (int)std::round((corr_tow - int_sec_d) * 1000.0);
         if (ms >= 1000) {
             ms -= 1000;
             int_sec_d += 1.0;
         }
 
-        time_t utc_sec = (time_t)(GPS_EPOCH_UNIX + ((int64_t)full_week * 604800LL) + (int64_t)int_sec_d - LEAP_SECONDS);
+        time_t utc_sec = (time_t)(GPS_EPOCH_UNIX + ((int64_t)full_week * 604800LL) + (int64_t)int_sec_d - leap_seconds);
         struct tm tm_utc;
         gmtime_r(&utc_sec, &tm_utc);
 
