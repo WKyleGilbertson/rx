@@ -9,7 +9,7 @@
 #define MINOR_VERSION 2
 #endif
 #ifndef PATCH_VERSION
-#define PATCH_VERSION 0
+#define PATCH_VERSION 1
 #endif
 #ifndef CURRENT_HASH
 #define CURRENT_HASH "unknown"
