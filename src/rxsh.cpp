@@ -146,7 +146,11 @@ int main(int argc, char *argv[])
     NetworkInterface net_if;
     if (net_if.init_udp_broadcast(16368))
     {
-        push_log("[+] UDP Broadcaster initialized on port 16368");
+        push_log("[+] UDP Broadcaster initialized (PVT:16368 | Raw1kHz:16369)");
+    }
+    if (net_if.init_c2_listener(16367))
+    {
+        push_log("[+] UDP C2 Command Listener active on port 16367");
     }
     else
     {
@@ -197,9 +201,29 @@ int main(int argc, char *argv[])
         uint64_t latched_epoch_ms = 0;
         std::vector<SatObservation> pvt_obs;
 
+        net_if.poll_c2_commands(
+            spc_fd, cmd_queue,
+            [&](const std::string &cmd) {
+                if (cmd == "SCAN") {
+                    search_mgr.trigger_open_sky_scan(push_log_func, write_debug_func);
+                } else if (cmd == "DUMP") {
+                    int ret = std::system("killall -USR1 l1iftrkd 2>/dev/null");
+                    (void)ret;
+                    push_log("[C2] Triggered 1000-epoch CSV dump");
+                } else if (cmd == "RAW ON") {
+                    net_if.set_raw_stream_enabled(true);
+                    push_log("[C2] 1 kHz Raw Stream ENABLED on UDP 16369");
+                } else if (cmd == "RAW OFF") {
+                    net_if.set_raw_stream_enabled(false);
+                    push_log("[C2] 1 kHz Raw Stream DISABLED");
+                }
+            },
+            push_log_func);
+
         while (ring_buffer->pop(snap))
         {
             got_data = true;
+            net_if.broadcast_raw_snapshot(snap);
             chan_mgr.process_1ms_epoch(snap, write_debug_func);
 
             // Gate measurement harvest on the exact 200 ms (5 Hz) hardware boundary
@@ -438,6 +462,11 @@ int main(int argc, char *argv[])
         {
             search_mgr.cycle_search_ms();
             push_log("[*] Search Integration Window set to " + std::to_string(search_mgr.get_search_ms()) + " ms");
+        }
+        else if (key == 'r' || key == 'R')
+        {
+            bool en = net_if.toggle_raw_stream();
+            push_log(std::string("[*] 1 kHz RFE_Header_t Raw Stream (UDP 16369): ") + (en ? "ENABLED" : "DISABLED"));
         }
         else if (key == '7')
         {

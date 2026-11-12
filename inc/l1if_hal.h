@@ -123,6 +123,25 @@ void hal_fft_unlock(hal_fft_dev_t *dev);
 // and reads out 16,384 packed (Im<<16 | Re) frequency bins.
 void hal_fft_execute_16k(hal_fft_dev_t *dev, const uint32_t *in_packed, uint32_t *out_packed);
 
+// =============================================================================
+// 6. Networking & Hardware Serial ID HAL (UDP Broadcast, C2 Listener, TCP NTRIP)
+// =============================================================================
+#define HAL_EEPROM_I2C_ADDR_SN 0x58
+#define HAL_EEPROM_SN_OFFSET   0x0800
+#define HAL_EEPROM_SN_LEN      16
+
+// Reads the 16-byte hardware serial number from 24CS256 (0x58 @ 0x0800) into out_sn16.
+bool    hal_eeprom_read_serial(char out_sn16[16]);
+
+int     hal_net_udp_open_broadcast(void);
+int     hal_net_udp_open_listener(uint16_t port);
+ssize_t hal_net_udp_broadcast(int fd, uint16_t port, const void *buf, size_t len);
+ssize_t hal_net_udp_recv(int fd, void *buf, size_t max_len);
+int     hal_net_tcp_connect(const char *host, uint16_t port, int timeout_sec);
+ssize_t hal_net_tcp_send(int fd, const void *buf, size_t len);
+ssize_t hal_net_tcp_recv(int fd, void *buf, size_t max_len);
+void    hal_net_close(int fd);
+
 #ifdef __cplusplus
 }
 #endif

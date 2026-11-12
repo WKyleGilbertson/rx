@@ -1,42 +1,37 @@
 #include "NetworkInterface.hpp"
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <unistd.h>
-#include <fcntl.h>
 #include <cstring>
 #include <cstdio>
+#include <ctime>
 
 NetworkInterface::NetworkInterface() {
-    memset(&broadcast_addr_, 0, sizeof(broadcast_addr_));
     rx_buf_.reserve(4096);
+    if (!hal_eeprom_read_serial(dev_tag_)) {
+        std::snprintf(dev_tag_, sizeof(dev_tag_), "L1IF-BEAGLEV-01");
+    }
 }
 
 NetworkInterface::~NetworkInterface() {
-    if (udp_fd_ >= 0) close(udp_fd_);
-    if (ntrip_fd_ >= 0) close(ntrip_fd_);
+    hal_net_close(udp_fd_);
+    hal_net_close(c2_fd_);
+    hal_net_close(ntrip_fd_);
 }
 
 bool NetworkInterface::init_udp_broadcast(int port) {
-    udp_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
-    if (udp_fd_ < 0) return false;
+    pvt_port_ = (uint16_t)port;
+    udp_fd_   = hal_net_udp_open_broadcast();
+    return (udp_fd_ >= 0);
+}
 
-    int broadcast_enable = 1;
-    setsockopt(udp_fd_, SOL_SOCKET, SO_BROADCAST, &broadcast_enable, sizeof(broadcast_enable));
-
-    int flags = fcntl(udp_fd_, F_GETFL, 0);
-    fcntl(udp_fd_, F_SETFL, flags | O_NONBLOCK);
-
-    broadcast_addr_.sin_family = AF_INET;
-    broadcast_addr_.sin_port = htons(port);
-    broadcast_addr_.sin_addr.s_addr = inet_addr("255.255.255.255");
-    return true;
+bool NetworkInterface::init_c2_listener(uint16_t port) {
+    c2_fd_ = hal_net_udp_open_listener(port);
+    return (c2_fd_ >= 0);
 }
 
 void NetworkInterface::broadcast_pvt(const PvtSolution& pvt, int latest_gps_week) {
     if (udp_fd_ < 0 || !pvt.valid) return;
 
     char buf[512];
-    int len = snprintf(buf, sizeof(buf),
+    int len = std::snprintf(buf, sizeof(buf),
         "{\"week\":%d,\"tow\":%.3f,\"lat\":%.7f,\"lon\":%.7f,\"alt\":%.2f,"
         "\"vn\":%.3f,\"ve\":%.3f,\"vu\":%.3f,\"clk_bias\":%.3f,\"drift_ppb\":%.1f,"
         "\"sats\":%d,\"rtcm_pkts\":%u,\"last_rtcm\":%u}",
@@ -45,7 +40,100 @@ void NetworkInterface::broadcast_pvt(const PvtSolution& pvt, int latest_gps_week
         pvt.clock_bias_m, pvt.clock_drift_ppb, pvt.num_sats,
         rtcm_frames_ok_, last_rtcm_type_);
 
-    sendto(udp_fd_, buf, len, 0, (struct sockaddr*)&broadcast_addr_, sizeof(broadcast_addr_));
+    if (len > 0) {
+        hal_net_udp_broadcast(udp_fd_, pvt_port_, buf, (size_t)len);
+        pvt_seq_num_++;
+    }
+}
+
+void NetworkInterface::broadcast_raw_snapshot(const TrackingEpochSnapshot& snap) {
+    if (udp_fd_ < 0 || !raw_stream_enabled_) return;
+
+    struct {
+        RFE_Header_t hdr;
+        TrackingEpochSnapshot payload;
+    } __attribute__((packed)) pkt;
+
+    pkt.hdr.pkt_type    = PKT_TYPE_TRK_SNAP;
+    pkt.hdr.fs_rate     = (uint32_t)L1IF_SCLK_HZ;
+    pkt.hdr.unix_time   = (uint32_t)std::time(nullptr);
+    pkt.hdr.sample_tick = (uint32_t)((snap.epoch_counter_ms % 1000ULL) * (uint64_t)L1IF_SAMPLES_PER_MS);
+    pkt.hdr.seq_num     = raw_seq_num_++;
+    std::memcpy(pkt.hdr.dev_tag, dev_tag_, 16);
+    pkt.hdr.payload_len = (uint16_t)sizeof(TrackingEpochSnapshot);
+    pkt.payload         = snap;
+
+    hal_net_udp_broadcast(udp_fd_, PORT_RAW_SNAP, &pkt, sizeof(pkt));
+}
+
+int NetworkInterface::poll_c2_commands(int spc_fd,
+                                       ipc_queue_t* cmd_queue,
+                                       std::function<void(const std::string&)> ascii_cmd_cb,
+                                       std::function<void(const std::string&)> ui_log_cb)
+{
+    if (c2_fd_ < 0) return 0;
+
+    int processed = 0;
+    uint8_t buf[1024];
+    ssize_t n = 0;
+
+    while ((n = hal_net_udp_recv(c2_fd_, buf, sizeof(buf) - 1)) > 0) {
+        // Check if packet carries a 35-byte RFE_Header_t prefix (0x20, 0x21, 0x22)
+        if ((size_t)n >= sizeof(RFE_Header_t)) {
+            RFE_Header_t hdr;
+            std::memcpy(&hdr, buf, sizeof(RFE_Header_t));
+            const uint8_t* payload = buf + sizeof(RFE_Header_t);
+            size_t rem_bytes = (size_t)n - sizeof(RFE_Header_t);
+
+            if (hdr.pkt_type == PKT_TYPE_CMD_CH_CTRL &&
+                hdr.payload_len == sizeof(ChannelControlCommand) &&
+                rem_bytes >= sizeof(ChannelControlCommand))
+            {
+                ChannelControlCommand cmd;
+                std::memcpy(&cmd, payload, sizeof(ChannelControlCommand));
+                if (cmd_queue) {
+                    ipc_queue_send(cmd_queue, &cmd, 0);
+                }
+                if (ui_log_cb) {
+                    ui_log_cb("[C2] Remote CH_CTRL -> CH " + std::to_string(cmd.channel_idx) +
+                              " PRN " + std::to_string(cmd.target_prn) +
+                              (cmd.enable ? " EN" : " DIS"));
+                }
+                processed++;
+                continue;
+            }
+            else if (hdr.pkt_type == PKT_TYPE_CMD_NCO_UPD &&
+                     hdr.payload_len == sizeof(channel_nco_update_t) &&
+                     rem_bytes >= sizeof(channel_nco_update_t))
+            {
+                channel_nco_update_t upd;
+                std::memcpy(&upd, payload, sizeof(channel_nco_update_t));
+                if (spc_fd >= 0) {
+                    hal_spc_update_nco(spc_fd, &upd);
+                }
+                processed++;
+                continue;
+            }
+            else if (hdr.pkt_type == PKT_TYPE_CMD_ASCII && rem_bytes > 0) {
+                std::string s((const char*)payload, std::min(rem_bytes, (size_t)hdr.payload_len));
+                if (ascii_cmd_cb) ascii_cmd_cb(s);
+                processed++;
+                continue;
+            }
+        }
+
+        // Fallback: Plain ASCII command datagram (e.g. via `nc -u <ip> 16367`)
+        buf[n] = '\0';
+        std::string cmd_str((const char*)buf);
+        while (!cmd_str.empty() && (cmd_str.back() == '\r' || cmd_str.back() == '\n' || cmd_str.back() == ' ')) {
+            cmd_str.pop_back();
+        }
+        if (!cmd_str.empty() && ascii_cmd_cb) {
+            ascii_cmd_cb(cmd_str);
+            processed++;
+        }
+    }
+    return processed;
 }
 
 std::string NetworkInterface::base64_encode(const std::string& in) {
@@ -69,54 +157,27 @@ bool NetworkInterface::connect_ntrip(const std::string& host, int port,
                                      const std::string& mountpoint,
                                      const std::string& username,
                                      const std::string& password) {
-    if (ntrip_fd_ >= 0) {
-        close(ntrip_fd_);
-        ntrip_fd_ = -1;
-    }
+    hal_net_close(ntrip_fd_);
+    ntrip_fd_ = -1;
     ntrip_header_done_ = false;
     header_buf_.clear();
     rx_buf_.clear();
 
-    struct hostent* he = gethostbyname(host.c_str());
-    if (!he) {
-        fprintf(stderr, "[NTRIP] Failed to resolve host: %s\n", host.c_str());
-        return false;
-    }
-
-    ntrip_fd_ = socket(AF_INET, SOCK_STREAM, 0);
-    if (ntrip_fd_ < 0) return false;
-
-    struct sockaddr_in srv{};
-    srv.sin_family = AF_INET;
-    srv.sin_port = htons(port);
-    memcpy(&srv.sin_addr, he->h_addr_list[0], he->h_length);
-
-    struct timeval tv;
-    tv.tv_sec = 3;
-    tv.tv_usec = 0;
-    setsockopt(ntrip_fd_, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
-    setsockopt(ntrip_fd_, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
-
-    if (connect(ntrip_fd_, (struct sockaddr*)&srv, sizeof(srv)) < 0) {
-        fprintf(stderr, "[NTRIP] TCP connect failed to %s:%d\n", host.c_str(), port);
-        close(ntrip_fd_);
-        ntrip_fd_ = -1;
+    ntrip_fd_ = hal_net_tcp_connect(host.c_str(), (uint16_t)port, 3);
+    if (ntrip_fd_ < 0) {
+        std::fprintf(stderr, "[NTRIP] TCP connect failed to %s:%d\n", host.c_str(), port);
         return false;
     }
 
     std::string auth = base64_encode(username + ":" + password);
     char req[512];
-    int len = snprintf(req, sizeof(req),
+    int len = std::snprintf(req, sizeof(req),
         "GET /%s HTTP/1.0\r\n"
         "User-Agent: NTRIP L1IFCape/1.0\r\n"
         "Authorization: Basic %s\r\n\r\n",
         mountpoint.c_str(), auth.c_str());
 
-    send(ntrip_fd_, req, len, 0);
-
-    int flags = fcntl(ntrip_fd_, F_GETFL, 0);
-    fcntl(ntrip_fd_, F_SETFL, flags | O_NONBLOCK);
-
+    hal_net_tcp_send(ntrip_fd_, req, (size_t)len);
     return true;
 }
 
@@ -137,24 +198,22 @@ int NetworkInterface::poll_ntrip(std::vector<uint16_t>& new_msg_types) {
     if (ntrip_fd_ < 0) return 0;
 
     uint8_t tmp[1024];
-    ssize_t n = recv(ntrip_fd_, tmp, sizeof(tmp), 0);
+    ssize_t n = hal_net_tcp_recv(ntrip_fd_, tmp, sizeof(tmp));
     if (n <= 0) return 0;
 
     if (!ntrip_header_done_) {
-        header_buf_.append((const char*)tmp, n);
+        header_buf_.append((const char*)tmp, (size_t)n);
         size_t pos = header_buf_.find("\r\n\r\n");
         if (pos == std::string::npos) {
-            // If headers are getting too big and no delimiter yet, print it for debugging
             if (header_buf_.size() > 512) {
-                fprintf(stderr, "[NTRIP Header Response]: %s\n", header_buf_.c_str());
+                std::fprintf(stderr, "[NTRIP Header Response]: %s\n", header_buf_.c_str());
             }
             return 0;
         }
         ntrip_header_done_ = true;
-        
-        // Print the HTTP/ICY response line to stderr/debug log
+
         std::string first_line = header_buf_.substr(0, header_buf_.find("\r\n"));
-        fprintf(stderr, "[NTRIP Status]: %s\n", first_line.c_str());
+        std::fprintf(stderr, "[NTRIP Status]: %s\n", first_line.c_str());
 
         size_t offset = pos + 4;
         if (offset < header_buf_.size()) {
@@ -165,7 +224,6 @@ int NetworkInterface::poll_ntrip(std::vector<uint16_t>& new_msg_types) {
         rx_buf_.insert(rx_buf_.end(), tmp, tmp + n);
     }
 
-    // Parse RTCMv3 frames: [0xD3] [6-bit res + 10-bit len] [payload...] [24-bit CRC24Q]
     size_t i = 0;
     while (i + 6 <= rx_buf_.size()) {
         if (rx_buf_[i] != 0xD3) {
@@ -174,7 +232,7 @@ int NetworkInterface::poll_ntrip(std::vector<uint16_t>& new_msg_types) {
         }
         uint16_t payload_len = ((rx_buf_[i + 1] & 0x03) << 8) | rx_buf_[i + 2];
         size_t total_len = 3 + payload_len + 3;
-        if (i + total_len > rx_buf_.size()) break; // Wait for remaining bytes
+        if (i + total_len > rx_buf_.size()) break;
 
         uint32_t calc_crc = crc24q(&rx_buf_[i], 3 + payload_len);
         uint32_t rx_crc   = ((uint32_t)rx_buf_[i + 3 + payload_len] << 16) |
@@ -188,7 +246,7 @@ int NetworkInterface::poll_ntrip(std::vector<uint16_t>& new_msg_types) {
             new_msg_types.push_back(msg_type);
             i += total_len;
         } else {
-            i++; // False 0xD3 sync byte, step forward
+            i++;
         }
     }
 
