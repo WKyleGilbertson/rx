@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 import re
 import sys
+from datetime import datetime, timezone
 import numpy as np
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 
 def parse_log(filename="nav_debug.log"):
-    # Matches the updated log format:
-    # PVT 3D FIX (6 SVs [1 WAAS], PDOP 2.45) [2026-10-28T11:00:00.123Z]: Lat ..., Lon ..., Alt ... m | Spd: ... m/s, Hdg: ...°, VUp: ... m/s | ClkBias: ... ms | Drift: ... ppb
+    # Matches:
+    # PVT 3D FIX (6 SVs [1 WAAS], PDOP 2.45) [2026-11-12T16:19:07.353Z]: Lat ..., Lon ..., Alt ... m | Spd: ... m/s, Hdg: ...°, VUp: ... m/s | ClkBias: ... ms | Drift: ... ppb
     pvt_pattern = re.compile(
         r"PVT 3D FIX \((\d+) SVs(?: \[(\d+) WAAS\])?, PDOP ([\d\.]+)\) \[(.*?)\]: "
         r"Lat ([-+]?[\d\.]+), Lon ([-+]?[\d\.]+), Alt ([-+]?[\d\.]+) m \| "
@@ -15,6 +17,7 @@ def parse_log(filename="nav_debug.log"):
     )
 
     epochs = []
+    times = []
     timestamps = []
     lats = []
     lons = []
@@ -35,7 +38,7 @@ def parse_log(filename="nav_debug.log"):
                 sv_count = int(match.group(1))
                 waas_count = int(match.group(2)) if match.group(2) is not None else 0
                 pdop = float(match.group(3))
-                timestamp = match.group(4)
+                ts_str = match.group(4)
                 lat = float(match.group(5))
                 lon = float(match.group(6))
                 alt = float(match.group(7))
@@ -44,8 +47,11 @@ def parse_log(filename="nav_debug.log"):
                 vup = float(match.group(10))
                 clk = float(match.group(11))
 
+                dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+
                 epochs.append(epoch_idx)
-                timestamps.append(timestamp)
+                times.append(dt)
+                timestamps.append(ts_str)
                 svs.append(sv_count)
                 waas_svs.append(waas_count)
                 pdops.append(pdop)
@@ -60,6 +66,7 @@ def parse_log(filename="nav_debug.log"):
 
     return (
         np.array(epochs),
+        times,
         timestamps,
         np.array(lats),
         np.array(lons),
@@ -73,11 +80,15 @@ def parse_log(filename="nav_debug.log"):
         np.array(clk_biases),
     )
 
+def format_utc_axis(ax):
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M", tz=timezone.utc))
+    ax.set_xlabel("Time of Day (UTC)")
+
 def main():
     log_file = sys.argv[1] if len(sys.argv) > 1 else "nav_debug.log"
     print(f"[*] Parsing {log_file}...")
-    
-    epochs, timestamps, lats, lons, alts, pdops, svs, waas_svs, speeds, headings, v_ups, clk = parse_log(log_file)
+
+    epochs, times, timestamps, lats, lons, alts, pdops, svs, waas_svs, speeds, headings, v_ups, clk = parse_log(log_file)
 
     if len(lats) == 0:
         print(f"[-] No valid PVT 3D FIX solutions found in {log_file}")
@@ -101,10 +112,12 @@ def main():
     std_2d = np.sqrt(std_north**2 + std_east**2)
     std_3d = np.sqrt(std_north**2 + std_east**2 + std_alt**2)
 
+    duration_hr = (times[-1] - times[0]).total_seconds() / 3600.0
+
     print("\n" + "=" * 55)
     print("            PVT POSITION & VELOCITY SUMMARY")
     print("=" * 55)
-    print(f" Total Fix Epochs : {len(lats)}")
+    print(f" Total Fix Epochs : {len(lats)} ({duration_hr:.2f} hours)")
     print(f" Start Time       : {timestamps[0]}")
     print(f" End Time         : {timestamps[-1]}")
     print(f" Mean Latitude    : {mean_lat:.7f}°")
@@ -120,6 +133,12 @@ def main():
     print("=" * 55 + "\n")
 
     fig = plt.figure(figsize=(14, 10))
+    fig.suptitle(
+        f"GNSS/WAAS PVT Analysis — {timestamps[0]} to {timestamps[-1]} "
+        f"({len(lats):,} epochs / {duration_hr:.1f} hrs)",
+        fontsize=12,
+        fontweight="bold",
+    )
 
     # 1. Horizontal Scatter (North vs East Error)
     ax1 = fig.add_subplot(2, 2, 1)
@@ -134,12 +153,12 @@ def main():
     ax1.grid(True, linestyle=":", alpha=0.6)
     ax1.axis("equal")
 
-    # 2. Altitude Error Time Series (Restored)
+    # 2. Altitude Error Time Series
     ax2 = fig.add_subplot(2, 2, 2)
-    ax2.plot(epochs, alt_error_m, color="crimson", linewidth=1.2, label="Vertical Error")
+    ax2.plot(times, alt_error_m, color="crimson", linewidth=1.2, label="Vertical Error")
     ax2.axhline(0, color="black", linestyle="--", linewidth=0.8)
     ax2.fill_between(
-        epochs,
+        times,
         -std_alt,
         std_alt,
         color="crimson",
@@ -147,27 +166,27 @@ def main():
         label=f"±1σ ({std_alt:.1f} m)",
     )
     ax2.set_title("Vertical (Altitude) Error Time Series")
-    ax2.set_xlabel("Epoch (seconds)")
+    format_utc_axis(ax2)
     ax2.set_ylabel("Altitude Error (meters)")
     ax2.grid(True, linestyle=":", alpha=0.6)
     ax2.legend(loc="upper right")
 
     # 3. Horizontal Error Time Series (North & East)
     ax3 = fig.add_subplot(2, 2, 3)
-    ax3.plot(epochs, north_error_m, label=f"North Error (σ={std_north:.1f} m)", color="royalblue", linewidth=1.0)
-    ax3.plot(epochs, east_error_m, label=f"East Error (σ={std_east:.1f} m)", color="darkorange", linewidth=1.0)
+    ax3.plot(times, north_error_m, label=f"North Error (σ={std_north:.1f} m)", color="royalblue", linewidth=1.0)
+    ax3.plot(times, east_error_m, label=f"East Error (σ={std_east:.1f} m)", color="darkorange", linewidth=1.0)
     ax3.axhline(0, color="black", linestyle="--", linewidth=0.8)
     ax3.set_title("Horizontal Error Components Over Time")
-    ax3.set_xlabel("Epoch (seconds)")
+    format_utc_axis(ax3)
     ax3.set_ylabel("Error (meters)")
     ax3.grid(True, linestyle=":", alpha=0.6)
     ax3.legend(loc="upper right")
 
     # 4. Satellite Count & Clock Bias
     ax4 = fig.add_subplot(2, 2, 4)
-    ax4.plot(epochs, svs, color="forestgreen", label="Total SVs in Fix", linewidth=1.5)
+    ax4.plot(times, svs, color="forestgreen", label="Total SVs in Fix", linewidth=1.5)
     if np.any(waas_svs > 0):
-        ax4.plot(epochs, waas_svs, color="teal", linestyle="--", label="WAAS GEOs in Fix", linewidth=1.2)
+        ax4.plot(times, waas_svs, color="teal", linestyle="--", label="WAAS GEOs in Fix", linewidth=1.2)
     ax4.set_ylabel("SVs in Fix", color="forestgreen")
     ax4.tick_params(axis="y", labelcolor="forestgreen")
     ax4.set_ylim(0, 10)
@@ -175,13 +194,13 @@ def main():
     ax4.legend(loc="upper left")
 
     ax4_clk = ax4.twinx()
-    ax4_clk.plot(epochs, clk, color="darkviolet", linestyle=":", label="Clk Bias (ms)", linewidth=1.2)
+    ax4_clk.plot(times, clk, color="darkviolet", linestyle=":", label="Clk Bias (ms)", linewidth=1.2)
     ax4_clk.set_ylabel("Clock Bias (ms)", color="darkviolet")
     ax4_clk.tick_params(axis="y", labelcolor="darkviolet")
     ax4.set_title("Constellation Size & Clock Bias Over Time")
-    ax4.set_xlabel("Epoch (seconds)")
+    format_utc_axis(ax4)
 
-    plt.tight_layout()
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
     output_png = "position_error_analysis.png"
     plt.savefig(output_png, dpi=200)
     print(f"[+] Plot saved to {output_png}")
