@@ -262,7 +262,7 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                 }
 
                 char line_buf[128];
-                std::snprintf(line_buf, sizeof(line_buf), "%3d | %7.0f | %4d | %5d | %7.2f | %11.2f | %4d | %5.2f",
+                std::snprintf(line_buf, sizeof(line_buf), "%3d | %+7.1f | %4d | %5d | %7.2f | %11.2f | %4d | %5.2f",
                               prn, res.doppler_hz, bin, res.sample_idx, phase, res.code_nco, res.optimal_chip, res.snr);
 
                 ui_log_cb(std::string(line_buf));

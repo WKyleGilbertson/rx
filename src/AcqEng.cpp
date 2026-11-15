@@ -84,16 +84,17 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
     }
 
     float best_snr = 0.0f;
-    int best_doppler = 0;
+    double best_doppler = 0.0;
     int best_idx = 0;
+    uint64_t best_max_mag = 0;
 
     std::vector<ComplexSample> fwd_bins(L1IF_FFT_SIZE);
     std::vector<ComplexSample> carrier(L1IF_SAMPLES_PER_MS);
     std::vector<uint32_t> fft_in(L1IF_FFT_SIZE, 0);
     std::vector<uint32_t> fft_out(L1IF_FFT_SIZE, 0);
 
-    auto test_freq = [&](int freq_hz) {
-        generate_carrier_16368((double)freq_hz, carrier);
+    auto eval_freq = [&](double freq_hz, int fixed_idx) -> uint64_t {
+        generate_carrier_16368(freq_hz, carrier);
         std::vector<uint64_t> integrated_peaks(L1IF_FFT_SIZE, 0); 
 
         for (int ms = 0; ms < ms_to_process; ms++) {
@@ -189,6 +190,10 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
             }
         }
 
+        if (fixed_idx >= 0 && fixed_idx < ReceiverConfig::SAMPLES_PER_MS) {
+            return integrated_peaks[fixed_idx];
+        }
+
         uint64_t avg_mag = (clean_cnt > 0) ? (clean_sum / clean_cnt) : 1;
         float snr = (avg_mag > 0) ? (float)max_mag / (float)avg_mag : 0.0f;
 
@@ -196,32 +201,56 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
             best_snr = snr;
             best_doppler = freq_hz;
             best_idx = max_idx;
+            best_max_mag = max_mag;
         }
+        return max_mag;
     };
 
-    if (min_bin == max_bin) {
-        // Targeted single-bin Vernier sweep (+/- 300 Hz in 100 Hz steps) ONLY when tracking/refining
-        int center_freq = min_bin * 500;
-        for (int freq_hz = center_freq - 300; freq_hz <= center_freq + 300; freq_hz += 100) {
-            test_freq(freq_hz);
+    // 1. Coarse 500 Hz bin search across [min_bin..max_bin]
+    for (int bin = min_bin; bin <= max_bin; ++bin) {
+        eval_freq((double)(bin * 500), -1);
+    }
+
+    // 2. Fine-Doppler 250 Hz Straddle + 3-Point Parabolic Peak Interpolation
+    if (best_snr > 10.5f) {
+        const double step_hz = 250.0;
+        double f0 = best_doppler;
+        double a0 = std::sqrt((double)best_max_mag);
+        double a_minus = std::sqrt((double)eval_freq(f0 - step_hz, best_idx));
+        double a_plus  = std::sqrt((double)eval_freq(f0 + step_hz, best_idx));
+
+        // If a half-bin neighbor is stronger than the coarse center, shift center to bracket the true peak
+        if (a_plus > a0 && a_plus >= a_minus) {
+            a_minus = a0;
+            a0      = a_plus;
+            f0     += step_hz;
+            a_plus  = std::sqrt((double)eval_freq(f0 + step_hz, best_idx));
+        } else if (a_minus > a0 && a_minus > a_plus) {
+            a_plus  = a0;
+            a0      = a_minus;
+            f0     -= step_hz;
+            a_minus = std::sqrt((double)eval_freq(f0 - step_hz, best_idx));
         }
-    } else {
-        // Pure 500 Hz coarse bin sweep across open-sky range [min_bin..max_bin]
-        for (int bin = min_bin; bin <= max_bin; ++bin) {
-            test_freq(bin * 500);
+
+        double denom = a_minus - (2.0 * a0) + a_plus;
+        double delta = 0.0;
+        if (std::fabs(denom) > 1e-6) {
+            delta = 0.5 * (a_minus - a_plus) / denom;
+            delta = std::clamp(delta, -0.5, 0.5);
         }
+        best_doppler = f0 + (delta * step_hz);
     }
 
     hal_fft_unlock(&fft_dev_);
 
     if (best_snr > 10.5f) {
         res.found = true;
-        res.doppler_hz = (double)best_doppler;
+        res.doppler_hz = best_doppler;
         res.snr = best_snr;
         res.sample_idx = best_idx % ReceiverConfig::SAMPLES_PER_MS;
         
         int rounded_chip = (int)std::round((double)res.sample_idx / (double)ReceiverConfig::SAMPLES_PER_CHIP);
-        res.code_nco = ReceiverConfig::CODE_FREQ_HZ + (best_doppler * (1.023f / 1575.42f));
+        res.code_nco = ReceiverConfig::CODE_FREQ_HZ + (float)(best_doppler * (1.023 / 1575.42));
         res.optimal_chip = (ReceiverConfig::CA_CHIPS - rounded_chip + 2) % ReceiverConfig::CA_CHIPS;
         if (res.optimal_chip < 0) res.optimal_chip += ReceiverConfig::CA_CHIPS;
         

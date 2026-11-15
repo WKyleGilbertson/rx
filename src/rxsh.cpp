@@ -114,7 +114,9 @@ int main(int argc, char *argv[])
     std::string ver_msg = "[+] Started " + std::string(ver.Name) +
                           " v" + std::to_string(ver.Major) + "." +
                           std::to_string(ver.Minor) + "." + std::to_string(ver.Patch) +
-                          " [Git: " + std::string(ver.GitCI) + " | " + std::string(ver.BuildDate) + "]";
+                          " [SW:" + std::string(ver.GitCI).substr(0, 8) +
+                          " | DRV:" + std::string(ver.DrvGitCI).substr(0, 8) +
+                          " | GW:" + std::string(ver.GwGitCI).substr(0, 16) + "]";
     push_log(ver_msg);
     Version::print();
 

@@ -185,10 +185,11 @@ public:
             clrtoeol();
         }
 
-        // Row 15: Permanent Version Info Bar
+        // Row 15: Permanent Version Info Bar (SW + Driver + Gateware GitCI)
         attron(COLOR_PAIR(PAIR_HEADER_CYAN));
-        mvprintw(15, 2, "%s GitCI:%s %08x %s v%.1d.%.1d.%.1d",
-                 ver.Name, ver.GitCI, ver.GitTag, ver.BuildDate, ver.Major, ver.Minor, ver.Patch);
+        mvprintw(15, 2, "%s v%d.%d.%d (%s) | SW:%.8s | DRV:%.8s | GW:%.18s",
+                 ver.Name, ver.Major, ver.Minor, ver.Patch, ver.BuildDate,
+                 ver.GitCI, ver.DrvGitCI, ver.GwGitCI);
         attroff(COLOR_PAIR(PAIR_HEADER_CYAN));
         clrtoeol();
 
