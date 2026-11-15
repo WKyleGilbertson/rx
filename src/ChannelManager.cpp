@@ -68,16 +68,25 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             bool is_sbas = (ch.prn >= 120);
 
             /* patch 2A */
-            if (has_prev_epoch_[c] && bit_sync_done_[c])
+            if (has_prev_epoch_[c])
             {
                 int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
-                if (ep_diff > 8184)
+                if (bit_sync_done_[c])
                 {
-                    pending_rollover_[c] += is_sbas ? 1 : 19;
+                    if (ep_diff > 8184)
+                    {
+                        pending_rollover_[c] += is_sbas ? 1 : 19;
+                    }
+                    else if (ep_diff < -8184)
+                    {
+                        pending_rollover_[c] += 1;
+                    }
                 }
-                else if (ep_diff < -8184)
+                else if (ep_diff > 8184 || ep_diff < -8184)
                 {
-                    pending_rollover_[c] += 1;
+                    // Code phase wrapped during bit-sync histogram collection; restart clean window
+                    bit_epochs_[c] = 0;
+                    std::fill(std::begin(bit_sync_hist_[c]), std::end(bit_sync_hist_[c]), 0);
                 }
             }
             prev_epoch_idx_[c] = ch.epoch_idx;
@@ -532,7 +541,11 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                     else if (sub_ms - raw_sub_ms < -0.5)
                         sub_ms += 1.0;
 
-                    double full_tx = t + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
+                    int eff_offset = (bit_boundary_offset_[c] + pending_rollover_[c]) % 20;
+                    int eff_ms = ((bit_sync_idx_[c] + 19) % 20 >= eff_offset)
+                                     ? (((bit_sync_idx_[c] + 19) % 20) - eff_offset)
+                                     : (20 + ((bit_sync_idx_[c] + 19) % 20) - eff_offset);
+                    double full_tx = t + ((double)eff_ms - sub_ms) * 0.001;
                     ref_candidates.push_back(full_tx);
                 }
             }
@@ -612,7 +625,11 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                         last_seen_bit_tx_[c] = bit_tx;
                     }
 
-                    double tx_sec = bit_tx + ((double)ms_in_current_bit_[c] - sub_ms) * 0.001;
+                    int eff_offset = (bit_boundary_offset_[c] + pending_rollover_[c]) % 20;
+                    int eff_ms = ((bit_sync_idx_[c] + 19) % 20 >= eff_offset)
+                                     ? (((bit_sync_idx_[c] + 19) % 20) - eff_offset)
+                                     : (20 + ((bit_sync_idx_[c] + 19) % 20) - eff_offset);
+                    double tx_sec = bit_tx + ((double)eff_ms - sub_ms) * 0.001;
                     const Ephemeris &eph = decoders_[c]->get_ephemeris();
 
                     // [FILTER 2: DO-229E §2.1.1.6 & §2.1.2.2.2.2] Enforce 4-hour curve-fit interval

@@ -362,7 +362,9 @@ int main(int argc, char *argv[])
                     }
                     else
                     {
-                        consecutive_pvt_rejections++;
+                        int gps_cnt = 0;
+                        for (const auto& o : pvt_obs) if (!o.is_sbas) gps_cnt++;
+                        if (gps_cnt >= 4) consecutive_pvt_rejections++;
                         if (!last_pvt.valid) {
                             last_pvt.num_sats = (int)pvt_obs.size();
                         }
