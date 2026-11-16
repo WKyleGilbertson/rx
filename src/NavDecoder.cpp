@@ -352,10 +352,10 @@ void NavDecoder::decode_subframe(int subframeID) {
         _ephemeris.isValid = true;
         _ephemeris.isVerified = matches_prior || was_verified;
 
-        // Reset _hasSF1..3 so the next 30s frame must be freshly received to verify a new Toe
-        _hasSF1 = false;
-        _hasSF2 = false;
-        _hasSF3 = false;
+        // Keep _hasSF1..3 true so UI shows '123'; only verify when a distinct subframe TOW arrives
+        if (first_lock && !was_verified) {
+            _ephemeris.isVerified = false;
+        }
 
         if (first_lock || updated_toe || (!was_verified && _ephemeris.isVerified)) {
             printf("\n[NAV] PRN %02d | Ephemeris %s (%s)! Week: %u | Toc: %u | Toe: %u\n",

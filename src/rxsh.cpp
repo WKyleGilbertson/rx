@@ -379,6 +379,7 @@ int main(int argc, char *argv[])
                             PvtSolver::reset_ekf();
                             consecutive_pvt_rejections = 0;
                             push_log("[-] WARNING: PVT Integrity lost. Resetting EKF state.");
+                            write_debug_log("[-] WARNING: PVT Integrity lost. Resetting EKF state.");
                         }
                     }
                 }
