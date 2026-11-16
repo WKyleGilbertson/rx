@@ -187,7 +187,7 @@ public:
 
         // Row 15: Permanent Version Info Bar (SW + Driver + Gateware GitCI)
         attron(COLOR_PAIR(PAIR_HEADER_CYAN));
-        mvprintw(15, 2, "%s v%d.%d.%d (%s) | SW:%.8s | DRV:%.8s | GW:%.18s",
+        mvprintw(15, 2, "%s v%d.%d.%d (%s) | SW:%.8s | DRV:%.8s | GW:%.8s",
                  ver.Name, ver.Major, ver.Minor, ver.Patch, ver.BuildDate,
                  ver.GitCI, ver.DrvGitCI, ver.GwGitCI);
         attroff(COLOR_PAIR(PAIR_HEADER_CYAN));

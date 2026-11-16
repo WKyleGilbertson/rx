@@ -207,7 +207,8 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                     }
                     el = pred_el;
                     int center_bin = (int)std::round(pred_dop / 500.0);
-                    int half_span = from_eph ? 2 : 3;
+                    // Almanac/Ephemeris + TCXO drift predicts Doppler within +/-200 Hz: mine 1 center bin!
+                    int half_span = (local_pvt.valid && local_pvt.rx_tow_sec > 0.0) ? 0 : 1;
                     min_b = std::max(-20, center_bin - half_span);
                     max_b = std::min( 20, center_bin + half_span);
                 }
@@ -296,10 +297,67 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 {
     if (active_channels >= NUM_CHANNELS || free_channel == -1) return;
 
-    auto targets = get_targets();
-    if (targets.empty()) return;
-
     if (!handoff_mtx_.try_lock()) return;
+
+    auto targets = get_targets();
+
+    // Direct Almanac Mining: if we have a valid position & Almanac, synthesize predicted
+    // targets for any visible untracked satellites so open channels are mined immediately!
+    PvtSolution mine_pvt;
+    bool can_mine = false;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        mine_pvt = rx_pvt_;
+        can_mine = has_rx_pos_ && (ConstellationManager::getInstance().getAlmanacCount() >= 4);
+    }
+    if (can_mine) {
+        double eval_tow = mine_pvt.rx_tow_sec;
+        if (eval_tow <= 0.0) {
+            int leap_secs = 18;
+            auto utc = ConstellationManager::getInstance().getUtc();
+            if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+            eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+        }
+        struct MinedCand {
+            uint8_t prn;
+            double doppler_hz;
+            double el_deg;
+        };
+        std::vector<MinedCand> mined;
+        for (uint8_t p = 1; p <= 32; ++p) {
+            bool in_targets = false;
+            for (const auto& existing : targets) {
+                if (existing.prn == p) { in_targets = true; break; }
+            }
+            if (in_targets) continue;
+            double az = 0.0, el = 0.0, pred_dop = 0.0;
+            bool from_eph = false;
+            if (predict_az_el_doppler(p, eval_tow, mine_pvt, az, el, pred_dop, from_eph) && el >= 10.0) {
+                mined.push_back({p, pred_dop, el});
+            }
+        }
+        std::sort(mined.begin(), mined.end(), [](const MinedCand& a, const MinedCand& b) {
+            return a.el_deg > b.el_deg;
+        });
+        for (const auto& mc : mined) {
+            targets.push_back({mc.prn, mc.doppler_hz, 0.0, 12.0});
+        }
+        double tcxo_dop = -mine_pvt.clock_drift_ppb * 1.57542;
+        for (uint8_t w_prn : {131, 133, 135}) {
+            bool in_targets = false;
+            for (const auto& existing : targets) {
+                if (existing.prn == w_prn) { in_targets = true; break; }
+            }
+            if (!in_targets) {
+                targets.push_back({w_prn, tcxo_dop, 0.0, 12.0});
+            }
+        }
+    }
+
+    if (targets.empty()) {
+        handoff_mtx_.unlock();
+        return;
+    }
 
     int active_gps = 0, active_waas = 0;
     for (int c = 0; c < NUM_CHANNELS; c++) {
@@ -407,10 +465,11 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             auto bb = handoff_acq_eng_.capture_baseband(refine_ms);
             if (!bb.empty()) {
                 int c_bin = (int)std::round(center_dop / 500.0);
-                // Search ±1 bin (±500 Hz) around predicted Doppler first for fast lock, fallback to ±2 bins
-                fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
+                // Direct single-bin Almanac/Ephemeris mining (1 coarse bin + 250 Hz parabolic straddle),
+                // fallback to ±1 bin only if single-bin misses
+                fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin, c_bin, bb, refine_ms);
                 if (!fft_res.found || fft_res.snr <= 10.5f) {
-                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 2, c_bin + 2, bb, refine_ms);
+                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
                 }
             }
         }

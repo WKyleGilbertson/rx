@@ -55,8 +55,10 @@ int     hal_spc_update_nco(int spc_fd, const channel_nco_update_t *upd);
 // 3. Hardware 1PPS & System/RTC Timebase Discipline HAL
 // =============================================================================
 typedef struct {
-    bool   pps_jammed;
-    double pps_frac_accum;
+    bool    pps_jammed;
+    double  pps_frac_accum;
+    double  sys_freq_ppm;
+    int64_t last_rtc_sync_sec;
 } hal_pps_discipliner_t;
 
 void    hal_pps_init(hal_pps_discipliner_t *ctx);

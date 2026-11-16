@@ -7,6 +7,7 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
+#include <sys/timex.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
@@ -102,8 +103,10 @@ int hal_spc_update_nco(int spc_fd, const channel_nco_update_t *upd) {
 
 void hal_pps_init(hal_pps_discipliner_t *ctx) {
     if (!ctx) return;
-    ctx->pps_jammed     = false;
-    ctx->pps_frac_accum = 0.0;
+    ctx->pps_jammed        = false;
+    ctx->pps_frac_accum    = 0.0;
+    ctx->sys_freq_ppm      = 5.6; // Nominal BeagleV-Fire CPU crystal drift (+5.6 ppm)
+    ctx->last_rtc_sync_sec = 0;
 }
 
 bool l1if_hal_rtc_set_utc(time_t utc_sec) {
@@ -193,8 +196,8 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
         ioctl(spc_fd, SPC_IOC_STEER_PPS, &pps_cfg);
     }
 
-    // 2. Step CLOCK_REALTIME and sync MAX31343 RTC if off by > 25 ms
-    if (fabs(time_err_sec) > 0.025) {
+    // 2. Step CLOCK_REALTIME on large initial offsets (> 100 ms); otherwise smoothly slew via adjtimex()
+    if (fabs(time_err_sec) > 0.100) {
         struct timespec ts_set;
         ts_set.tv_sec  = (time_t)floor(now_unix_sec);
         ts_set.tv_nsec = (long)((now_unix_sec - (double)ts_set.tv_sec) * 1e9);
@@ -202,12 +205,39 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
         bool sys_ok = (spc_fd >= 0 && ioctl(spc_fd, SPC_IOC_SET_SYS_TIME, &k_ts) == 0) ||
                       (clock_settime(CLOCK_REALTIME, &ts_set) == 0);
         bool rtc_ok = l1if_hal_rtc_set_utc(ts_set.tv_sec);
+        if (rtc_ok) {
+            ctx->last_rtc_sync_sec = (int64_t)ts_set.tv_sec;
+        }
         if (sys_ok || rtc_ok) {
             if (fabs(time_err_sec) > 1.0) {
                 ctx->pps_jammed = false; // Only re-jam FPGA 1PPS on large (>1s) cold clock steps
             }
             if (out_step_err_sec) *out_step_err_sec = time_err_sec;
             return true;
+        }
+    } else {
+        // Continuous PI frequency/phase slew of Linux CLOCK_REALTIME (65536 scaled units = 1 ppm)
+        ctx->sys_freq_ppm += 0.05 * time_err_sec;
+        if (ctx->sys_freq_ppm >  500.0) ctx->sys_freq_ppm =  500.0;
+        if (ctx->sys_freq_ppm < -500.0) ctx->sys_freq_ppm = -500.0;
+
+        double cmd_ppm = ctx->sys_freq_ppm + (2.0 * time_err_sec);
+        if (cmd_ppm >  500.0) cmd_ppm =  500.0;
+        if (cmd_ppm < -500.0) cmd_ppm = -500.0;
+
+        struct timex tx;
+        memset(&tx, 0, sizeof(tx));
+        tx.modes = ADJ_FREQUENCY;
+        tx.freq  = (long)(cmd_ppm * 65536.0);
+        adjtimex(&tx);
+
+        // Periodically refresh MAX31343 RTC once every 6 hours on the integer UTC second rollover
+        int64_t cur_sec = (int64_t)floor(now_unix_sec);
+        double frac_sec = now_unix_sec - (double)cur_sec;
+        if (frac_sec < 0.050 && (cur_sec - ctx->last_rtc_sync_sec) >= 21600) {
+            if (l1if_hal_rtc_set_utc((time_t)cur_sec)) {
+                ctx->last_rtc_sync_sec = cur_sec;
+            }
         }
     }
     return false;
