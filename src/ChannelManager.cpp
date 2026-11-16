@@ -187,11 +187,8 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                         }
                         bit_accumulator_[c] = 0;
 
-                        if (pending_rollover_[c] != 0)
-                        {
-                            bit_boundary_offset_[c] = (bit_boundary_offset_[c] + pending_rollover_[c]) % 2;
-                            pending_rollover_[c] = 0;
-                        }
+                        // Keep locked Viterbi 2-ms symbol pairing phase-continuous across code rollovers
+                        pending_rollover_[c] = 0;
                     }
                     bit_accumulator_[c] += ip;
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
@@ -639,7 +636,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                         dt_toe -= 604800.0;
                     if (dt_toe < -302400.0)
                         dt_toe += 604800.0;
-                    if (std::fabs(dt_toe) > 7200.0)
+                    if (std::fabs(dt_toe) > 10800.0)
                     {
                         // Purge expired Hot-Start ephemeris from ConstellationManager cache
                         Ephemeris expired_eph = {};

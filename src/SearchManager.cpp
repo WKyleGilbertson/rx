@@ -39,7 +39,7 @@ bool SearchManager::predict_az_el_doppler(uint8_t prn, double eval_tow, const Pv
         double dt_toe = (eval_tow > 0.0)
                             ? std::fabs(PvtSolver::wrap_week_crossover(eval_tow - (double)candidate.toe))
                             : 0.0;
-        if (dt_toe <= 7200.0) {
+        if (dt_toe <= 10800.0) {
             eph = candidate;
             from_eph = true;
         }

@@ -232,10 +232,14 @@ public:
                     }
                 }
                 if (disagree_cnt <= 1) {
+                    int cur_gps_cnt = 0;
+                    for (const auto& co : prep.clean_obs) if (!co.is_sbas) cur_gps_cnt++;
                     for (int i = (int)prep.clean_obs.size() - 1; i >= 0; --i) {
                         double step_err_m = std::fabs(inno[i] - med_clk_m);
-                        double step_limit = prep.clean_obs[i].is_sbas ? 10.0 : 15.0;
-                        if (step_err_m > step_limit && prep.clean_obs.size() > 4) {
+                        double step_limit = prep.clean_obs[i].is_sbas ? 12.0 : 18.0;
+                        bool can_drop = prep.clean_obs[i].is_sbas ? (prep.clean_obs.size() > 4) : (cur_gps_cnt > 4);
+                        if (step_err_m > step_limit && can_drop) {
+                            if (!prep.clean_obs[i].is_sbas) cur_gps_cnt--;
                             prep.clean_obs.erase(prep.clean_obs.begin() + i);
                             prep.sv_x.erase(prep.sv_x.begin() + i);
                             prep.sv_y.erase(prep.sv_y.begin() + i);

@@ -203,7 +203,9 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
                       (clock_settime(CLOCK_REALTIME, &ts_set) == 0);
         bool rtc_ok = l1if_hal_rtc_set_utc(ts_set.tv_sec);
         if (sys_ok || rtc_ok) {
-            ctx->pps_jammed = false; // Re-verify PPS jam alignment on next epoch
+            if (fabs(time_err_sec) > 1.0) {
+                ctx->pps_jammed = false; // Only re-jam FPGA 1PPS on large (>1s) cold clock steps
+            }
             if (out_step_err_sec) *out_step_err_sec = time_err_sec;
             return true;
         }

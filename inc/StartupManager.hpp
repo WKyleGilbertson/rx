@@ -79,7 +79,7 @@ public:
                 bool fresh = true;
                 if (ctx.estimated_gps_tow > 0.0) {
                     double dt = PvtSolver::wrap_week_crossover(ctx.estimated_gps_tow - (double)eph.toe);
-                    if (std::fabs(dt) > 7200.0) fresh = false;
+                    if (std::fabs(dt) > 10800.0) fresh = false;
                 }
                 if (fresh && eph.sqrta > 5000.0 && eph.sqrta < 5300.0) {
                     ConstellationManager::getInstance().commitEphemeris(prn, eph);

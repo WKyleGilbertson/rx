@@ -51,11 +51,15 @@ public:
 
     void inject_ephemeris(const Ephemeris& eph) {
         _ephemeris = eph;
-        _staging_eph = eph;
-        _hasSF1 = true;
-        _hasSF2 = true;
-        _hasSF3 = true;
         _ephemeris.isValid = true;
+        _staging_eph = {};
+        _staging_eph.prn = _prn;
+        _hasSF1 = false;
+        _hasSF2 = false;
+        _hasSF3 = false;
+        _iode1 = 0xFF;
+        _iode2 = 0xFE;
+        _iode3 = 0xFD;
     }
 
 private:
