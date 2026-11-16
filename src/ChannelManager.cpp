@@ -68,6 +68,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             bool is_sbas = (ch.prn >= 120);
 
             /* Exact C/A Code Rollover Compensation for GPS 20ms Bit Boundary */
+            int rollover_delta = 0;
             if (has_prev_epoch_[c])
             {
                 int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
@@ -77,13 +78,13 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                     {
                         if (ep_diff > 8184)
                         {
-                            // sub_ms wrapped 0 -> 1: shift eff_offset by -1 mod 20 (+19) so (eff_ms - sub_ms) is continuous
-                            pending_rollover_[c] += 19;
+                            // sub_ms wrapped 0.000 -> 0.999 (+1 ms): add +1 to ms_in_current_bit_ immediately
+                            rollover_delta = +1;
                         }
                         else if (ep_diff < -8184)
                         {
-                            // sub_ms wrapped 1 -> 0: shift eff_offset by +1 mod 20 (+1) so (eff_ms - sub_ms) is continuous
-                            pending_rollover_[c] += 1;
+                            // sub_ms wrapped 0.999 -> 0.000 (-1 ms): subtract -1 from ms_in_current_bit_ immediately
+                            rollover_delta = -1;
                         }
                     }
                 }
@@ -230,7 +231,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                         {
                             bit_sync_done_[c] = true;
                             bit_accumulator_[c] = 0;
-                            ms_in_current_bit_[c] = 0;
+                            ms_in_current_bit_[c] = (bit_sync_idx_[c] + 20 - bit_boundary_offset_[c]) % 20;
                             pending_rollover_[c] = 0;
                             if (!decoders_[c])
                                 decoders_[c] = new NavDecoder(ch.prn);
@@ -253,7 +254,9 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             }
             else
             {
-                if (bit_sync_idx_[c] == bit_boundary_offset_[c])
+                // Advance C/A code epoch counter within current 20-epoch navigation bit
+                // (immediately compensated for any sub_ms 0<->1 wrap on this exact millisecond!)
+                if (ms_in_current_bit_[c] >= 20)
                 {
                     int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                     if (decoders_[c])
@@ -264,22 +267,12 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                         }
                     }
                     bit_accumulator_[c] = 0;
-                }
-
-                ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c])
-                                            ? (bit_sync_idx_[c] - bit_boundary_offset_[c])
-                                            : (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
-
-                if (pending_rollover_[c] != 0 && ms_in_current_bit_[c] >= 5 && ms_in_current_bit_[c] <= 15)
-                {
-                    bit_boundary_offset_[c] = (bit_boundary_offset_[c] + pending_rollover_[c]) % 20;
-                    pending_rollover_[c] = 0;
-                    ms_in_current_bit_[c] = (bit_sync_idx_[c] >= bit_boundary_offset_[c])
-                                                ? (bit_sync_idx_[c] - bit_boundary_offset_[c])
-                                                : (20 + bit_sync_idx_[c] - bit_boundary_offset_[c]);
+                    ms_in_current_bit_[c] -= 20;
                 }
 
                 bit_accumulator_[c] += ip;
+                ms_in_current_bit_[c] += 1 + rollover_delta;
+                if (ms_in_current_bit_[c] < 0) ms_in_current_bit_[c] = 0;
                 bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
             }
             prev_ip_[c] = ip;
@@ -543,10 +536,8 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                     else if (sub_ms - raw_sub_ms < -0.5)
                         sub_ms += 1.0;
 
-                    int eff_offset = (bit_boundary_offset_[c] + pending_rollover_[c]) % 20;
-                    int eff_ms = ((bit_sync_idx_[c] + 19) % 20 >= eff_offset)
-                                     ? (((bit_sync_idx_[c] + 19) % 20) - eff_offset)
-                                     : (20 + ((bit_sync_idx_[c] + 19) % 20) - eff_offset);
+                    // ms_in_current_bit_[c] - 1 is the exact C/A epoch index (0..19) of the just-processed sample
+                    int eff_ms = ms_in_current_bit_[c] - 1;
                     double full_tx = t + ((double)eff_ms - sub_ms) * 0.001;
                     ref_candidates.push_back(full_tx);
                 }
@@ -627,10 +618,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                         last_seen_bit_tx_[c] = bit_tx;
                     }
 
-                    int eff_offset = (bit_boundary_offset_[c] + pending_rollover_[c]) % 20;
-                    int eff_ms = ((bit_sync_idx_[c] + 19) % 20 >= eff_offset)
-                                     ? (((bit_sync_idx_[c] + 19) % 20) - eff_offset)
-                                     : (20 + ((bit_sync_idx_[c] + 19) % 20) - eff_offset);
+                    int eff_ms = ms_in_current_bit_[c] - 1;
                     double tx_sec = bit_tx + ((double)eff_ms - sub_ms) * 0.001;
                     const Ephemeris &eph = decoders_[c]->get_ephemeris();
 
@@ -694,7 +682,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
             double diff = std::fabs(o.tx_time_sec - median_tx);
             double sf_diff = std::fabs(diff - 6.0);
 
-            if (!o.is_sbas && diff < 0.018)
+            if (!o.is_sbas && diff < 0.022)
             {
                 filtered.push_back(o);
             }
@@ -702,7 +690,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
             {
                 filtered.push_back(o);
             }
-            else if (sf_diff < 0.018 && !o.is_sbas)
+            else if (sf_diff < 0.022 && !o.is_sbas)
             {
                 if (o.tx_time_sec > median_tx)
                     o.tx_time_sec -= 6.0;

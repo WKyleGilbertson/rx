@@ -297,6 +297,33 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                                             ipc_queue_t* cmd_queue,
                                             std::function<void(const std::string&)> ui_log_cb)
 {
+    // Proactively evict any GPS satellite that has set below 4.5 deg elevation (below the 5.0 deg PVT mask)
+    {
+        PvtSolution eval_pvt;
+        bool has_pos = false;
+        {
+            std::lock_guard<std::mutex> lk(mtx_);
+            eval_pvt = rx_pvt_;
+            has_pos = has_rx_pos_ && (ConstellationManager::getInstance().getAlmanacCount() >= 4);
+        }
+        if (has_pos && eval_pvt.rx_tow_sec > 0.0) {
+            for (int c = 0; c < NUM_CHANNELS; ++c) {
+                uint8_t prn = snap.channels[c].prn;
+                if (snap.channels[c].state != TrackingState::IDLE && prn >= 1 && prn <= 32 && snap.channels[c].tracked_ms > 60000) {
+                    double az = 0.0, el = 90.0, pred_dop = 0.0;
+                    bool from_eph = false;
+                    if (predict_az_el_doppler(prn, eval_pvt.rx_tow_sec, eval_pvt, az, el, pred_dop, from_eph) && el < 4.5) {
+                        set_prn_cooldown(prn);
+                        ChannelControlCommand dis_cmd = { (uint8_t)c, 0, false, 0.0, 0.0, false };
+                        ipc_queue_send(cmd_queue, &dis_cmd, 100);
+                        ui_log_cb("[*] Evicted setting PRN " + std::to_string(prn) + " on CH " + std::to_string(c) + " (El < 4.5 deg)");
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     if (active_channels >= NUM_CHANNELS || free_channel == -1) return;
 
     if (!handoff_mtx_.try_lock()) return;

@@ -56,7 +56,7 @@ public:
         std::vector<SatObservation> coarse_obs;
         for (const auto& o : obs) {
             if (!o.is_sbas) {
-                if (std::fabs(o.tx_time_sec - med_tx) < 0.018) {
+                if (std::fabs(o.tx_time_sec - med_tx) < 0.022) {
                     coarse_obs.push_back(o);
                 }
             } else {
