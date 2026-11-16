@@ -91,21 +91,25 @@ public:
         attroff(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
         clrtoeol();
 
-        // Row 2: Mode, Search, and Fix UTC Time
-        const char* mode_str = (start_mode == StartMode::HOT)  ? "HOT START " :
-                               (start_mode == StartMode::WARM) ? "WARM START" :
-                               (start_mode == StartMode::MILD) ? "MILD START" : "COLD START";
+        // Row 2: Evolving Device State (Boot Mode -> Provisional Fix -> DO-229 Verified)
+        const char* mode_str = is_current_fix
+                                   ? (pvt.provisional ? "3D-PROVISN" : "3D-VERFIED")
+                                   : ((start_mode == StartMode::HOT)  ? "HOT START " :
+                                      (start_mode == StartMode::WARM) ? "WARM START" :
+                                      (start_mode == StartMode::MILD) ? "MILD START" : "COLD START");
         const char* search_str = is_scanning ? "SCANNING SKY..." :
-                                 (paradigm == SearchParadigm::ALMANAC_TARGETED ? "ALMANAC TARGET" : "OPEN-SKY (5m)");
+                                 (paradigm == SearchParadigm::ALMANAC_TARGETED ? "ALMANAC MINER " : "OPEN-SKY (5m)");
 
-        mvprintw(2, 2, "Mode: %-10s | Search: %-15s | TOF: ", mode_str, search_str);
+        short fix_color = is_current_fix ? (pvt.provisional ? PAIR_TRACK_YELLOW : PAIR_VALID_GREEN) : PAIR_INVALID_RED;
+
+        mvprintw(2, 2, "State: %-10s | Search: %-14s | TOF: ", mode_str, search_str);
 
         if (is_current_fix && gps_week > 0) {
             std::string iso_time = SystemUtils::gps_to_iso8601_ms(gps_week, pvt.rx_tow_sec);
             if (iso_time.size() > 24) iso_time = iso_time.substr(0, 24);
-            attron(COLOR_PAIR(PAIR_VALID_GREEN) | A_BOLD);
+            attron(COLOR_PAIR(fix_color) | A_BOLD);
             printw("%-24s", iso_time.c_str());
-            attroff(COLOR_PAIR(PAIR_VALID_GREEN) | A_BOLD);
+            attroff(COLOR_PAIR(fix_color) | A_BOLD);
         } else {
             attron(COLOR_PAIR(PAIR_INVALID_RED) | A_BOLD);
             printw("%-24s", "Acquiring Time...");
@@ -117,13 +121,14 @@ public:
         attroff(COLOR_PAIR(PAIR_NEUTRAL));
         clrtoeol();
 
-        // Row 3: PVT Solution Banner
+        // Row 3: PVT Solution Banner (Yellow when Provisional/Stored Eph, Green when DO-229 Verified)
         move(3, 2);
         if (is_current_fix) {
-            attron(COLOR_PAIR(PAIR_VALID_GREEN) | A_BOLD);
-            printw("PVT:3D (%d SVs[%dW]|PDOP:%4.1f|Lat:%8.4f|Lon:%9.4f|Alt:%5.1fm)",
+            attron(COLOR_PAIR(fix_color) | A_BOLD);
+            printw("PVT:%s (%d SVs[%dW]|PDOP:%4.1f|Lat:%8.4f|Lon:%9.4f|Alt:%5.1fm)",
+                   pvt.provisional ? "3D-PROV" : "3D-VERF",
                    pvt.num_sats, pvt.num_waas, pvt.pdop, pvt.lat_deg, pvt.lon_deg, pvt.alt_m);
-            attroff(COLOR_PAIR(PAIR_VALID_GREEN) | A_BOLD);
+            attroff(COLOR_PAIR(fix_color) | A_BOLD);
         } else if (is_seed_pos) {
             attron(COLOR_PAIR(PAIR_INVALID_RED) | A_BOLD);
             printw("PVT: SEED POS (%d/4 SVs Ready | Seed Lat:%8.4f Lon:%9.4f)",

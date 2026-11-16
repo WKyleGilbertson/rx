@@ -116,9 +116,11 @@ void SearchManager::update_paradigm(bool has_almanac_or_fix,
         tracked_cnt = tracked_prns_.size();
     }
 
-    int interval = (tracked_cnt < 4) ? 6 : (tracked_cnt < 6) ? 12 : 30;
-    if (elapsed >= interval) {
-        if (tracked_cnt < 8) {
+    // Only run periodic background multi-SV scans in OPEN_SKY_SCAN mode (Cold/Mild start).
+    // In ALMANAC_TARGETED mode, manage_channel_handoffs() mines open channels directly on demand!
+    if (paradigm_ == SearchParadigm::OPEN_SKY_SCAN) {
+        int interval = (tracked_cnt < 4) ? 6 : (tracked_cnt < 6) ? 12 : 30;
+        if (elapsed >= interval && tracked_cnt < 8) {
             trigger_open_sky_scan(ui_log_cb, debug_log_cb);
         }
     }

@@ -188,9 +188,14 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             g_ekf.shift_clock_bias_m(prep.step_shift_m);
         }
         sol.used_prns.clear();
+        sol.num_verified_sats = 0;
         for (const auto& co : prep.clean_obs) {
             sol.used_prns.push_back(co.prn);
+            if (!co.is_sbas && co.eph.isVerified) {
+                sol.num_verified_sats++;
+            }
         }
+        sol.provisional = (sol.num_verified_sats < 4);
 
         VelocityWlsState vst = VelocitySolver::solve_wls(prep, xu, yu, zu, sol);
 

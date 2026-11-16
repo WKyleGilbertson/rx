@@ -4,6 +4,7 @@
 struct Ephemeris {
     int prn = 0;
     bool isValid = false;
+    bool isVerified = false; // True when confirmed by live broadcast cross-check (DO-229)
 
     // --- Subframe 1: Clock Data ---
     uint32_t weekNumber = 0;

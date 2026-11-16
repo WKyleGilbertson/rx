@@ -140,6 +140,11 @@ channel_nco_update_t trk_chan_process_epoch(channel_tracker_t *trk, const struct
             carrNcoUpdate = trk->old_carr_nco + (0.5f * fllErrorHz);
             trk->last_fll_error = fllErrorHz;
         } else {
+            // FLL-assisted PLL pull-in: if Costas PLI is not yet locked (< 0.50),
+            // blend a gentle FLL frequency discriminator term so residual >15 Hz offsets pull in fast
+            if (trk->filtered_pli < 0.50f && trk->tracked_ms < 10000) {
+                trk->old_carr_nco += 0.008f * fllErrorHz;
+            }
             trk->old_carr_nco += (trk->carr_tau1 * carrErrorCycles);
             carrNcoUpdate = trk->old_carr_nco + (trk->carr_tau2 * carrErrorCycles);
             trk->last_pll_error = carrErrorCycles;

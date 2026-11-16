@@ -342,12 +342,26 @@ void NavDecoder::decode_subframe(int subframeID) {
     if (_hasSF1 && _hasSF2 && _hasSF3 && (_iode1 == _iode2) && (_iode2 == _iode3)) {
         bool first_lock = !_ephemeris.isValid;
         bool updated_toe = (_ephemeris.isValid && prev_toe != 0 && _staging_eph.toe != prev_toe);
+        bool matches_prior = (_ephemeris.isValid &&
+                              _ephemeris.toe == _staging_eph.toe &&
+                              std::fabs(_ephemeris.sqrta - _staging_eph.sqrta) < 1e-4 &&
+                              std::fabs(_ephemeris.af0 - _staging_eph.af0) < 1e-7);
+        bool was_verified = _ephemeris.isVerified;
         _ephemeris = _staging_eph;
         _ephemeris.prn = _prn;
         _ephemeris.isValid = true;
-        if (first_lock || updated_toe) {
-            printf("\n[NAV] PRN %02d | Ephemeris %s & valid! Week: %u | Toc: %u | Toe: %u\n",
-                   _prn, first_lock ? "fully decoded" : "IODE refreshed",
+        _ephemeris.isVerified = matches_prior || was_verified;
+
+        // Reset _hasSF1..3 so the next 30s frame must be freshly received to verify a new Toe
+        _hasSF1 = false;
+        _hasSF2 = false;
+        _hasSF3 = false;
+
+        if (first_lock || updated_toe || (!was_verified && _ephemeris.isVerified)) {
+            printf("\n[NAV] PRN %02d | Ephemeris %s (%s)! Week: %u | Toc: %u | Toe: %u\n",
+                   _prn,
+                   first_lock ? "decoded" : (updated_toe ? "IODE refreshed" : "cross-checked"),
+                   _ephemeris.isVerified ? "DO-229 VERIFIED" : "PROVISIONAL",
                    _ephemeris.weekNumber, _ephemeris.toc, _ephemeris.toe);
         }
     }

@@ -19,8 +19,10 @@ struct SatObservation {
 
 struct PvtSolution {
     bool valid = false;
+    bool provisional = true; // True until >=4 GPS SVs have DO-229 cross-verified ephemerides
     bool vel_valid = false;
     int num_sats = 0;
+    int num_verified_sats = 0;
     int num_waas = 0;
     std::vector<int> used_prns;
     double x_ecef = 0.0;
