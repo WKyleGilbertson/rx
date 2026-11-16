@@ -67,32 +67,23 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
         {
             bool is_sbas = (ch.prn >= 120);
 
-            /* Exact C/A Code Rollover Compensation for GPS 20ms Bit Boundary */
-            int rollover_delta = 0;
+            /* Hardware C/A Code Epoch Counter:
+               In correlator.v/accum.v, accumulators latch ONLY on o_g1epoch.
+               - If ep_diff < -8184 (negative Doppler wrap 16367 -> 0), no o_g1epoch occurred
+                 during this 1ms IRQ (registers hold the previous millisecond's latched sample).
+               - If ep_diff > 8184 (positive Doppler wrap 0 -> 16367), two o_g1epoch events
+                 occurred during this 1ms IRQ. */
+            int ca_epochs_this_irq = 1;
             if (has_prev_epoch_[c])
             {
                 int32_t ep_diff = (int32_t)ch.epoch_idx - (int32_t)prev_epoch_idx_[c];
-                if (bit_sync_done_[c])
+                if (ep_diff > 8184)
                 {
-                    if (!is_sbas)
-                    {
-                        if (ep_diff > 8184)
-                        {
-                            // sub_ms wrapped 0.000 -> 0.999 (+1 ms): add +1 to ms_in_current_bit_ immediately
-                            rollover_delta = +1;
-                        }
-                        else if (ep_diff < -8184)
-                        {
-                            // sub_ms wrapped 0.999 -> 0.000 (-1 ms): subtract -1 from ms_in_current_bit_ immediately
-                            rollover_delta = -1;
-                        }
-                    }
+                    ca_epochs_this_irq = 2; // Positive Doppler: 2 C/A code rollovers in 1 ms
                 }
-                else if (ep_diff > 8184 || ep_diff < -8184)
+                else if (ep_diff < -8184)
                 {
-                    // Code phase wrapped during bit-sync histogram collection; restart clean window
-                    bit_epochs_[c] = 0;
-                    std::fill(std::begin(bit_sync_hist_[c]), std::end(bit_sync_hist_[c]), 0);
+                    ca_epochs_this_irq = 0; // Negative Doppler: 0 C/A code rollovers in 1 ms (duplicate latch)
                 }
             }
             prev_epoch_idx_[c] = ch.epoch_idx;
@@ -142,140 +133,137 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
 
             int32_t ip = ch.i_prompt;
 
-            if (is_sbas)
+            // Process 0, 1, or 2 true C/A code epochs that occurred during this 1ms interrupt
+            for (int e_iter = 0; e_iter < ca_epochs_this_irq; ++e_iter)
             {
-                if (!bit_sync_done_[c])
+                if (is_sbas)
                 {
-                    if (chan_pli_[c] > 0.30f && ch.c_n0_db_hz > 31.0f)
+                    if (!bit_sync_done_[c])
+                    {
+                        if (chan_pli_[c] > 0.30f && ch.c_n0_db_hz > 31.0f)
+                        {
+                            int current_sign = (ip > 0) ? 1 : -1;
+                            int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
+                            if (current_sign != prev_sign)
+                                bit_sync_hist_[c][bit_sync_idx_[c] % 2]++;
+
+                            bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
+                            bit_epochs_[c]++;
+
+                            if (bit_epochs_[c] >= 400)
+                            {
+                                int b0 = bit_sync_hist_[c][0];
+                                int b1 = bit_sync_hist_[c][1];
+                                int max_flips = std::max(b0, b1);
+                                int min_flips = std::min(b0, b1);
+                                if (max_flips >= 40 && max_flips > min_flips * 3)
+                                {
+                                    bit_boundary_offset_[c] = (b0 > b1) ? 0 : 1;
+                                    bit_sync_done_[c] = true;
+                                    sbas_sym_count_[c] = 0;
+                                    if (!waas_decoders_[c])
+                                        waas_decoders_[c] = new WaasDecoder(ch.prn);
+                                    debug_log_cb("WAAS 500-SPS SYMBOL SYNC LOCKED PRN " + std::to_string(ch.prn) +
+                                                 " | Bin: " + std::to_string(bit_boundary_offset_[c]) +
+                                                 " | Flips: " + std::to_string(max_flips) + "/" + std::to_string(min_flips));
+                                }
+                                else
+                                {
+                                    bit_epochs_[c] = 0;
+                                    bit_sync_hist_[c][0] = 0;
+                                    bit_sync_hist_[c][1] = 0;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if ((bit_sync_idx_[c] % 2) == bit_boundary_offset_[c])
+                        {
+                            sbas_sym_count_[c]++;
+                            if (waas_decoders_[c])
+                            {
+                                waas_decoders_[c]->process_soft_symbol(bit_accumulator_[c]);
+                            }
+                            bit_accumulator_[c] = 0;
+                        }
+                        bit_accumulator_[c] += ip;
+                        bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
+                    }
+                }
+                else if (!bit_sync_done_[c])
+                {
+                    if (chan_pli_[c] > 0.18f && ch.c_n0_db_hz > 28.5f)
                     {
                         int current_sign = (ip > 0) ? 1 : -1;
                         int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
                         if (current_sign != prev_sign)
-                            bit_sync_hist_[c][bit_sync_idx_[c] % 2]++;
+                            bit_sync_hist_[c][bit_sync_idx_[c]]++;
 
-                        bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
+                        bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
                         bit_epochs_[c]++;
 
-                        if (bit_epochs_[c] >= 400)
+                        if (bit_epochs_[c] >= 1000)
                         {
-                            int b0 = bit_sync_hist_[c][0];
-                            int b1 = bit_sync_hist_[c][1];
-                            int max_flips = std::max(b0, b1);
-                            int min_flips = std::min(b0, b1);
-                            if (max_flips >= 40 && max_flips > min_flips * 3)
+                            int max_flips = 0;
+                            int total_flips = 0;
+                            for (int idx = 0; idx < 20; idx++)
                             {
-                                bit_boundary_offset_[c] = (b0 > b1) ? 0 : 1;
+                                total_flips += bit_sync_hist_[c][idx];
+                                if (bit_sync_hist_[c][idx] > max_flips)
+                                {
+                                    max_flips = bit_sync_hist_[c][idx];
+                                    bit_boundary_offset_[c] = idx;
+                                }
+                            }
+                            int other_flips = total_flips - max_flips;
+                            if (max_flips >= 12 && max_flips <= 40 && max_flips > other_flips)
+                            {
                                 bit_sync_done_[c] = true;
-                                sbas_sym_count_[c] = 0;
-                                if (!waas_decoders_[c])
-                                    waas_decoders_[c] = new WaasDecoder(ch.prn);
-                                debug_log_cb("WAAS 500-SPS SYMBOL SYNC LOCKED PRN " + std::to_string(ch.prn) +
+                                bit_accumulator_[c] = 0;
+                                ms_in_current_bit_[c] = (bit_sync_idx_[c] + 20 - bit_boundary_offset_[c]) % 20;
+                                pending_rollover_[c] = 0;
+                                if (!decoders_[c])
+                                    decoders_[c] = new NavDecoder(ch.prn);
+                                if (ConstellationManager::getInstance().hasValidEphemeris(ch.prn))
+                                {
+                                    decoders_[c]->inject_ephemeris(ConstellationManager::getInstance().getEphemeris(ch.prn));
+                                    debug_log_cb("HOT START: Injected stored ephemeris for PRN " + std::to_string(ch.prn));
+                                }
+                                debug_log_cb("BIT SYNC LOCKED PRN " + std::to_string(ch.prn) +
                                              " | Bin: " + std::to_string(bit_boundary_offset_[c]) +
-                                             " | Flips: " + std::to_string(max_flips) + "/" + std::to_string(min_flips));
+                                             " | Flips: " + std::to_string(max_flips));
                             }
                             else
                             {
                                 bit_epochs_[c] = 0;
-                                bit_sync_hist_[c][0] = 0;
-                                bit_sync_hist_[c][1] = 0;
+                                std::fill(std::begin(bit_sync_hist_[c]), std::end(bit_sync_hist_[c]), 0);
                             }
                         }
                     }
                 }
                 else
                 {
-                    if ((bit_sync_idx_[c] % 2) == bit_boundary_offset_[c])
+                    if (ms_in_current_bit_[c] >= 20)
                     {
-                        sbas_sym_count_[c]++;
-                        if (waas_decoders_[c])
+                        int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
+                        if (decoders_[c])
                         {
-                            waas_decoders_[c]->process_soft_symbol(bit_accumulator_[c]);
+                            if (decoders_[c]->is_synced() || (chan_pli_[c] > 0.20f && ch.c_n0_db_hz > 28.5f))
+                            {
+                                decoders_[c]->process_bit(nav_bit);
+                            }
                         }
                         bit_accumulator_[c] = 0;
-
-                        // Keep locked Viterbi 2-ms symbol pairing phase-continuous across code rollovers
-                        pending_rollover_[c] = 0;
+                        ms_in_current_bit_[c] -= 20;
                     }
+
                     bit_accumulator_[c] += ip;
-                    bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 2;
-                }
-            }
-            else if (!bit_sync_done_[c])
-            {
-                // Allow bit-sync histogram collection on weaker/mid-elevation SVs (>= 28.5 dB-Hz)
-                if (chan_pli_[c] > 0.18f && ch.c_n0_db_hz > 28.5f)
-                {
-                    int current_sign = (ip > 0) ? 1 : -1;
-                    int prev_sign = (prev_ip_[c] > 0) ? 1 : -1;
-                    if (current_sign != prev_sign)
-                        bit_sync_hist_[c][bit_sync_idx_[c]]++;
-
+                    ms_in_current_bit_[c]++;
                     bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
-                    bit_epochs_[c]++;
-
-                    if (bit_epochs_[c] >= 1000)
-                    {
-                        int max_flips = 0;
-                        int total_flips = 0;
-                        for (int idx = 0; idx < 20; idx++)
-                        {
-                            total_flips += bit_sync_hist_[c][idx];
-                            if (bit_sync_hist_[c][idx] > max_flips)
-                            {
-                                max_flips = bit_sync_hist_[c][idx];
-                                bit_boundary_offset_[c] = idx;
-                            }
-                        }
-                        int other_flips = total_flips - max_flips;
-                        if (max_flips >= 12 && max_flips <= 40 && max_flips > other_flips)
-                        {
-                            bit_sync_done_[c] = true;
-                            bit_accumulator_[c] = 0;
-                            ms_in_current_bit_[c] = (bit_sync_idx_[c] + 20 - bit_boundary_offset_[c]) % 20;
-                            pending_rollover_[c] = 0;
-                            if (!decoders_[c])
-                                decoders_[c] = new NavDecoder(ch.prn);
-                            if (ConstellationManager::getInstance().hasValidEphemeris(ch.prn))
-                            {
-                                decoders_[c]->inject_ephemeris(ConstellationManager::getInstance().getEphemeris(ch.prn));
-                                debug_log_cb("HOT START: Injected stored ephemeris for PRN " + std::to_string(ch.prn));
-                            }
-                            debug_log_cb("BIT SYNC LOCKED PRN " + std::to_string(ch.prn) +
-                                         " | Bin: " + std::to_string(bit_boundary_offset_[c]) +
-                                         " | Flips: " + std::to_string(max_flips));
-                        }
-                        else
-                        {
-                            bit_epochs_[c] = 0;
-                            std::fill(std::begin(bit_sync_hist_[c]), std::end(bit_sync_hist_[c]), 0);
-                        }
-                    }
                 }
+                prev_ip_[c] = ip;
             }
-            else
-            {
-                // Advance C/A code epoch counter within current 20-epoch navigation bit
-                // (immediately compensated for any sub_ms 0<->1 wrap on this exact millisecond!)
-                if (ms_in_current_bit_[c] >= 20)
-                {
-                    int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
-                    if (decoders_[c])
-                    {
-                        if (decoders_[c]->is_synced() || (chan_pli_[c] > 0.20f && ch.c_n0_db_hz > 28.5f))
-                        {
-                            decoders_[c]->process_bit(nav_bit);
-                        }
-                    }
-                    bit_accumulator_[c] = 0;
-                    ms_in_current_bit_[c] -= 20;
-                }
-
-                bit_accumulator_[c] += ip;
-                ms_in_current_bit_[c] += 1 + rollover_delta;
-                if (ms_in_current_bit_[c] < 0) ms_in_current_bit_[c] = 0;
-                bit_sync_idx_[c] = (bit_sync_idx_[c] + 1) % 20;
-            }
-            prev_ip_[c] = ip;
         }
     }
 }
@@ -707,7 +695,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                 {
                     for (int c = 0; c < NUM_CHANNELS; c++)
                     {
-                        if (snap.channels[c].prn == o.prn && (diff > 1.0 || (decoders_[c] && decoders_[c]->get_parity_fail_count() > 0)))
+                        if (snap.channels[c].prn == o.prn && diff > 0.050)
                         {
                             soft_resync_channel_locked(c);
                         }
@@ -735,6 +723,8 @@ void ChannelManager::soft_resync_channel_locked(int c)
 {
     if (decoders_[c])
         decoders_[c]->reset_sync();
+    last_seen_bit_tx_[c] = 0.0;
+    stale_decoder_count_[c] = 0;
     if (waas_decoders_[c])
         waas_decoders_[c]->reset_sync();
     bit_sync_done_[c] = false;

@@ -377,8 +377,9 @@ int main(int argc, char *argv[])
                             last_pvt.used_prns.clear();
                             last_pvt.num_sats = (int)pvt_obs.size();
                             PvtSolver::reset_ekf();
+                            chan_mgr.soft_resync_all();
                             consecutive_pvt_rejections = 0;
-                            push_log("[-] WARNING: PVT Integrity lost. Resetting EKF state.");
+                            push_log("[-] WARNING: PVT Integrity lost. Resetting EKF & re-syncing channels.");
                             write_debug_log("[-] WARNING: PVT Integrity lost. Resetting EKF state.");
                         }
                     }
