@@ -619,10 +619,11 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                         dt_toe += 604800.0;
                     if (std::fabs(dt_toe) > 10800.0)
                     {
-                        // Purge expired Hot-Start ephemeris from ConstellationManager cache
+                        // Purge expired Hot-Start ephemeris from ConstellationManager cache & reset decoder
                         Ephemeris expired_eph = {};
                         expired_eph.isValid = false;
                         ConstellationManager::getInstance().commitEphemeris(ch.prn, expired_eph);
+                        if (decoders_[c]) decoders_[c]->reset_sync();
                         continue;
                     }
 

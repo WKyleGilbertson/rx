@@ -352,9 +352,8 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                     bool from_eph = false;
                     bool has_el = predict_az_el_doppler(prn, eval_tow, eval_pvt, az, el, pred_dop, from_eph);
 
-                    bool below_mask = has_el && (el < 5.0 || (!in_pvt && el < 8.5 && ch.doppler_hz < -1500.0));
-                    bool unused_receding = (!in_pvt && ch.tracked_ms > 90000 && high_el_waiting &&
-                                            (ch.doppler_hz < -2800.0 || ch.c_n0_db_hz < 33.5f || (has_el && el < 12.0)));
+                    bool below_mask = has_el && (el < 5.0 || (!in_pvt && el < 8.5));
+                    bool unused_receding = (!in_pvt && ch.tracked_ms > 90000 && high_el_waiting);
 
                     if (below_mask || unused_receding) {
                         set_prn_cooldown(prn);
