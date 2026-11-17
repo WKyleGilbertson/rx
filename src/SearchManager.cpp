@@ -297,7 +297,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                                             ipc_queue_t* cmd_queue,
                                             std::function<void(const std::string&)> ui_log_cb)
 {
-    // Proactively evict any GPS satellite that has set below 4.5 deg elevation (below the 5.0 deg PVT mask)
+    // Proactively evict setting (< 5.0 deg) or unused receding GPS satellites when better SVs are visible
     {
         PvtSolution eval_pvt;
         bool has_pos = false;
@@ -306,17 +306,62 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             eval_pvt = rx_pvt_;
             has_pos = has_rx_pos_ && (ConstellationManager::getInstance().getAlmanacCount() >= 4);
         }
-        if (has_pos && eval_pvt.rx_tow_sec > 0.0) {
+        if (has_pos) {
+            double eval_tow = eval_pvt.rx_tow_sec;
+            if (eval_tow <= 0.0) {
+                int leap_secs = 18;
+                auto utc = ConstellationManager::getInstance().getUtc();
+                if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+                eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+            }
+
+            // Check if there is at least one untracked high-elevation (>= 20 deg) GPS candidate not on cooldown
+            bool high_el_waiting = false;
+            {
+                std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);
+                auto now = std::chrono::steady_clock::now();
+                for (uint8_t p = 1; p <= 32; ++p) {
+                    if (masked_prns_.count(p)) continue;
+                    if (prn_cooldowns_.count(p) &&
+                        std::chrono::duration_cast<std::chrono::seconds>(now - prn_cooldowns_[p]).count() < 25) {
+                        continue;
+                    }
+                    bool tracked = false;
+                    for (int ch_i = 0; ch_i < NUM_CHANNELS; ++ch_i) {
+                        if (snap.channels[ch_i].state != TrackingState::IDLE && snap.channels[ch_i].prn == p) {
+                            tracked = true;
+                            break;
+                        }
+                    }
+                    if (tracked) continue;
+                    double az = 0.0, el = 0.0, pd = 0.0;
+                    bool fe = false;
+                    if (predict_az_el_doppler(p, eval_tow, eval_pvt, az, el, pd, fe) && el >= 20.0) {
+                        high_el_waiting = true;
+                        break;
+                    }
+                }
+            }
+
             for (int c = 0; c < NUM_CHANNELS; ++c) {
-                uint8_t prn = snap.channels[c].prn;
-                if (snap.channels[c].state != TrackingState::IDLE && prn >= 1 && prn <= 32 && snap.channels[c].tracked_ms > 60000) {
+                const auto& ch = snap.channels[c];
+                uint8_t prn = ch.prn;
+                if (ch.state != TrackingState::IDLE && prn >= 1 && prn <= 32 && ch.tracked_ms > 60000) {
+                    bool in_pvt = std::find(eval_pvt.used_prns.begin(), eval_pvt.used_prns.end(), prn) != eval_pvt.used_prns.end();
                     double az = 0.0, el = 90.0, pred_dop = 0.0;
                     bool from_eph = false;
-                    if (predict_az_el_doppler(prn, eval_pvt.rx_tow_sec, eval_pvt, az, el, pred_dop, from_eph) && el < 4.5) {
+                    bool has_el = predict_az_el_doppler(prn, eval_tow, eval_pvt, az, el, pred_dop, from_eph);
+
+                    bool below_mask = has_el && (el < 5.0 || (!in_pvt && el < 8.5 && ch.doppler_hz < -1500.0));
+                    bool unused_receding = (!in_pvt && ch.tracked_ms > 90000 && high_el_waiting &&
+                                            (ch.doppler_hz < -2800.0 || ch.c_n0_db_hz < 33.5f || (has_el && el < 12.0)));
+
+                    if (below_mask || unused_receding) {
                         set_prn_cooldown(prn);
                         ChannelControlCommand dis_cmd = { (uint8_t)c, 0, false, 0.0, 0.0, false };
                         ipc_queue_send(cmd_queue, &dis_cmd, 100);
-                        ui_log_cb("[*] Evicted setting PRN " + std::to_string(prn) + " on CH " + std::to_string(c) + " (El < 4.5 deg)");
+                        std::string reason = below_mask ? "(El < 5.0 deg / setting)" : "(Unused in PVT & receding)";
+                        ui_log_cb("[*] Evicted PRN " + std::to_string(prn) + " on CH " + std::to_string(c) + " " + reason);
                         return;
                     }
                 }
