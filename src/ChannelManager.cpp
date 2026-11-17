@@ -549,9 +549,9 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         {
             // DO-229E §2.1.4.1.2: Measurement Quality Monitoring (SNR, Phase Lock, & Smoothing Convergence)
             // Gate on smoothed ema_cn0_ and authoritative trkchan PLI so 1-ms thermal noise dips don't flicker SVs
-            float min_cn0 = is_sbas ? 36.0f : 37.5f;
-            float min_pli = 0.80f;
-            int min_hatch_ms = is_sbas ? 15000 : 3000;
+            float min_cn0 = is_sbas ? 35.0f : 34.0f;
+            float min_pli = is_sbas ? 0.75f : 0.65f;
+            int min_hatch_ms = is_sbas ? 15000 : 2000;
 
             if (chan_pli_[c] < min_pli || ema_cn0_[c] < min_cn0 || hatch_count_[c] < min_hatch_ms)
             {
@@ -568,7 +568,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
 
             if (is_sbas)
             {
-                if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
+                if (waas_decoders_[c] && waas_decoders_[c]->is_synced() && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
                 {
                     double approx_geo_tx = ref_gps_tow - 0.055;
                     double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);

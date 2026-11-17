@@ -206,7 +206,7 @@ public:
         }
 
         // DO-229E §2.1.1.5.2(b) & Appendix R (§R.3.2.1): Pre-Fit Step Detector
-        if (ekf.initialized && prep.clean_obs.size() >= 5 && last_fix.pdop < 5.0) {
+        if (ekf.initialized && prep.clean_obs.size() >= 5 && last_fix.pdop < 12.0) {
             std::vector<double> inno(prep.clean_obs.size(), 0.0);
             std::vector<double> gps_inno;
             for (size_t i = 0; i < prep.clean_obs.size(); ++i) {
