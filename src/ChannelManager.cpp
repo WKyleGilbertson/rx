@@ -249,10 +249,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                         int8_t nav_bit = (bit_accumulator_[c] > 0) ? 1 : -1;
                         if (decoders_[c])
                         {
-                            if (decoders_[c]->is_synced() || (chan_pli_[c] > 0.20f && ch.c_n0_db_hz > 28.5f))
-                            {
-                                decoders_[c]->process_bit(nav_bit);
-                            }
+                            decoders_[c]->process_bit(nav_bit);
                         }
                         bit_accumulator_[c] = 0;
                         ms_in_current_bit_[c] -= 20;
@@ -619,11 +616,12 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                         dt_toe += 604800.0;
                     if (std::fabs(dt_toe) > 10800.0)
                     {
-                        // Purge expired Hot-Start ephemeris from ConstellationManager cache & reset decoder
+                        // Purge expired Hot-Start ephemeris from ConstellationManager cache & clear stale ephemeris
                         Ephemeris expired_eph = {};
                         expired_eph.isValid = false;
                         ConstellationManager::getInstance().commitEphemeris(ch.prn, expired_eph);
-                        if (decoders_[c]) decoders_[c]->reset_sync();
+                        if (decoders_[c]) decoders_[c]->clear_ephemeris();
+                        eph_logged_[c] = false;
                         continue;
                     }
 

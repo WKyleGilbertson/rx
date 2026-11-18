@@ -38,6 +38,19 @@ public:
         _shiftReg = 0;
         _currentSubframeStartTow = 0.0;
     }
+
+    void clear_ephemeris() {
+        _ephemeris = {};
+        _ephemeris.isValid = false;
+        _staging_eph = {};
+        _staging_eph.prn = _prn;
+        _hasSF1 = false;
+        _hasSF2 = false;
+        _hasSF3 = false;
+        _iode1 = 0xFF;
+        _iode2 = 0xFE;
+        _iode3 = 0xFD;
+    }
     // Used at startup by StartupManager to restore SF1..5 from EEPROM
     void ingest_stored_subframe(int subframeID, const uint32_t words[10]) {
         for (int i = 0; i < 10; ++i) {

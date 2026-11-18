@@ -541,7 +541,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 // Direct single-bin Almanac/Ephemeris mining (1 coarse bin + 250 Hz parabolic straddle),
                 // fallback to ±1 bin only if single-bin misses
                 fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin, c_bin, bb, refine_ms);
-                if (!fft_res.found || fft_res.snr <= 10.5f) {
+                if (!fft_res.found || fft_res.snr <= 11.2f) {
                     fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
                 }
             }
@@ -549,7 +549,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
         // ONLY hand off if the live baseband capture verified a real correlation peak!
         // Never seed a stale code phase from an old scan, as code phase drifts every millisecond.
-        if (fft_res.found && fft_res.snr > 10.5f) {
+        if (fft_res.found && fft_res.snr > 11.2f) {
             ChannelControlCommand cmd = {
                 .channel_idx           = (uint8_t)assigned_ch,
                 .target_prn            = t.prn,
