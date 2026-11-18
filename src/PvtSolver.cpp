@@ -168,8 +168,6 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         if (pos_jump > 150.0) {
             if (well_constrained_wls) g_ekf.reset();
             else step_ok = false;
-        } else if (pos_jump > 25.0 && well_constrained_wls) {
-            g_ekf.reset();
         }
     } else if (prep.has_prior_pos && prep.prior_age_any < 60.0) {
         double max_jump_m = 150.0 + 300.0 * prep.prior_age_any;

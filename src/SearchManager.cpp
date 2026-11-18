@@ -191,15 +191,16 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
             int prn;
             int min_b;
             int max_b;
-            double el;
+            double score;
         };
         std::vector<ScanCandidate> scan_list;
+        double scan_tcxo_hz = local_pvt.clock_drift_ppb * 1.57542;
 
         for (int prn = 1; prn <= 32; ++prn) {
             if (currently_tracked.count((uint8_t)prn)) continue;
 
             int min_b = -20, max_b = 20;
-            double el = 90.0;
+            double score = 90.0;
             if (use_targeted) {
                 double az = 0.0, pred_el = 0.0, pred_dop = 0.0;
                 bool from_eph = false;
@@ -207,7 +208,8 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                     if (pred_el < 5.0) {
                         continue; // Below 5 deg elevation mask — skip!
                     }
-                    el = pred_el;
+                    double radial_dop = pred_dop + scan_tcxo_hz;
+                    score = pred_el + ((radial_dop > 150.0) ? 18.0 : 0.0);
                     int center_bin = (int)std::round(pred_dop / 500.0);
                     // Almanac/Ephemeris + TCXO drift predicts Doppler within +/-200 Hz: mine 1 center bin!
                     int half_span = (local_pvt.valid && local_pvt.rx_tow_sec > 0.0) ? 0 : 1;
@@ -215,12 +217,12 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
                     max_b = std::min( 20, center_bin + half_span);
                 }
             }
-            scan_list.push_back({prn, min_b, max_b, el});
+            scan_list.push_back({prn, min_b, max_b, score});
         }
 
         if (use_targeted) {
             std::sort(scan_list.begin(), scan_list.end(), [](const ScanCandidate& a, const ScanCandidate& b) {
-                return a.el > b.el;
+                return a.score > b.score;
             });
         }
 
@@ -352,7 +354,9 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                     bool from_eph = false;
                     bool has_el = predict_az_el_doppler(prn, eval_tow, eval_pvt, az, el, pred_dop, from_eph);
 
-                    bool below_mask = has_el && (el < 5.0 || (!in_pvt && el < 8.5));
+                    double eval_tcxo_hz = eval_pvt.clock_drift_ppb * 1.57542;
+                    bool is_receding = has_el && ((pred_dop + eval_tcxo_hz) < -400.0);
+                    bool below_mask = has_el && (el < 5.0 || (!in_pvt && el < 8.5) || (el < 9.0 && is_receding && high_el_waiting));
                     bool unused_receding = (!in_pvt && ch.tracked_ms > 90000 && high_el_waiting);
 
                     if (below_mask || unused_receding) {
@@ -394,9 +398,10 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         struct MinedCand {
             uint8_t prn;
             double doppler_hz;
-            double el_deg;
+            double score;
         };
         std::vector<MinedCand> mined;
+        double mine_tcxo_hz = mine_pvt.clock_drift_ppb * 1.57542;
         for (uint8_t p = 1; p <= 32; ++p) {
             bool in_targets = false;
             for (const auto& existing : targets) {
@@ -406,11 +411,13 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             double az = 0.0, el = 0.0, pred_dop = 0.0;
             bool from_eph = false;
             if (predict_az_el_doppler(p, eval_tow, mine_pvt, az, el, pred_dop, from_eph) && el >= 10.0) {
-                mined.push_back({p, pred_dop, el});
+                double radial_dop = pred_dop + mine_tcxo_hz;
+                double score = el + ((radial_dop > 150.0) ? 18.0 : 0.0);
+                mined.push_back({p, pred_dop, score});
             }
         }
         std::sort(mined.begin(), mined.end(), [](const MinedCand& a, const MinedCand& b) {
-            return a.el_deg > b.el_deg;
+            return a.score > b.score;
         });
         for (const auto& mc : mined) {
             targets.push_back({mc.prn, mc.doppler_hz, 0.0, 12.0});
