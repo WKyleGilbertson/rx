@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <iostream>
 #include <csignal>
 #include <atomic>
@@ -367,6 +368,18 @@ int main(int argc, char *argv[])
                         int gps_cnt = 0;
                         for (const auto& o : pvt_obs) if (!o.is_sbas) gps_cnt++;
                         if (gps_cnt >= 4) consecutive_pvt_rejections++;
+                        static auto last_rej_log = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+                        auto now_rej = std::chrono::steady_clock::now();
+                        if (std::chrono::duration_cast<std::chrono::seconds>(now_rej - last_rej_log).count() >= 3)
+                        {
+                            last_rej_log = now_rej;
+                            char skip_buf[220];
+                            std::snprintf(skip_buf, sizeof(skip_buf),
+                                          "[DBG] PVT rejected: obs=%zu, gps=%d, sol_sats=%d (waas=%d), pdop=%.2f, streak=%d",
+                                          pvt_obs.size(), gps_cnt, candidate.num_sats, candidate.num_waas,
+                                          candidate.pdop, consecutive_pvt_rejections);
+                            write_debug_log(skip_buf);
+                        }
                         if (!last_pvt.valid) {
                             last_pvt.num_sats = (int)pvt_obs.size();
                         }
@@ -387,6 +400,17 @@ int main(int argc, char *argv[])
                 else
                 {
                     last_pvt.num_sats = (int)pvt_obs.size();
+                    static auto last_low_log = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+                    auto now_low = std::chrono::steady_clock::now();
+                    if (std::chrono::duration_cast<std::chrono::seconds>(now_low - last_low_log).count() >= 3)
+                    {
+                        last_low_log = now_low;
+                        char low_buf[192];
+                        std::snprintf(low_buf, sizeof(low_buf),
+                                      "[DBG] No PVT fix: pvt_obs=%zu (<4), active_ch=%d",
+                                      pvt_obs.size(), active_channels);
+                        write_debug_log(low_buf);
+                    }
                 }
             }
 
