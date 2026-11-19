@@ -338,7 +338,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                     if (tracked) continue;
                     double az = 0.0, el = 0.0, pd = 0.0;
                     bool fe = false;
-                    if (predict_az_el_doppler(p, eval_tow, eval_pvt, az, el, pd, fe) && el >= 20.0) {
+                    if (predict_az_el_doppler(p, eval_tow, eval_pvt, az, el, pd, fe) && el >= 15.0) {
                         high_el_waiting = true;
                         break;
                     }
@@ -348,7 +348,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             for (int c = 0; c < NUM_CHANNELS; ++c) {
                 const auto& ch = snap.channels[c];
                 uint8_t prn = ch.prn;
-                if (ch.state != TrackingState::IDLE && prn >= 1 && prn <= 32 && ch.tracked_ms > 60000) {
+                if (ch.state != TrackingState::IDLE && prn >= 1 && prn <= 32 && ch.tracked_ms > 45000) {
                     bool in_pvt = std::find(eval_pvt.used_prns.begin(), eval_pvt.used_prns.end(), prn) != eval_pvt.used_prns.end();
                     double az = 0.0, el = 90.0, pred_dop = 0.0;
                     bool from_eph = false;
@@ -357,7 +357,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                     double eval_tcxo_hz = eval_pvt.clock_drift_ppb * 1.57542;
                     bool is_receding = has_el && ((pred_dop + eval_tcxo_hz) < -400.0);
                     bool below_mask = has_el && (el < 5.0 || (!in_pvt && el < 8.5) || (el < 9.0 && is_receding && high_el_waiting));
-                    bool unused_receding = (!in_pvt && ch.tracked_ms > 90000 && high_el_waiting);
+                    bool unused_receding = (!in_pvt && ch.tracked_ms > 60000 && high_el_waiting);
 
                     if (below_mask || unused_receding) {
                         set_prn_cooldown(prn);
@@ -365,7 +365,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                         ipc_queue_send(cmd_queue, &dis_cmd, 100);
                         std::string reason = below_mask ? "(El < 5.0 deg / setting)" : "(Unused in PVT & receding)";
                         ui_log_cb("[*] Evicted PRN " + std::to_string(prn) + " on CH " + std::to_string(c) + " " + reason);
-                        return;
+                        continue;
                     }
                 }
             }
@@ -403,6 +403,23 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         std::vector<MinedCand> mined;
         double mine_tcxo_hz = mine_pvt.clock_drift_ppb * 1.57542;
         for (uint8_t p = 1; p <= 32; ++p) {
+            if (masked_prns_.count(p)) continue;
+            bool already_tr = false;
+            for (int c = 0; c < NUM_CHANNELS; ++c) {
+                if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn == p) {
+                    already_tr = true;
+                    break;
+                }
+            }
+            if (already_tr) continue;
+            {
+                std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);
+                if (prn_cooldowns_.count(p) &&
+                    std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::steady_clock::now() - prn_cooldowns_[p]).count() < 15) {
+                    continue;
+                }
+            }
             bool in_targets = false;
             for (const auto& existing : targets) {
                 if (existing.prn == p) { in_targets = true; break; }

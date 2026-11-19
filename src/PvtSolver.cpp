@@ -160,12 +160,15 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
     // 4. Solution Sanity & EKF Consistency Gate
     bool step_ok = true;
-    bool well_constrained_wls = (prep.clean_gps_sats >= 5 && sol.pdop < 4.5 && max_norm_res <= 0.75);
+    bool well_constrained_wls = (N >= 5 && prep.clean_gps_sats >= 4 && sol.pdop < 4.5 && max_norm_res <= 0.75);
     if (g_ekf.initialized) {
         double pos_jump = std::sqrt((xu - g_ekf.x[0])*(xu - g_ekf.x[0]) +
                                     (yu - g_ekf.x[1])*(yu - g_ekf.x[1]) +
                                     (zu - g_ekf.x[2])*(zu - g_ekf.x[2]));
-        if (pos_jump > 150.0) {
+        // 4-SV fixes have zero FDE redundancy; reject weak geometry or >12m excursions
+        if (N == 4 && (sol.pdop > 4.2 || max_norm_res > 0.45 || pos_jump > 12.0)) {
+            step_ok = false;
+        } else if (pos_jump > 150.0) {
             if (well_constrained_wls) g_ekf.reset();
             else step_ok = false;
         }
