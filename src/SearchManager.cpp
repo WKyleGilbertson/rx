@@ -345,6 +345,20 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 }
             }
 
+            int gps_in_pvt = 0, cur_waas = 0;
+            for (int p : eval_pvt.used_prns) if (p >= 1 && p <= 32) gps_in_pvt++;
+            for (int c = 0; c < NUM_CHANNELS; ++c) {
+                if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn >= 120) cur_waas++;
+            }
+            if (gps_in_pvt < 5 && cur_waas >= 2 && high_el_waiting &&
+                snap.channels[6].state != TrackingState::IDLE && snap.channels[6].prn >= 120) {
+                uint8_t w_prn = snap.channels[6].prn;
+                set_prn_cooldown(w_prn);
+                ChannelControlCommand dis_cmd = { 6, 0, false, 0.0, 0.0, false };
+                ipc_queue_send(cmd_queue, &dis_cmd, 100);
+                ui_log_cb("[*] Yielded 2nd WAAS PRN " + std::to_string(w_prn) + " on CH 6 (GPS < 5)");
+            }
+
             for (int c = 0; c < NUM_CHANNELS; ++c) {
                 const auto& ch = snap.channels[c];
                 uint8_t prn = ch.prn;
@@ -416,7 +430,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);
                 if (prn_cooldowns_.count(p) &&
                     std::chrono::duration_cast<std::chrono::seconds>(
-                        std::chrono::steady_clock::now() - prn_cooldowns_[p]).count() < 15) {
+                        std::chrono::steady_clock::now() - prn_cooldowns_[p]).count() < 45) {
                     continue;
                 }
             }
@@ -477,7 +491,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             if (prn_cooldowns_.count(t.prn)) {
                 auto el = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::steady_clock::now() - prn_cooldowns_[t.prn]).count();
-                int cd_sec = (active_gps < 5) ? 8 : 20;
+                int cd_sec = 45;
                 if (el < cd_sec) continue;
             }
 
