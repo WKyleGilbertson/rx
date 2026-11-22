@@ -369,7 +369,8 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                         u.state_str = "EPH-LK";
                         u.eph_locked = true;
                         const auto &eph = decoders_[c]->get_ephemeris();
-                        if (eph.weekNumber > 0)
+                        if (eph.weekNumber > 0 &&
+                            (latest_gps_week == 0 || ((eph.weekNumber - latest_gps_week) & 0x3FFU) < 512U))
                             latest_gps_week = eph.weekNumber;
                         ConstellationManager::getInstance().commitEphemeris(ch.prn, eph);
                         if (!eph_logged_[c])
