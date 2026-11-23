@@ -345,12 +345,17 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 }
             }
 
-            int gps_in_pvt = 0, cur_waas = 0;
+            bool has_live_pvt = (eval_pvt.valid && !eval_pvt.used_prns.empty());
+            int gps_in_pvt = 0, cur_gps = 0, cur_waas = 0;
             for (int p : eval_pvt.used_prns) if (p >= 1 && p <= 32) gps_in_pvt++;
             for (int c = 0; c < NUM_CHANNELS; ++c) {
-                if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn >= 120) cur_waas++;
+                if (snap.channels[c].state != TrackingState::IDLE) {
+                    if (snap.channels[c].prn >= 120) cur_waas++;
+                    else if (snap.channels[c].prn >= 1 && snap.channels[c].prn <= 32) cur_gps++;
+                }
             }
-            if (gps_in_pvt < 5 && cur_waas >= 2 && high_el_waiting &&
+            bool need_gps_ch = has_live_pvt ? (gps_in_pvt < 5) : (cur_gps < 5);
+            if (need_gps_ch && cur_waas >= 2 && high_el_waiting &&
                 snap.channels[6].state != TrackingState::IDLE && snap.channels[6].prn >= 120) {
                 uint8_t w_prn = snap.channels[6].prn;
                 set_prn_cooldown(w_prn);
@@ -370,8 +375,8 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
                     double eval_tcxo_hz = eval_pvt.clock_drift_ppb * 1.57542;
                     bool is_receding = has_el && ((pred_dop + eval_tcxo_hz) < -400.0);
-                    bool below_mask = has_el && (el < 5.0 || (!in_pvt && el < 8.5) || (el < 9.0 && is_receding && high_el_waiting));
-                    bool unused_receding = (!in_pvt && ch.tracked_ms > 60000 && high_el_waiting);
+                    bool below_mask = has_el && (el < 5.0 || (has_live_pvt && !in_pvt && el < 8.5) || (el < 9.0 && is_receding && high_el_waiting));
+                    bool unused_receding = (has_live_pvt && !in_pvt && ch.tracked_ms > 60000 && high_el_waiting);
 
                     if (below_mask || unused_receding) {
                         set_prn_cooldown(prn);
@@ -379,7 +384,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                         ipc_queue_send(cmd_queue, &dis_cmd, 100);
                         std::string reason = below_mask ? "(El < 5.0 deg / setting)" : "(Unused in PVT & receding)";
                         ui_log_cb("[*] Evicted PRN " + std::to_string(prn) + " on CH " + std::to_string(c) + " " + reason);
-                        continue;
+                        break;
                     }
                 }
             }
