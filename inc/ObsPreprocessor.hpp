@@ -1,4 +1,7 @@
 #pragma once
+#include <string>
+#include <cstdio>
+inline std::string g_obs_drop_diag;
 #include <vector>
 #include <cmath>
 #include <algorithm>
@@ -176,6 +179,7 @@ public:
         prep.has_live_prior = (ekf.initialized && prior_age_sec < 2.5);
         double dynamic_gate_m = prep.has_prior_pos ? std::min(25000.0, 150.0 + 300.0 * std::min(prep.prior_age_any, 60.0)) : 25000.0;
         double gate_sec = (prep.has_live_prior ? 150.0 : dynamic_gate_m) / PvtSolver::C_MPS;
+        g_obs_drop_diag.clear();
 
         for (size_t i = 0; i < M_coarse; ++i) {
             double sat_gate = coarse_obs[i].is_sbas ? (90.0 / PvtSolver::C_MPS) : gate_sec;
@@ -202,6 +206,12 @@ public:
                 double atmos_m = PvtSolver::compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i],
                                                                   prep.xu, prep.yu, prep.zu, coarse_obs[i].tx_time_sec);
                 prep.pr_m.push_back(((prep.t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * PvtSolver::C_MPS - atmos_m);
+            } else {
+                char dbuf[48];
+                std::snprintf(dbuf, sizeof(dbuf), "%s%u(%+.2fms)",
+                              g_obs_drop_diag.empty() ? "" : ",",
+                              (unsigned)coarse_obs[i].prn, rx_diff * 1000.0);
+                g_obs_drop_diag += dbuf;
             }
         }
 
@@ -261,11 +271,15 @@ public:
                 PvtSolver::compute_az_el(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
                                          prep.xu, prep.yu, prep.zu, ref_lat, ref_lon, az_d, el_d);
                 if (el_d < 5.0 && prep.clean_obs.size() > 4) {
-                    prep.clean_obs.erase(prep.clean_obs.begin() + i);
-                    prep.sv_x.erase(prep.sv_x.begin() + i);
-                    prep.sv_y.erase(prep.sv_y.begin() + i);
-                    prep.sv_z.erase(prep.sv_z.begin() + i);
-                    prep.pr_m.erase(prep.pr_m.begin() + i);
+                    int gps_left = 0;
+                    for (const auto& co : prep.clean_obs) if (!co.is_sbas) gps_left++;
+                    if (prep.clean_obs[i].is_sbas || gps_left > 4) {
+                        prep.clean_obs.erase(prep.clean_obs.begin() + i);
+                        prep.sv_x.erase(prep.sv_x.begin() + i);
+                        prep.sv_y.erase(prep.sv_y.begin() + i);
+                        prep.sv_z.erase(prep.sv_z.begin() + i);
+                        prep.pr_m.erase(prep.pr_m.begin() + i);
+                    }
                 }
             }
         }

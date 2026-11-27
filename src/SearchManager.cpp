@@ -309,12 +309,16 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             has_pos = has_rx_pos_ && (ConstellationManager::getInstance().getAlmanacCount() >= 4);
         }
         if (has_pos) {
-            double eval_tow = eval_pvt.rx_tow_sec;
-            if (eval_tow <= 0.0) {
-                int leap_secs = 18;
-                auto utc = ConstellationManager::getInstance().getUtc();
-                if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
-                eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+            int leap_secs = 18;
+            auto utc = ConstellationManager::getInstance().getUtc();
+            if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+            double sys_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+            if (sys_tow < 0.0) sys_tow += 604800.0;
+            double eval_tow = sys_tow;
+            if (eval_pvt.valid && eval_pvt.rx_tow_sec > 0.0) {
+                double dt = std::fabs(sys_tow - eval_pvt.rx_tow_sec);
+                if (dt > 302400.0) dt = 604800.0 - dt;
+                if (dt < 30.0) eval_tow = eval_pvt.rx_tow_sec;
             }
 
             // Check if there is at least one untracked high-elevation (>= 20 deg) GPS candidate not on cooldown
@@ -407,12 +411,16 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         can_mine = has_rx_pos_ && (ConstellationManager::getInstance().getAlmanacCount() >= 4);
     }
     if (can_mine) {
-        double eval_tow = mine_pvt.rx_tow_sec;
-        if (eval_tow <= 0.0) {
-            int leap_secs = 18;
-            auto utc = ConstellationManager::getInstance().getUtc();
-            if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
-            eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+        int leap_secs = 18;
+        auto utc = ConstellationManager::getInstance().getUtc();
+        if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+        double sys_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+        if (sys_tow < 0.0) sys_tow += 604800.0;
+        double eval_tow = sys_tow;
+        if (mine_pvt.valid && mine_pvt.rx_tow_sec > 0.0) {
+            double dt = std::fabs(sys_tow - mine_pvt.rx_tow_sec);
+            if (dt > 302400.0) dt = 604800.0 - dt;
+            if (dt < 30.0) eval_tow = mine_pvt.rx_tow_sec;
         }
         struct MinedCand {
             uint8_t prn;
@@ -559,12 +567,16 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             use_pred = has_rx_pos_;
         }
         if (use_pred && t.prn <= 32) {
-            double eval_tow = local_pvt.rx_tow_sec;
-            if (eval_tow <= 0.0) {
-                int leap_secs = 18;
-                auto utc = ConstellationManager::getInstance().getUtc();
-                if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
-                eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+            int leap_secs = 18;
+            auto utc = ConstellationManager::getInstance().getUtc();
+            if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+            double sys_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+            if (sys_tow < 0.0) sys_tow += 604800.0;
+            double eval_tow = sys_tow;
+            if (local_pvt.valid && local_pvt.rx_tow_sec > 0.0) {
+                double dt = std::fabs(sys_tow - local_pvt.rx_tow_sec);
+                if (dt > 302400.0) dt = 604800.0 - dt;
+                if (dt < 30.0) eval_tow = local_pvt.rx_tow_sec;
             }
             if (eval_tow > 0.0) {
                 double az = 0.0, el = 0.0, pred_dop = 0.0;

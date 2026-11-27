@@ -373,11 +373,14 @@ int main(int argc, char *argv[])
                         if (std::chrono::duration_cast<std::chrono::seconds>(now_rej - last_rej_log).count() >= 3)
                         {
                             last_rej_log = now_rej;
-                            char skip_buf[220];
+                            extern std::string g_obs_drop_diag;
+                            char skip_buf[320];
                             std::snprintf(skip_buf, sizeof(skip_buf),
-                                          "[DBG] PVT rejected: obs=%zu, gps=%d, sol_sats=%d (waas=%d), pdop=%.2f, streak=%d",
+                                          "[DBG] PVT rejected: obs=%zu, gps=%d, sol_sats=%d (waas=%d), pdop=%.2f, streak=%d%s%s",
                                           pvt_obs.size(), gps_cnt, candidate.num_sats, candidate.num_waas,
-                                          candidate.pdop, consecutive_pvt_rejections);
+                                          candidate.pdop, consecutive_pvt_rejections,
+                                          g_obs_drop_diag.empty() ? "" : " | sat_gate_drops:",
+                                          g_obs_drop_diag.c_str());
                             write_debug_log(skip_buf);
                         }
                         if (!last_pvt.valid) {
