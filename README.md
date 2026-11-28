@@ -18,6 +18,44 @@ make -j4
 sudo ./start-trkd.sh
 sudo ./rxsh
 ```
+```
+===========================================================================
+                      rx — Software Layer & File Map
+===========================================================================
+
+ [Layer 3: PVT, EKF, Networking & UI — rxsh (C++17, 5 Hz PVT / 50 Hz UI)]
+   src/rxsh.cpp                  Top-level executive & 1PPS/clock steering
+   ├── PvtSolver.hpp/.cpp        WLS + 4-sigma RAIM FDE + EKF orchestrator
+   │    ├── ObsPreprocessor.hpp  Coarse median, WAAS 1-ms snap, DO-229E wts
+   │    ├── EphemerisMath.hpp/.cpp Keplerian orbits, Klobuchar, Saastamoinen
+   │    ├── VelocitySolver.hpp   3D Doppler WLS & ENU velocity
+   │    └── NavEkf.hpp           8-state EKF (pos, vel, clk bias/drift)
+   ├── NetworkInterface.hpp/.cpp UDP 16368 (JSON), 16369 (Raw), 16367 (C2)
+   └── NcursesDisplay.hpp        3-page TUI (Channels / PVT / Sky Map)
+                               ▲
+                               │ Observations & Decoded Ephemeris
+ [Layer 2: Acquisition, Channels & Persistence — rxsh (C++17)]
+   ├── SearchManager.hpp/.cpp    Open-sky (41-bin) & Almanac (1-bin) scans
+   │    └── AcqEng.h/.cpp        16K Hardware FFT parallel code-phase search
+   ├── ChannelManager.hpp/.cpp   Bit/symbol sync, 100s Hatch filter, evictions
+   │    ├── NavDecoder.h/.cpp    IS-GPS-200 Subframes 1–5 + DO-229E verify
+   │    └── WaasDecoder.hpp      500-sps Viterbi, CRC-24Q, MT 9 GEO ephemeris
+   ├── ConstellationManager.hpp  Thread-safe GPS/WAAS ephemeris & almanac DB
+   └── StartupManager / EepromStorage / NvramStorage (COLD..HOT boot)
+                               ▲
+                               │ /dev/shm/l1if_telemetry (Lockless SPSC)
+ [Layer 1: Hard-RT 1 kHz Tracking Daemon — l1iftrkd (Pure C, SCHED_FIFO)]
+   ├── src/l1iftrkd.c            1 ms /dev/spc read loop & zombie watchdog
+   └── inc/trkchan.h / .c        FLL/Costas PLL/DLL, C/N0, authoritative PLI
+                               ▲
+                               │ Pure-C Hardware & IPC Contract
+ [Layer 0: Shared Pure-C HAL & Core Library (linked by l1iftrkd & rxsh)]
+   ├── inc/l1if_hal.h / .c       Single owner of /dev/spc, UIO FFT/Snap, I2C
+   ├── inc/tracking_ipc.h        OS-agnostic C11/C++17 SPSC telemetry/cmd SHM
+   ├── inc/spc.h                 Kernel UAPI structs, IOCTLs & APB offsets
+   ├── inc/g2init.h / .c         GPS (1–32) & WAAS (120–158) Gold code seeds
+   └── inc/l1ifutil.h / .c       MAX2769 LUT unpackers & timebase utilities
+```
 
 ### Related Repositories
 * **Master Directory:** [git.navstargps.us](https://git.navstargps.us)
