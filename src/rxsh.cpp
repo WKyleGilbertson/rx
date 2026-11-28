@@ -367,7 +367,8 @@ int main(int argc, char *argv[])
                     {
                         int gps_cnt = 0;
                         for (const auto& o : pvt_obs) if (!o.is_sbas) gps_cnt++;
-                        if (gps_cnt >= 4) consecutive_pvt_rejections++;
+                        bool pure_pdop_reject = (candidate.pdop >= 10.0 && candidate.pdop < 99.0);
+                        if (gps_cnt >= 4 && !pure_pdop_reject) consecutive_pvt_rejections++;
                         static auto last_rej_log = std::chrono::steady_clock::now() - std::chrono::seconds(10);
                         auto now_rej = std::chrono::steady_clock::now();
                         if (std::chrono::duration_cast<std::chrono::seconds>(now_rej - last_rej_log).count() >= 3)

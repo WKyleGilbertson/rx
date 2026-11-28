@@ -198,6 +198,9 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
 
     // 2. Step CLOCK_REALTIME on large initial offsets (> 100 ms); otherwise smoothly slew via adjtimex()
     if (fabs(time_err_sec) > 0.100) {
+        if (ctx->pps_jammed && fabs(time_err_sec) > 5.0) {
+            return false;
+        }
         struct timespec ts_set;
         ts_set.tv_sec  = (time_t)floor(now_unix_sec);
         ts_set.tv_nsec = (long)((now_unix_sec - (double)ts_set.tv_sec) * 1e9);

@@ -183,7 +183,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
 
     // 5. Velocity WLS & 8-State EKF Fusion
-    if (step_ok && max_norm_res <= 1.0 && sol.pdop < 8.0 &&
+    if (step_ok && max_norm_res <= 1.0 && sol.pdop < 10.0 &&
         sol.alt_m > -500.0 && sol.alt_m < 5000.0 && !std::isnan(sol.lat_deg)) {
         sol.valid = true;
         g_last_nom_tow = prep.t_rx_nom;
