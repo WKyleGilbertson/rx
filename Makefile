@@ -2,10 +2,12 @@ HOST_ARCH := $(shell uname -m)
 ifneq ($(HOST_ARCH),riscv64)
     CROSS_COMPILE ?= riscv64-linux-gnu-
     SYSROOT       ?= $(HOME)/bvf/sysroot
-    SYSROOT_FLAGS := $(if $(wildcard $(SYSROOT)),--sysroot=$(SYSROOT),)
+    ifneq ($(wildcard $(SYSROOT)/lib),)
+        SYSROOT_LDFLAGS := -L$(SYSROOT)/lib -Wl,-rpath-link,$(SYSROOT)/lib
+    endif
 else
     CROSS_COMPILE ?=
-    SYSROOT_FLAGS :=
+    SYSROOT_LDFLAGS :=
 endif
 
 CC  = $(CROSS_COMPILE)gcc
@@ -16,13 +18,13 @@ GIT_HASH   := $(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date +"%Y-%m-%d")
 
 INC_FLAGS = -Iinc
-COMMON    = -Wall -O3 $(INC_FLAGS) -pthread $(SYSROOT_FLAGS) \
+COMMON    = -Wall -O3 $(INC_FLAGS) -pthread \
             -DCURRENT_HASH=\"$(GIT_HASH)\" \
             -DCURRENT_DATE=\"$(BUILD_DATE)\"
 
 CFLAGS   = -std=c11 $(COMMON)
 CXXFLAGS = -std=c++17 $(COMMON)
-LDFLAGS  = $(SYSROOT_FLAGS) -lrt -lm -lpthread
+LDFLAGS  = $(SYSROOT_LDFLAGS) -lrt -lm -lpthread
 
 BUILD_DIR = build/$(if $(CROSS_COMPILE),riscv64,native)
 BIN_DIR   = bin
