@@ -8,7 +8,7 @@
 #define MAJOR_VERSION 0
 #endif
 #ifndef MINOR_VERSION
-#define MINOR_VERSION 3
+#define MINOR_VERSION 4
 #endif
 #ifndef PATCH_VERSION
 #define PATCH_VERSION 0
