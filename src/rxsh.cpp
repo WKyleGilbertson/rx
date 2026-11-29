@@ -280,6 +280,12 @@ int main(int argc, char *argv[])
                         {
                             candidate.clock_drift_ppb = last_pvt.clock_drift_ppb;
                         }
+                        // Auto-advance GPS week on Saturday->Sunday TOW rollover before Subframe 1 arrives
+                        if (latest_gps_week > 0 && last_pvt.valid &&
+                            last_pvt.rx_tow_sec > 600000.0 && candidate.rx_tow_sec < 4800.0)
+                        {
+                            latest_gps_week = (latest_gps_week + 1) & 0x3FF;
+                        }
                         last_pvt = candidate;
                         pvt_fix_counter++;
 
