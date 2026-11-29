@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <linux/rtc.h>
 
 #include "spc.h"
@@ -37,9 +38,17 @@
 static std::atomic<bool> g_running(true);
 void sigint_handler(int) { g_running = false; }
 
+static std::string get_log_path(const char *filename)
+{
+    const char *env = std::getenv("L1IF_LOG_DIR");
+    std::string dir = (env && env[0]) ? env : "/tmp/l1if";
+    mkdir(dir.c_str(), 0777);
+    return dir + "/" + filename;
+}
+
 void write_debug_log(const std::string &message)
 {
-    static std::ofstream log_file("nav_debug.log", std::ios_base::out | std::ios_base::app);
+    static std::ofstream log_file(get_log_path("nav_debug.log"), std::ios_base::out | std::ios_base::app);
     static std::mutex log_mtx;
     std::lock_guard<std::mutex> lock(log_mtx);
     if (log_file.is_open())
@@ -94,8 +103,9 @@ int main(int argc, char *argv[])
     }
     int current_page = 1;
 
-    FILE *log_fp1 = freopen("nav_debug.log", "a", stdout);
-    FILE *log_fp2 = freopen("nav_debug.log", "a", stderr);
+    std::string nav_log_path = get_log_path("nav_debug.log");
+    FILE *log_fp1 = freopen(nav_log_path.c_str(), "a", stdout);
+    FILE *log_fp2 = freopen(nav_log_path.c_str(), "a", stderr);
     (void)log_fp1;
     (void)log_fp2;
     setvbuf(stdout, NULL, _IOLBF, 0);

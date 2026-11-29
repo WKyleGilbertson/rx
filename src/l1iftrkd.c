@@ -209,9 +209,12 @@ int main(int argc, char *argv[])
                     if (ch->debug_log)
                         fclose(ch->debug_log);
 
-                    char fname[64];
-                    snprintf(fname, sizeof(fname), "debug_prn%02d_%u.csv",
-                             (int)ch->prn, (unsigned int)time(NULL));
+                    const char *log_dir = getenv("L1IF_LOG_DIR");
+                    if (!log_dir || !log_dir[0]) log_dir = "/tmp/l1if";
+                    mkdir(log_dir, 0777);
+                    char fname[128];
+                    snprintf(fname, sizeof(fname), "%s/debug_prn%02d_%u.csv",
+                             log_dir, (int)ch->prn, (unsigned int)time(NULL));
                     ch->debug_log = fopen(fname, "w");
                     if (ch->debug_log)
                     {

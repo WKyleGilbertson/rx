@@ -1,68 +1,102 @@
-CC  = gcc
-CXX = g++
+HOST_ARCH := $(shell uname -m)
+ifneq ($(HOST_ARCH),riscv64)
+    CROSS_COMPILE ?= riscv64-linux-gnu-
+    SYSROOT       ?= $(HOME)/bvf/sysroot
+    SYSROOT_FLAGS := $(if $(wildcard $(SYSROOT)),--sysroot=$(SYSROOT),)
+else
+    CROSS_COMPILE ?=
+    SYSROOT_FLAGS :=
+endif
+
+CC  = $(CROSS_COMPILE)gcc
+CXX = $(CROSS_COMPILE)g++
+AR  = $(CROSS_COMPILE)ar
 
 GIT_HASH   := $(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date +"%Y-%m-%d")
 
-INC_Flags = -Iinc
-CFLAGS    = -std=c11 -Wall -O3 $(INC_Flags) -pthread \
+INC_FLAGS = -Iinc
+COMMON    = -Wall -O3 $(INC_FLAGS) -pthread $(SYSROOT_FLAGS) \
             -DCURRENT_HASH=\"$(GIT_HASH)\" \
             -DCURRENT_DATE=\"$(BUILD_DATE)\"
 
-CXXFLAGS  = -std=c++17 -Wall -O3 $(INC_Flags) -pthread \
-            -DCURRENT_HASH=\"$(GIT_HASH)\" \
-            -DCURRENT_DATE=\"$(BUILD_DATE)\"
+CFLAGS   = -std=c11 $(COMMON)
+CXXFLAGS = -std=c++17 $(COMMON)
+LDFLAGS  = $(SYSROOT_FLAGS) -lrt -lm -lpthread
 
-LDFLAGS   = -lrt -lncurses -lm -lpthread
+BUILD_DIR = build/$(if $(CROSS_COMPILE),riscv64,native)
+BIN_DIR   = bin
+PREFIX   ?= /usr/local
 
-BUILD_DIR = build
-
-# Shared C library objects
-C_LIB_OBJ = $(BUILD_DIR)/l1ifutil.o \
+HAL_LIB   = $(BUILD_DIR)/libl1if_hal.a
+HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
             $(BUILD_DIR)/g2init.o \
             $(BUILD_DIR)/l1if_hal.o
 
-# 1. Navigation Shell (C++)
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/AcqEng.o \
             $(BUILD_DIR)/NavDecoder.o \
-						$(BUILD_DIR)/SearchManager.o \
-						$(BUILD_DIR)/EphemerisMath.o \
-						$(BUILD_DIR)/PvtSolver.o \
-						$(BUILD_DIR)/ChannelManager.o \
-						$(BUILD_DIR)/NetworkInterface.o
+            $(BUILD_DIR)/SearchManager.o \
+            $(BUILD_DIR)/EphemerisMath.o \
+            $(BUILD_DIR)/PvtSolver.o \
+            $(BUILD_DIR)/ChannelManager.o \
+            $(BUILD_DIR)/NetworkInterface.o
 
-# 2. Tracking Daemon (100% Pure C)
 TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
             $(BUILD_DIR)/trkchan.o
 
-# 3. NVRAM Seeder Utility
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-all: $(BUILD_DIR) rxsh l1iftrkd seed_nvram
+.PHONY: all rxsh l1iftrkd seed_nvram clean \
+        install install-rxsh install-l1iftrkd install-seed_nvram install-service
 
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
+all: rxsh l1iftrkd seed_nvram
 
-# Link binaries
-rxsh: $(NAV_OBJ) $(C_LIB_OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
+rxsh: $(BIN_DIR)/rxsh
+l1iftrkd: $(BIN_DIR)/l1iftrkd
+seed_nvram: $(BIN_DIR)/seed_nvram
 
-l1iftrkd: $(TRKD_OBJ) $(C_LIB_OBJ)
+$(BUILD_DIR) $(BIN_DIR):
+	mkdir -p $@
+
+$(HAL_LIB): $(HAL_OBJ) | $(BUILD_DIR)
+	$(AR) rcs $@ $^
+
+$(BIN_DIR)/l1iftrkd: $(TRKD_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
-seed_nvram: $(SEED_OBJ) $(C_LIB_OBJ)
+$(BIN_DIR)/rxsh: $(NAV_OBJ) $(HAL_LIB) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lncurses -lstdc++
+
+$(BIN_DIR)/seed_nvram: $(SEED_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
-# Compile C++ objects (with automatic header dependency tracking -MMD -MP)
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) -MMD -MP -DAPP_NAME=\"$(basename $(notdir $<))\" -c $< -o $@
 
-# Compile C objects
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -DAPP_NAME=\"$(basename $(notdir $<))\" -c $< -o $@
 
--include $(BUILD_DIR)/*.d
+install: install-l1iftrkd install-rxsh install-seed_nvram
+
+install-l1iftrkd: $(BIN_DIR)/l1iftrkd
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1iftrkd $(DESTDIR)$(PREFIX)/sbin/l1iftrkd
+
+install-rxsh: $(BIN_DIR)/rxsh
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BIN_DIR)/rxsh $(DESTDIR)$(PREFIX)/bin/rxsh
+
+install-seed_nvram: $(BIN_DIR)/seed_nvram
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BIN_DIR)/seed_nvram $(DESTDIR)$(PREFIX)/bin/seed_nvram
+
+install-service: install-l1iftrkd
+	install -m 0644 systemd/l1iftrkd.service /etc/systemd/system/l1iftrkd.service
+	systemctl daemon-reload
+	systemctl enable --now l1iftrkd.service
 
 clean:
-	rm -rf $(BUILD_DIR) rxsh l1iftrkd seed_nvram *.csv
+	rm -rf build $(BIN_DIR)
+
+-include $(BUILD_DIR)/*.d

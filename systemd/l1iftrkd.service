@@ -1,0 +1,19 @@
+[Unit]
+Description=L1IFCape 1 kHz Real-Time SATNAV Tracking Daemon
+After=local-fs.target
+ConditionPathExists=/dev/spc
+
+[Service]
+Type=simple
+User=beagle
+Group=l1if
+Environment=L1IF_LOG_DIR=/tmp/l1if
+ExecStartPre=+/bin/sh -c 'mkdir -p /tmp/l1if && chown beagle:l1if /tmp/l1if'
+ExecStart=/bin/sh -c 'exec /usr/local/sbin/l1iftrkd >> /tmp/l1if/l1iftrkd.log 2>&1'
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=90
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
