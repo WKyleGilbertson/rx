@@ -50,7 +50,7 @@ TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
 .PHONY: all rxsh l1iftrkd seed_nvram clean \
-        install install-rxsh install-l1iftrkd install-seed_nvram install-service
+        install install-all install-rxsh install-l1iftrkd install-seed_nvram install-service
 
 all: rxsh l1iftrkd seed_nvram
 
@@ -80,10 +80,13 @@ $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -DAPP_NAME=\"$(basename $(notdir $<))\" -c $< -o $@
 
 install: install-l1iftrkd install-rxsh install-seed_nvram
+install-all: install
 
 install-l1iftrkd: $(BIN_DIR)/l1iftrkd
+	-systemctl stop l1iftrkd.service 2>/dev/null || true
 	install -d $(DESTDIR)$(PREFIX)/sbin
 	install -m 0755 $(BIN_DIR)/l1iftrkd $(DESTDIR)$(PREFIX)/sbin/l1iftrkd
+	-systemctl start l1iftrkd.service 2>/dev/null || true
 
 install-rxsh: $(BIN_DIR)/rxsh
 	install -d $(DESTDIR)$(PREFIX)/bin
@@ -93,7 +96,10 @@ install-seed_nvram: $(BIN_DIR)/seed_nvram
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 0755 $(BIN_DIR)/seed_nvram $(DESTDIR)$(PREFIX)/bin/seed_nvram
 
-install-service: install-l1iftrkd
+install-service: $(BIN_DIR)/l1iftrkd
+	-systemctl stop l1iftrkd.service 2>/dev/null || true
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1iftrkd $(DESTDIR)$(PREFIX)/sbin/l1iftrkd
 	install -m 0644 systemd/l1iftrkd.service /etc/systemd/system/l1iftrkd.service
 	systemctl daemon-reload
 	systemctl enable --now l1iftrkd.service
