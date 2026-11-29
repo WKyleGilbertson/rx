@@ -13,3 +13,4 @@ seed_nvram
 *.csv
 *.png
 ntrip.conf
+logs/

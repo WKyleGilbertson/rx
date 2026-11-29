@@ -19,7 +19,7 @@ def parse_iso_utc(ts_str):
     except Exception:
         return None
 
-def audit_logs(nav_path="nav_debug.log", trkd_path="l1iftrkd.log"):
+def audit_logs(nav_path="/tmp/l1if/nav_debug.log", trkd_path="/tmp/l1if/l1iftrkd.log"):
     print("=" * 76)
     print("                     L1IF OVERNIGHT SOAK AUDIT REPORT")
     print("=" * 76)
@@ -220,7 +220,20 @@ def audit_logs(nav_path="nav_debug.log", trkd_path="l1iftrkd.log"):
     print(f"    Evictions     : Lost Lock={evictions['Lost Lock']} | No Subframe Sync={evictions['No Subframe Sync']}")
     print("=" * 76)
 
+
+def resolve_log(filename):
+    local_tmp = os.path.join(os.environ.get("L1IF_LOG_DIR", "/tmp/l1if"), filename)
+    if os.path.exists(local_tmp):
+        return local_tmp
+    if os.path.exists(filename):
+        return filename
+    os.makedirs("logs", exist_ok=True)
+    cached = os.path.join("logs", filename)
+    host = os.environ.get("BEAGLEV_HOST", "beagle@192.168.50.5")
+    os.system(f"rsync -az {host}:/tmp/l1if/{filename} {cached} 2>/dev/null")
+    return cached if os.path.exists(cached) else local_tmp
+
 if __name__ == "__main__":
-    nav_f = sys.argv[1] if len(sys.argv) > 1 else "nav_debug.log"
-    trk_f = sys.argv[2] if len(sys.argv) > 2 else "l1iftrkd.log"
+    nav_f = sys.argv[1] if len(sys.argv) > 1 else resolve_log("nav_debug.log")
+    trk_f = sys.argv[2] if len(sys.argv) > 2 else resolve_log("l1iftrkd.log")
     audit_logs(nav_f, trk_f)

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 import re
+import os
 import sys
 from datetime import datetime, timezone
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
-def parse_log(filename="nav_debug.log"):
+def parse_log(filename="/tmp/l1if/nav_debug.log"):
     # Matches:
     # PVT 3D FIX (6 SVs [1 WAAS], PDOP 2.45) [2026-11-12T16:19:07.353Z]: Lat ..., Lon ..., Alt ... m | Spd: ... m/s, Hdg: ...°, VUp: ... m/s | ClkBias: ... ms | Drift: ... ppb
     pvt_pattern = re.compile(
@@ -84,8 +85,21 @@ def format_utc_axis(ax):
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M", tz=timezone.utc))
     ax.set_xlabel("Time of Day (UTC)")
 
+
+def resolve_log(filename):
+    local_tmp = os.path.join(os.environ.get("L1IF_LOG_DIR", "/tmp/l1if"), filename)
+    if os.path.exists(local_tmp):
+        return local_tmp
+    if os.path.exists(filename):
+        return filename
+    os.makedirs("logs", exist_ok=True)
+    cached = os.path.join("logs", filename)
+    host = os.environ.get("BEAGLEV_HOST", "beagle@192.168.50.5")
+    os.system(f"rsync -az {host}:/tmp/l1if/{filename} {cached} 2>/dev/null")
+    return cached if os.path.exists(cached) else local_tmp
+
 def main():
-    log_file = sys.argv[1] if len(sys.argv) > 1 else "nav_debug.log"
+    log_file = sys.argv[1] if len(sys.argv) > 1 else resolve_log("nav_debug.log")
     print(f"[*] Parsing {log_file}...")
 
     epochs, times, timestamps, lats, lons, alts, pdops, svs, waas_svs, speeds, headings, v_ups, clk = parse_log(log_file)
