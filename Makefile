@@ -83,6 +83,7 @@ install: install-l1iftrkd install-rxsh install-seed_nvram
 install-all: install
 
 install-l1iftrkd: $(BIN_DIR)/l1iftrkd
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
 	-systemctl stop l1iftrkd.service 2>/dev/null || true
 	install -d $(DESTDIR)$(PREFIX)/sbin
 	install -m 0755 $(BIN_DIR)/l1iftrkd $(DESTDIR)$(PREFIX)/sbin/l1iftrkd
