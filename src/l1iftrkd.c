@@ -96,6 +96,7 @@ int main(int argc, char *argv[])
         perror("[-] Failed to open shared memory");
         return 1;
     }
+    fchmod(shm_fd, 0666);
     if (ftruncate(shm_fd, sizeof(l1if_shm_block_t)) < 0)
     {
         perror("[-] Failed to size shared memory");
