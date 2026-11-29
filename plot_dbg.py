@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
+import os
 import sys
+import glob
 import pandas as pd
 import matplotlib.pyplot as plt
 import numpy as np
@@ -100,11 +102,30 @@ def plot_iq_scatter(csv_file):
     # Force square aspect ratio so phase angles are visually accurate
     ax.set_aspect('equal', adjustable='datalim')
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <tracking_prnXX.csv>")
+def resolve_csv(arg=None):
+    log_dir = os.environ.get("L1IF_LOG_DIR", "/tmp/l1if")
+    if arg:
+        for cand in (arg, os.path.join(log_dir, arg), os.path.join("logs", arg)):
+            if os.path.exists(cand):
+                return cand
+        return arg
+
+    # No argument: find newest debug_prn*.csv locally or rsync from BeagleV
+    files = glob.glob(os.path.join(log_dir, "debug_prn*.csv")) or glob.glob("debug_prn*.csv")
+    if not files:
+        os.makedirs("logs", exist_ok=True)
+        host = os.environ.get("BEAGLEV_HOST", "beagle@192.168.50.5")
+        os.system(f"rsync -az {host}:/tmp/l1if/debug_prn*.csv logs/ 2>/dev/null")
+        files = glob.glob(os.path.join("logs", "debug_prn*.csv"))
+    if not files:
+        print(f"No debug_prn*.csv found in {log_dir}, ., or logs/ (press 'd' in rxsh to dump).")
         sys.exit(1)
-    
-    plot_telemetry(sys.argv[1])
-    plot_iq_scatter(sys.argv[1])
+    latest = max(files, key=os.path.getmtime)
+    print(f"[*] Plotting latest dump: {latest}")
+    return latest
+
+if __name__ == "__main__":
+    target_csv = resolve_csv(sys.argv[1] if len(sys.argv) > 1 else None)
+    plot_telemetry(target_csv)
+    plot_iq_scatter(target_csv)
     plt.show()
