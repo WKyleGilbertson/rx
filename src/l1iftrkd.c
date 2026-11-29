@@ -288,8 +288,9 @@ int main(int argc, char *argv[])
                 ch->zombie_count++;
                 if (ch->zombie_count >= 10)
                 {
-                    trkd_log("[!] ZOMBIE WATCHDOG: CH %u (PRN %02u) frozen at IP=%d QP=%d idx=%u for %u ms! Resetting channel.",
-                             c, ch->prn, hw->ip, hw->qp, hw->epoch_idx, ch->zombie_count);
+                    trkd_log("[!] ZOMBIE WATCHDOG: CH %u (PRN %02u) frozen at IP=%d QP=%d idx=%u cnt=%u for %u ms | CodeNCO=0x%08X CarrNCO=0x%08X Dop=%+.1f Hz! Resetting channel.",
+                             c, ch->prn, hw->ip, hw->qp, hw->epoch_idx, hw->epoch_cnt, ch->zombie_count,
+                             obs->code_dphase, obs->carr_dphase, (double)trk_chan_get_doppler(&ch->tracker));
                     hal_spc_reset_channel(spc_fd, c);
 
                     if (ch->debug_log)
