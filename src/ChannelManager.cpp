@@ -95,7 +95,9 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             // 2. DO-229E §2.1.4.1.2 & §3.6.1: 100s Carrier-Smoothed Code (Hatch Filter)
             // Reset smoothing if carrier phase lock degrades (cycle slip protection) or C/N0 fades
             double raw_sub_ms = (double)ch.epoch_idx / 16368.0;
-            bool phase_lock_valid = (chan_pli_[c] >= 0.80f && ch.c_n0_db_hz >= 33.0f);
+            float cn0_check = (ema_cn0_[c] > 0.0f) ? ema_cn0_[c] : ch.c_n0_db_hz;
+            bool phase_lock_valid = (chan_pli_[c] >= 0.55f && cn0_check >= 31.0f);
+            // bool phase_lock_valid = (chan_pli_[c] >= 0.80f && ch.c_n0_db_hz >= 33.0f);
 
             if (!phase_lock_valid || hatch_count_[c] == 0)
             {
@@ -547,9 +549,12 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         {
             // DO-229E §2.1.4.1.2: Measurement Quality Monitoring (SNR, Phase Lock, & Smoothing Convergence)
             // Gate on smoothed ema_cn0_ and authoritative trkchan PLI so 1-ms thermal noise dips don't flicker SVs
-            float min_cn0 = is_sbas ? 35.0f : 34.0f;
+            /*float min_cn0 = is_sbas ? 35.0f : 34.0f;
             float min_pli = is_sbas ? 0.75f : 0.65f;
-            int min_hatch_ms = is_sbas ? 15000 : 2000;
+            int min_hatch_ms = is_sbas ? 15000 : 2000;*/
+            float min_cn0 = is_sbas ? 34.0f : 33.0f;
+            float min_pli = is_sbas ? 0.65f : 0.60f;
+            int min_hatch_ms = is_sbas ? 3000 : 1000;
 
             if (chan_pli_[c] < min_pli || ema_cn0_[c] < min_cn0 || hatch_count_[c] < min_hatch_ms)
             {
@@ -566,7 +571,8 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
 
             if (is_sbas)
             {
-                if (waas_decoders_[c] && waas_decoders_[c]->is_synced() && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
+                //if (waas_decoders_[c] && waas_decoders_[c]->is_synced() && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
+                if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
                 {
                     double approx_geo_tx = ref_gps_tow - 0.055;
                     double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
