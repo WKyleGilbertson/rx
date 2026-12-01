@@ -571,9 +571,18 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
 
             if (is_sbas)
             {
-                //if (waas_decoders_[c] && waas_decoders_[c]->is_synced() && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
                 if (waas_decoders_[c] && waas_decoders_[c]->has_ephemeris() && ref_gps_tow > 1000.0)
                 {
+                    const WaasEphemeris &weph = waas_decoders_[c]->get_ephemeris();
+                    double tod = std::fmod(ref_gps_tow, 86400.0);
+                    double dt_waas = tod - (double)weph.toa;
+                    if (dt_waas > 43200.0)
+                        dt_waas -= 86400.0;
+                    if (dt_waas < -43200.0)
+                        dt_waas += 86400.0;
+                    if (std::fabs(dt_waas) > 360.0)
+                        continue;
+
                     double approx_geo_tx = ref_gps_tow - 0.055;
                     double n_ms = std::round((approx_geo_tx + sub_ms * 0.001) * 1000.0);
                     double tx_sec = (n_ms - sub_ms) * 0.001;
@@ -585,7 +594,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                     so.doppler_hz = ema_doppler_[c];
                     so.cn0_dbhz = ema_cn0_[c];
                     so.is_sbas = true;
-                    so.waas_eph = waas_decoders_[c]->get_ephemeris();
+                    so.waas_eph = weph;
                     pvt_obs.push_back(so);
                 }
             }
