@@ -188,7 +188,7 @@ public:
             // Auto-heal +/- 1..2 ms bit-sync histogram edge slips on high-SNR GPS channels
             if (!coarse_obs[i].is_sbas && std::fabs(rx_diff) >= sat_gate) {
                 double err_ms = std::round(rx_diff * 1000.0);
-                if (std::fabs(err_ms) >= 1.0 && std::fabs(err_ms) <= 2.0) {
+                if (std::fabs(err_ms) >= 1.0 && std::fabs(err_ms) <= 10.0) {
                     double snapped_diff = rx_diff - (err_ms * 0.001);
                     if (std::fabs(snapped_diff) < sat_gate) {
                         coarse_obs[i].tx_time_sec -= err_ms * 0.001;
