@@ -59,6 +59,7 @@ typedef struct {
     double  pps_frac_accum;
     double  sys_freq_ppm;
     int64_t last_rtc_sync_sec;
+    uint8_t step_confirm_streak;
 } hal_pps_discipliner_t;
 
 void    hal_pps_init(hal_pps_discipliner_t *ctx);

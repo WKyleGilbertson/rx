@@ -91,6 +91,7 @@ private:
     int32_t prev_ip_[NUM_CHANNELS] = {0};
     uint16_t prev_epoch_idx_[NUM_CHANNELS] = {0};
     bool has_prev_epoch_[NUM_CHANNELS] = {false};
+    uint64_t prev_sys_epoch_ms_ = 0;
     int sbas_sym_count_[NUM_CHANNELS] = {0};
 
     float ema_i_[NUM_CHANNELS] = {0.0f};

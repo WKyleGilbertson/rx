@@ -358,38 +358,72 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                     else if (snap.channels[c].prn >= 1 && snap.channels[c].prn <= 32) cur_gps++;
                 }
             }
+
+            auto now_sc = std::chrono::steady_clock::now();
+            static std::chrono::steady_clock::time_point low_gps_since{};
+            static std::chrono::steady_clock::time_point unused_since[NUM_CHANNELS]{};
+            static uint8_t unused_prn_track[NUM_CHANNELS] = {0};
+
             bool need_gps_ch = has_live_pvt ? (gps_in_pvt < 5) : (cur_gps < 5);
-            if (need_gps_ch && cur_waas >= 2 && high_el_waiting &&
+            if (need_gps_ch && cur_waas >= 2 && high_el_waiting) {
+                if (low_gps_since.time_since_epoch().count() == 0) low_gps_since = now_sc;
+            } else {
+                low_gps_since = std::chrono::steady_clock::time_point{};
+            }
+
+            if (low_gps_since.time_since_epoch().count() != 0 &&
+                std::chrono::duration_cast<std::chrono::seconds>(now_sc - low_gps_since).count() >= 15 &&
                 snap.channels[6].state != TrackingState::IDLE && snap.channels[6].prn >= 120) {
                 uint8_t w_prn = snap.channels[6].prn;
                 set_prn_cooldown(w_prn);
                 ChannelControlCommand dis_cmd = { 6, 0, false, 0.0, 0.0, false };
                 ipc_queue_send(cmd_queue, &dis_cmd, 100);
-                ui_log_cb("[*] Yielded 2nd WAAS PRN " + std::to_string(w_prn) + " on CH 6 (GPS < 5)");
+                low_gps_since = std::chrono::steady_clock::time_point{};
+                ui_log_cb("[*] Yielded 2nd WAAS PRN " + std::to_string(w_prn) + " on CH 6 (GPS < 5 for 15s)");
             }
 
             for (int c = 0; c < NUM_CHANNELS; ++c) {
                 const auto& ch = snap.channels[c];
                 uint8_t prn = ch.prn;
-                if (ch.state != TrackingState::IDLE && prn >= 1 && prn <= 32 && ch.tracked_ms > 45000) {
-                    bool in_pvt = std::find(eval_pvt.used_prns.begin(), eval_pvt.used_prns.end(), prn) != eval_pvt.used_prns.end();
-                    double az = 0.0, el = 90.0, pred_dop = 0.0;
-                    bool from_eph = false;
-                    bool has_el = predict_az_el_doppler(prn, eval_tow, eval_pvt, az, el, pred_dop, from_eph);
+                if (ch.state == TrackingState::IDLE || prn < 1 || prn > 32) {
+                    unused_since[c] = std::chrono::steady_clock::time_point{};
+                    unused_prn_track[c] = 0;
+                    continue;
+                }
+                if (ch.tracked_ms <= 45000) continue;
 
-                    double eval_tcxo_hz = eval_pvt.clock_drift_ppb * 1.57542;
-                    bool is_receding = has_el && ((pred_dop + eval_tcxo_hz) < -400.0);
-                    bool below_mask = has_el && (el < 5.0 || (has_live_pvt && !in_pvt && el < 8.5) || (el < 9.0 && is_receding && high_el_waiting));
-                    bool unused_receding = (has_live_pvt && !in_pvt && ch.tracked_ms > 60000 && high_el_waiting);
+                bool in_pvt = std::find(eval_pvt.used_prns.begin(), eval_pvt.used_prns.end(), prn) != eval_pvt.used_prns.end();
+                double az = 0.0, el = 90.0, pred_dop = 0.0;
+                bool from_eph = false;
+                bool has_el = predict_az_el_doppler(prn, eval_tow, eval_pvt, az, el, pred_dop, from_eph);
 
-                    if (below_mask || unused_receding) {
-                        set_prn_cooldown(prn);
-                        ChannelControlCommand dis_cmd = { (uint8_t)c, 0, false, 0.0, 0.0, false };
-                        ipc_queue_send(cmd_queue, &dis_cmd, 100);
-                        std::string reason = below_mask ? "(El < 5.0 deg / setting)" : "(Unused in PVT & receding)";
-                        ui_log_cb("[*] Evicted PRN " + std::to_string(prn) + " on CH " + std::to_string(c) + " " + reason);
-                        break;
+                if (has_live_pvt && !in_pvt) {
+                    if (unused_prn_track[c] != prn || unused_since[c].time_since_epoch().count() == 0) {
+                        unused_prn_track[c] = prn;
+                        unused_since[c] = now_sc;
                     }
+                } else {
+                    unused_since[c] = std::chrono::steady_clock::time_point{};
+                    unused_prn_track[c] = 0;
+                }
+
+                int unused_sec = (unused_since[c].time_since_epoch().count() != 0)
+                    ? (int)std::chrono::duration_cast<std::chrono::seconds>(now_sc - unused_since[c]).count()
+                    : 0;
+
+                double eval_tcxo_hz = eval_pvt.clock_drift_ppb * 1.57542;
+                bool is_receding = has_el && ((pred_dop + eval_tcxo_hz) < -400.0);
+                bool below_mask = has_el && (el < 5.0 || (unused_sec >= 15 && el < 8.5) || (el < 9.0 && is_receding && high_el_waiting));
+                bool unused_receding = (unused_sec >= 15 && ch.tracked_ms > 60000 && high_el_waiting);
+
+                if (below_mask || unused_receding) {
+                    set_prn_cooldown(prn);
+                    ChannelControlCommand dis_cmd = { (uint8_t)c, 0, false, 0.0, 0.0, false };
+                    ipc_queue_send(cmd_queue, &dis_cmd, 100);
+                    unused_since[c] = std::chrono::steady_clock::time_point{};
+                    std::string reason = below_mask ? "(El < 5.0 deg / setting)" : "(Unused in PVT 15s)";
+                    ui_log_cb("[*] Evicted PRN " + std::to_string(prn) + " on CH " + std::to_string(c) + " " + reason);
+                    break;
                 }
             }
         }

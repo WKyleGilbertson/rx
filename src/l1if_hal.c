@@ -107,6 +107,7 @@ void hal_pps_init(hal_pps_discipliner_t *ctx) {
     ctx->pps_frac_accum    = 0.0;
     ctx->sys_freq_ppm      = 5.6; // Nominal BeagleV-Fire CPU crystal drift (+5.6 ppm)
     ctx->last_rtc_sync_sec = 0;
+    ctx->step_confirm_streak = 0;
 }
 
 bool l1if_hal_rtc_set_utc(time_t utc_sec) {
@@ -169,10 +170,10 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
     memset(&ts_now, 0, sizeof(ts_now));
     clock_gettime(CLOCK_REALTIME, &ts_now);
     double sys_unix_sec = (double)ts_now.tv_sec + (double)ts_now.tv_nsec * 1e-9;
-    double time_err_sec = exact_unix_sec - sys_unix_sec;
 
     double age_sec      = (double)(current_epoch_ms - latched_epoch_ms) * 0.001;
     double now_unix_sec = exact_unix_sec + age_sec;
+    double time_err_sec = now_unix_sec - sys_unix_sec;
 
     // 1. Steer FPGA 24-bit 1PPS Generator (0x810..0x81C) via /dev/spc
     if (spc_fd >= 0) {
@@ -199,8 +200,13 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
     // 2. Step CLOCK_REALTIME on large initial offsets (> 100 ms); otherwise smoothly slew via adjtimex()
     if (fabs(time_err_sec) > 0.100) {
         if (ctx->pps_jammed && fabs(time_err_sec) > 5.0) {
+            ctx->step_confirm_streak = 0;
             return false;
         }
+        if (ctx->pps_jammed && ++ctx->step_confirm_streak < 5) {
+            return false;
+        }
+        ctx->step_confirm_streak = 0;
         struct timespec ts_set;
         ts_set.tv_sec  = (time_t)floor(now_unix_sec);
         ts_set.tv_nsec = (long)((now_unix_sec - (double)ts_set.tv_sec) * 1e9);
@@ -219,6 +225,7 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
             return true;
         }
     } else {
+        ctx->step_confirm_streak = 0;
         // Continuous PI frequency/phase slew of Linux CLOCK_REALTIME (65536 scaled units = 1 ppm)
         ctx->sys_freq_ppm += 0.05 * time_err_sec;
         if (ctx->sys_freq_ppm >  500.0) ctx->sys_freq_ppm =  500.0;

@@ -41,6 +41,25 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                                        std::function<void(const std::string &)> debug_log_cb)
 {
     std::lock_guard<std::mutex> lk(mtx_);
+    if (prev_sys_epoch_ms_ > 0 && s.epoch_counter_ms > prev_sys_epoch_ms_ + 1)
+    {
+        uint64_t dropped_ms = s.epoch_counter_ms - prev_sys_epoch_ms_ - 1;
+        if (debug_log_cb)
+        {
+            debug_log_cb("[!] TELEMETRY GAP: dropped " + std::to_string(dropped_ms) +
+                         " ms (epoch " + std::to_string(prev_sys_epoch_ms_) + " -> " +
+                         std::to_string(s.epoch_counter_ms) + ") - resyncing channels & Hatch");
+        }
+        for (int c = 0; c < NUM_CHANNELS; c++)
+        {
+            if (s.channels[c].state != TrackingState::IDLE)
+            {
+                soft_resync_channel_locked(c);
+                has_prev_epoch_[c] = false;
+            }
+        }
+    }
+    prev_sys_epoch_ms_ = s.epoch_counter_ms;
     for (int c = 0; c < NUM_CHANNELS; c++)
     {
         const auto &ch = s.channels[c];
@@ -121,8 +140,8 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                     hatch_count_[c]++;
                 double alpha_h = 1.0 / (double)hatch_count_[c];
 
-                // DO-229E §2.1.1.5.2(b): Step detector (> 0.05 ms ~ 15 km step -> re-seed)
-                if (std::fabs(raw_sub_ms - pred_sub_ms) > 0.05)
+                // DO-229E §2.1.1.5.2(b): Step detector (> 0.001 ms ~ 300 m / ~1 chip step -> re-seed)
+                if (std::fabs(raw_sub_ms - pred_sub_ms) > 0.001)
                 {
                     hatch_sub_ms_[c] = raw_sub_ms;
                     hatch_count_[c] = 1;
