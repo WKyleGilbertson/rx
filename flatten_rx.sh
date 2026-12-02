@@ -1,8 +1,26 @@
 #!/bin/bash
+set -euo pipefail
+shopt -s nullglob
+
 OUT="src_rx.txt"
 rm -f "$OUT"
 
-FILES=(Makefile systemd/l1iftrkd.service inc/*.h inc/*.hpp src/*.c src/*.cpp ../irq/spc.c)
+FILES=(
+    AGENTS.md
+    Makefile
+    docs/*.md
+    systemd/*.service
+    inc/*.h
+    inc/*.hpp
+    src/*.c
+    src/*.cpp
+    tests/*.h
+    tests/*.hpp
+    tests/*.c
+    tests/*.cpp
+    tools/*.py
+    ../irq/spc.c
+)
 
 {
     echo "================================================================================"
