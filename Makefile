@@ -38,6 +38,7 @@ HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/AcqEng.o \
             $(BUILD_DIR)/NavDecoder.o \
+            $(BUILD_DIR)/WaasDecoder.o \
             $(BUILD_DIR)/SearchManager.o \
             $(BUILD_DIR)/EphemerisMath.o \
             $(BUILD_DIR)/PvtSolver.o \
@@ -109,14 +110,19 @@ clean:
 	rm -rf build $(BIN_DIR)
 HOST_TEST_CXX ?= g++
 HOST_TEST_DIR  := build/host_test
-HOST_TEST_BIN  := $(HOST_TEST_DIR)/test_clock_math
+HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
+                  $(HOST_TEST_DIR)/test_waas_decoder
 
-test: $(HOST_TEST_BIN)
-	./$(HOST_TEST_BIN)
+test: $(HOST_TEST_BINS)
+	@for t in $(HOST_TEST_BINS); do ./$$t || exit 1; done
 
-$(HOST_TEST_BIN): tests/test_clock_math.cpp inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_clock_math: tests/test_clock_math.cpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) $< -lm -o $@
+
+$(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp inc/WaasDecoder.hpp inc/Ephemeris.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d
