@@ -44,6 +44,8 @@ NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/PvtSolver.o \
             $(BUILD_DIR)/ObsPreprocessor.o \
             $(BUILD_DIR)/ChannelManager.o \
+            $(BUILD_DIR)/NcursesDisplay.o \
+            $(BUILD_DIR)/NcursesSkyMap.o \
             $(BUILD_DIR)/NetworkInterface.o
 
 TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
