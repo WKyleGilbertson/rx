@@ -49,7 +49,7 @@ TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-.PHONY: all rxsh l1iftrkd seed_nvram clean \
+.PHONY: all rxsh l1iftrkd seed_nvram clean test \
         install install-all install-rxsh install-l1iftrkd install-seed_nvram install-service
 
 all: rxsh l1iftrkd seed_nvram
@@ -107,5 +107,16 @@ install-service: $(BIN_DIR)/l1iftrkd
 
 clean:
 	rm -rf build $(BIN_DIR)
+HOST_TEST_CXX ?= g++
+HOST_TEST_DIR  := build/host_test
+HOST_TEST_BIN  := $(HOST_TEST_DIR)/test_clock_math
+
+test: $(HOST_TEST_BIN)
+	./$(HOST_TEST_BIN)
+
+$(HOST_TEST_BIN): tests/test_clock_math.cpp inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) $< -lm -o $@
+
 
 -include $(BUILD_DIR)/*.d
