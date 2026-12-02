@@ -13,7 +13,7 @@
 #include <algorithm>
 
 static void generate_carrier_16368(double doppler_hz, std::vector<ComplexSample> &carrier) {
-    const double dtheta = 2.0 * M_PI * (L1IF_IF_HZ + doppler_hz) / L1IF_SCLK_HZ;
+    const double dtheta = 2.0 * M_PI * (L1IF_IF_HZ + doppler_hz) / L1IF_TCXO_HZ;
     for (int n = 0; n < L1IF_SAMPLES_PER_MS; ++n) {
         double theta = dtheta * n;
         carrier[n].i = (int16_t)std::lrint(-32767.0 * std::sin(theta));
@@ -53,7 +53,8 @@ std::vector<ComplexSample> AcquisitionEngine::get_prn_spectrum(int prn) {
     std::vector<ComplexSample> spectrum(L1IF_FFT_SIZE);
 
     for (int i = 0; i < L1IF_SAMPLES_PER_MS; i++) {
-        int chip_idx = i / L1IF_SAMPLES_PER_CHIP;
+        int chip_idx = (int)((double)i / L1IF_SAMPLES_PER_CHIP_D);
+        if (chip_idx >= L1IF_CA_CHIPS) chip_idx = L1IF_CA_CHIPS - 1;
         int16_t chip_val = (int16_t)(ca_ctx.CODE[chip_idx] * 2048);
         in_packed[i] = (uint16_t)chip_val;
     }
@@ -249,7 +250,7 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
         res.snr = best_snr;
         res.sample_idx = best_idx % RxConf::SAMPLES_PER_MS;
         
-        int rounded_chip = (int)std::round((double)res.sample_idx / (double)RxConf::SAMPLES_PER_CHIP);
+        int rounded_chip = (int)std::round((double)res.sample_idx / RxConf::SAMPLES_PER_CHIP_D);
         res.code_nco = RxConf::CODE_FREQ_HZ + (float)(best_doppler * (1.023 / 1575.42));
         res.optimal_chip = (RxConf::CA_CHIPS - rounded_chip + 2) % RxConf::CA_CHIPS;
         if (res.optimal_chip < 0) res.optimal_chip += RxConf::CA_CHIPS;

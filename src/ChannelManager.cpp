@@ -1,4 +1,5 @@
 #include "ChannelManager.hpp"
+#include "l1ifutil.h"
 
 ChannelManager::ChannelManager()
 {
@@ -113,7 +114,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
 
             // 2. DO-229E §2.1.4.1.2 & §3.6.1: 100s Carrier-Smoothed Code (Hatch Filter)
             // Reset smoothing if carrier phase lock degrades (cycle slip protection) or C/N0 fades
-            double raw_sub_ms = (double)ch.epoch_idx / 16368.0;
+            double raw_sub_ms = (double)ch.epoch_idx / L1IF_SAMPLES_PER_MS_D;
             float cn0_check = (ema_cn0_[c] > 0.0f) ? ema_cn0_[c] : ch.c_n0_db_hz;
             bool phase_lock_valid = (chan_pli_[c] >= 0.55f && cn0_check >= 31.0f);
             // bool phase_lock_valid = (chan_pli_[c] >= 0.80f && ch.c_n0_db_hz >= 33.0f);
@@ -462,7 +463,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             ema_doppler_[c] = 0.92f * ema_doppler_[c] + 0.08f * ch.doppler_hz;
 
         // --- Smooth Code Phase ---
-        double inst_code_phase = (double)ch.epoch_idx / 16.0;
+        double inst_code_phase = (double)ch.epoch_idx / L1IF_SAMPLES_PER_CHIP_D;
         if (smooth_code_phase_[c] == 0.0)
             smooth_code_phase_[c] = inst_code_phase;
         else
@@ -536,7 +537,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                 if (t > 1000.0)
                 {
                     // [FILTER 1: DO-229E §2.1.4.1.1] Unwrap smoothed Hatch sub_ms against raw_sub_ms rollover
-                    double raw_sub_ms = (double)snap.channels[c].epoch_idx / 16368.0;
+                    double raw_sub_ms = (double)snap.channels[c].epoch_idx / L1IF_SAMPLES_PER_MS_D;
                     double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : raw_sub_ms;
                     if (sub_ms - raw_sub_ms > 0.5)
                         sub_ms -= 1.0;
@@ -581,7 +582,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
             }
 
             // [FILTER 1: DO-229E §2.1.4.1.1] Unwrap smoothed Hatch sub_ms against raw_sub_ms rollover
-            double raw_sub_ms = (double)ch.epoch_idx / 16368.0;
+            double raw_sub_ms = (double)ch.epoch_idx / L1IF_SAMPLES_PER_MS_D;
             double sub_ms = (hatch_count_[c] > 0) ? hatch_sub_ms_[c] : raw_sub_ms;
             if (sub_ms - raw_sub_ms > 0.5)
                 sub_ms -= 1.0;

@@ -13,15 +13,14 @@ extern "C" {
 // =============================================================================
 // 1. Hardware Clock & Signal Constants (Single Source of Truth)
 // =============================================================================
-#define L1IF_SCLK_HZ             16368000.0
-#define L1IF_IF_HZ               4092000.0
-#define L1IF_CODE_HZ             1023000.0
+#include "l1ifutil.h"
+#define L1IF_SCLK_HZ             L1IF_TCXO_HZ
 #define L1IF_GPS_L1_HZ           1575420000.0
 #define L1IF_CARR_TO_CODE_RATIO  1540.0
 #define L1IF_TWO_POW_32          4294967296.0
 #define L1IF_CA_CHIPS            1023
 #define L1IF_SAMPLES_PER_CHIP    16
-#define L1IF_SAMPLES_PER_MS      16368
+#define L1IF_SAMPLES_PER_MS      ((int)L1IF_SAMPLES_PER_MS_D)
 #define L1IF_FFT_SIZE            16384
 
 static inline uint32_t l1if_hz_to_nco(double freq_hz) {

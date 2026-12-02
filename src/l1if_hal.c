@@ -86,8 +86,8 @@ int hal_spc_reset_channel(int spc_fd, uint8_t channel_idx) {
     rst_cfg.channel_idx = channel_idx;
     rst_cfg.ctrl_strobe = SPC_STROBE_ARM_ALL;
     rst_cfg.spacing     = 8;
-    rst_cfg.carr_freq   = 0x40000000U;
-    rst_cfg.code_freq   = 0x10000000U;
+    rst_cfg.carr_freq   = l1if_freq_to_nco_u32(L1IF_IF_HZ);
+    rst_cfg.code_freq   = l1if_freq_to_nco_u32(L1IF_CODE_HZ);
     rst_cfg.g1_seed     = 0x3FFU;
     rst_cfg.g2_seed     = 0x3FFU;
     return ioctl(spc_fd, SPC_IOC_CONFIG_CH, &rst_cfg);

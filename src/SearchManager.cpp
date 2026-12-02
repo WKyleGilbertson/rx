@@ -243,7 +243,7 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
             if (res.found && res.snr > 11.2f) {
                 valid_count++;
                 int bin = (int)std::round(res.doppler_hz / 500.0);
-                double phase = (double)res.sample_idx / 16.0;
+                double phase = (double)res.sample_idx / L1IF_SAMPLES_PER_CHIP_D;
 
                 {
                     std::lock_guard<std::mutex> lk(mtx_);

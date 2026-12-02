@@ -30,8 +30,8 @@ void trk_chan_init(channel_tracker_t *trk, float initial_doppler_hz)
     memset(trk, 0, sizeof(channel_tracker_t));
 
     trk->initial_doppler_hz = initial_doppler_hz;
-    trk->carr_freq_basis = 4092000.0f;
-    trk->code_freq_basis = 1023000.0f;
+    trk->carr_freq_basis = (float)L1IF_IF_HZ;
+    trk->code_freq_basis = (float)L1IF_CODE_HZ;
 
     trk->old_carr_nco = initial_doppler_hz;
     trk->old_code_nco = 0.0f;
