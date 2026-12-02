@@ -24,7 +24,7 @@
 #include "spc.h"
 #include "l1if_hal.h"
 #include "tracking_ipc.h"
-#include "version.hpp"
+#include "version.h"
 #include "PvtSolver.hpp"
 #include "NavTypes.hpp"
 #include "NvramStorage.h"
