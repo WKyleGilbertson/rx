@@ -73,17 +73,44 @@ bool load_hotstart_state(struct HotStartNavState *st);
 }
 #endif
 
+#define L1IF_TCXO_HZ             16368000.0
+#define L1IF_IF_HZ               4092000.0
+#define L1IF_CODE_HZ             1023000.0
+#define L1IF_CA_CHIPS            1023
+#define L1IF_SAMPLES_PER_CHIP_D  (L1IF_TCXO_HZ / L1IF_CODE_HZ)
+#define L1IF_SAMPLES_PER_MS_D    (L1IF_TCXO_HZ / 1000.0)
+#define L1IF_NCO_SCALE_D         4294967296.0
+
 #ifdef __cplusplus
-namespace ReceiverConfig {
-    constexpr int    CA_CHIPS          = 1023;
+extern "C" {
+#endif
+
+static inline uint32_t l1if_freq_to_nco_u32(double freq_hz) {
+    double scaled = (freq_hz / L1IF_TCXO_HZ) * L1IF_NCO_SCALE_D;
+    return (uint32_t)((int64_t)scaled);
+}
+
+static inline float l1if_epoch_to_chips_f(uint32_t timestamps_reg) {
+    return (float)(timestamps_reg & 0xFFFFU) / (float)L1IF_SAMPLES_PER_CHIP_D;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#ifdef __cplusplus
+namespace RxConf {
+    constexpr int    CA_CHIPS          = L1IF_CA_CHIPS;
     constexpr int    SAMPLES_PER_CHIP  = 16;
-    constexpr int    SAMPLES_PER_MS    = CA_CHIPS * SAMPLES_PER_CHIP; // 16368
+    constexpr int    SAMPLES_PER_MS    = 16368;
     constexpr int    PCS_FFT_SIZE      = 16384;
 
-    constexpr float  DEF_SAMPLE_RATE   = 16368000.0f;
+    constexpr float  DEF_SAMPLE_RATE   = (float)L1IF_TCXO_HZ;
+    constexpr double TCXO_HZ           = L1IF_TCXO_HZ;
+    constexpr double SAMPLES_PER_CHIP_D= L1IF_SAMPLES_PER_CHIP_D;
 
-    constexpr double CODE_FREQ_HZ      = 1.023e6;
-    constexpr double L1_IF_HZ          = 4.092e6;
+    constexpr double CODE_FREQ_HZ      = L1IF_CODE_HZ;
+    constexpr double L1_IF_HZ          = L1IF_IF_HZ;
 
     constexpr int    EPL_PROMPT_BIT    = 32;
     constexpr int    EPL_EARLY_BIT     = 24;

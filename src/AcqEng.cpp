@@ -173,7 +173,7 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
 
         uint64_t max_mag = 0;
         int max_idx = 0;
-        for (int i = 0; i < ReceiverConfig::SAMPLES_PER_MS; i++) {
+        for (int i = 0; i < RxConf::SAMPLES_PER_MS; i++) {
             if (integrated_peaks[i] > max_mag) {
                 max_mag = integrated_peaks[i];
                 max_idx = i;
@@ -182,15 +182,15 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
 
         uint64_t clean_sum = 0;
         int clean_cnt = 0;
-        for (int i = 0; i < ReceiverConfig::SAMPLES_PER_MS; i++) {
+        for (int i = 0; i < RxConf::SAMPLES_PER_MS; i++) {
             int dist = std::abs(i - max_idx);
-            if (dist > 16 && dist < (ReceiverConfig::SAMPLES_PER_MS - 16)) {
+            if (dist > 16 && dist < (RxConf::SAMPLES_PER_MS - 16)) {
                 clean_sum += integrated_peaks[i];
                 clean_cnt++;
             }
         }
 
-        if (fixed_idx >= 0 && fixed_idx < ReceiverConfig::SAMPLES_PER_MS) {
+        if (fixed_idx >= 0 && fixed_idx < RxConf::SAMPLES_PER_MS) {
             return integrated_peaks[fixed_idx];
         }
 
@@ -247,12 +247,12 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
         res.found = true;
         res.doppler_hz = best_doppler;
         res.snr = best_snr;
-        res.sample_idx = best_idx % ReceiverConfig::SAMPLES_PER_MS;
+        res.sample_idx = best_idx % RxConf::SAMPLES_PER_MS;
         
-        int rounded_chip = (int)std::round((double)res.sample_idx / (double)ReceiverConfig::SAMPLES_PER_CHIP);
-        res.code_nco = ReceiverConfig::CODE_FREQ_HZ + (float)(best_doppler * (1.023 / 1575.42));
-        res.optimal_chip = (ReceiverConfig::CA_CHIPS - rounded_chip + 2) % ReceiverConfig::CA_CHIPS;
-        if (res.optimal_chip < 0) res.optimal_chip += ReceiverConfig::CA_CHIPS;
+        int rounded_chip = (int)std::round((double)res.sample_idx / (double)RxConf::SAMPLES_PER_CHIP);
+        res.code_nco = RxConf::CODE_FREQ_HZ + (float)(best_doppler * (1.023 / 1575.42));
+        res.optimal_chip = (RxConf::CA_CHIPS - rounded_chip + 2) % RxConf::CA_CHIPS;
+        if (res.optimal_chip < 0) res.optimal_chip += RxConf::CA_CHIPS;
         
         res.code_phase = (double)res.optimal_chip;
     }
