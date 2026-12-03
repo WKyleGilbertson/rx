@@ -12,7 +12,8 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
     evict_degraded_channels(snap, cmd_queue, ui_log_cb);
 
     if (active_channels >= NUM_CHANNELS || free_channel == -1) return;
-    if (!handoff_mtx_.try_lock()) return;
+    bool expected = false;
+    if (!handoff_in_progress_.compare_exchange_strong(expected, true)) return;
 
     auto targets = get_targets();
 
@@ -83,7 +84,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
     }
 
     if (targets.empty()) {
-        handoff_mtx_.unlock();
+        handoff_in_progress_.store(false);
         return;
     }
 
@@ -101,6 +102,15 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
     {
         std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);
+        auto now_tp = std::chrono::steady_clock::now();
+        auto ch_is_free = [&](int c) {
+            if (snap.channels[c].state != TrackingState::IDLE) return false;
+            if (ch_assign_holdoff_[c].time_since_epoch().count() > 0 &&
+                std::chrono::duration_cast<std::chrono::milliseconds>(now_tp - ch_assign_holdoff_[c]).count() < 2000) {
+                return false;
+            }
+            return true;
+        };
         for (size_t i = 0; i < targets.size(); i++) {
             t = targets[i];
 
@@ -121,11 +131,11 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             if (already_tracked) continue;
 
             if (t.prn >= 120) {
-                if (snap.channels[7].state == TrackingState::IDLE) {
+                if (ch_is_free(7)) {
                     assigned_ch = 7;
                     eligible = true;
                     break;
-                } else if (snap.channels[6].state == TrackingState::IDLE && active_waas < 2 && active_gps >= 5) {
+                } else if (ch_is_free(6) && active_waas < 2 && active_gps >= 5) {
                     assigned_ch = 6;
                     eligible = true;
                     break;
@@ -133,7 +143,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             } else {
                 int max_gps_ch = (active_gps < 5 || active_waas == 0) ? 7 : 6;
                 for (int c = 0; c < max_gps_ch; c++) {
-                    if (snap.channels[c].state == TrackingState::IDLE) {
+                    if (ch_is_free(c)) {
                         assigned_ch = c;
                         eligible = true;
                         break;
@@ -149,7 +159,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
     }
 
     if (!eligible || assigned_ch == -1) {
-        handoff_mtx_.unlock();
+        handoff_in_progress_.store(false);
         return;
     }
 
@@ -199,6 +209,10 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 .seed_code_phase_chips = fft_res.code_phase,
                 .force_reacquire       = true
             };
+            {
+                std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);
+                ch_assign_holdoff_[assigned_ch] = std::chrono::steady_clock::now();
+            }
             ipc_queue_send(cmd_queue, &cmd, 100);
             ui_log_cb("[+] Refined Handoff: PRN " + std::to_string(t.prn) +
                       " -> CH " + std::to_string(assigned_ch) +
@@ -214,6 +228,6 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             ui_log_cb("[-] Handoff aborted: PRN " + std::to_string(t.prn) + " peak not present in live snapshot");
         }
 
-        handoff_mtx_.unlock();
+        handoff_in_progress_.store(false);
     }).detach();
 }

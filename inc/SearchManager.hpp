@@ -72,7 +72,8 @@ private:
     std::atomic<bool> scan_in_progress_{false};
     int search_ms_ = 3;
 
-    std::mutex handoff_mtx_;
+    std::atomic<bool> handoff_in_progress_{false};
+    std::chrono::steady_clock::time_point ch_assign_holdoff_[NUM_CHANNELS]{};
     std::mutex cooldown_mtx_;
     std::set<uint8_t> masked_prns_;
     std::map<uint8_t, std::chrono::steady_clock::time_point> prn_cooldowns_;
