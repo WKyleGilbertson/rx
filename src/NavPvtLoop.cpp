@@ -2,8 +2,10 @@
 #include "ObsPreprocessor.hpp"
 #include "NvramStorage.h"
 #include "ConstellationManager.hpp"
+#include "version.h"
 
 #include <chrono>
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -127,6 +129,88 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
     if (debug_log_cb_) debug_log_cb_(pvt_log);
 
     net_if_.broadcast_pvt(last_pvt_, latest_gps_week_);
+
+    // 0x12: NAV_PVT_BIN (5 Hz UDP + .bin)
+    l1if_nav_pvt_bin_t pvt_bin{};
+    pvt_bin.nav_state       = (last_pvt_.num_waas > 0) ? L1IF_NAV_STATE_SBAS : L1IF_NAV_STATE_3D_NOINT;
+    pvt_bin.valid_mask      = L1IF_PVT_VALID_TOF | L1IF_PVT_VALID_LLA | L1IF_PVT_VALID_ALT |
+                              (last_pvt_.vel_valid ? (L1IF_PVT_VALID_HVEL | L1IF_PVT_VALID_VVEL) : 0U) |
+                              (latest_gps_week_ > 0 ? L1IF_PVT_VALID_UTC : 0U);
+    pvt_bin.gps_week        = latest_gps_week_;
+    pvt_bin.rx_tow_sec      = last_pvt_.rx_tow_sec;
+    pvt_bin.x_ecef          = last_pvt_.x_ecef;
+    pvt_bin.y_ecef          = last_pvt_.y_ecef;
+    pvt_bin.z_ecef          = last_pvt_.z_ecef;
+    pvt_bin.lat_deg         = last_pvt_.lat_deg;
+    pvt_bin.lon_deg         = last_pvt_.lon_deg;
+    pvt_bin.alt_m           = last_pvt_.alt_m;
+    pvt_bin.v_east_mps      = (float)last_pvt_.v_east_mps;
+    pvt_bin.v_north_mps     = (float)last_pvt_.v_north_mps;
+    pvt_bin.v_up_mps        = (float)last_pvt_.v_up_mps;
+    pvt_bin.speed_mps       = (float)last_pvt_.speed_mps;
+    pvt_bin.heading_deg     = (float)last_pvt_.heading_deg;
+    pvt_bin.clock_bias_m    = last_pvt_.clock_bias_m;
+    pvt_bin.clock_drift_ppb = (float)last_pvt_.clock_drift_ppb;
+    pvt_bin.pdop            = (float)last_pvt_.pdop;
+    pvt_bin.num_sats        = (uint8_t)last_pvt_.num_sats;
+    pvt_bin.num_waas        = (uint8_t)last_pvt_.num_waas;
+    net_if_.broadcast_pvt_bin(pvt_bin, latched_epoch_ms);
+    bin_log_.write_record(PKT_TYPE_NAV_PVT_BIN, latched_epoch_ms, &pvt_bin, (uint16_t)sizeof(pvt_bin));
+
+    // 0x14: SYNC_OBS (5 Hz UDP MI + .bin)
+    l1if_sync_obs_t obs_pkt{};
+    obs_pkt.gps_week     = latest_gps_week_;
+    obs_pkt.rx_tow_sec   = last_pvt_.rx_tow_sec;
+    obs_pkt.clock_bias_m = last_pvt_.clock_bias_m;
+    uint8_t sv_cnt = 0;
+    for (const auto& o : pvt_obs) {
+        if (sv_cnt >= L1IF_PROTO_MAX_CH) break;
+        auto& dst = obs_pkt.svs[sv_cnt++];
+        dst.prn                  = (uint8_t)o.prn;
+        dst.flags                = (o.adr_valid ? L1IF_OBS_FLAG_ADR_VALID : 0U) |
+                                   (o.cycle_slip ? L1IF_OBS_FLAG_CYC_SLIP : 0U) |
+                                   (o.is_sbas ? L1IF_OBS_FLAG_IS_SBAS : 0U);
+        dst.cn0_dbhz             = (float)o.cn0_dbhz;
+        dst.lock_time_ms         = o.lock_time_ms;
+        dst.pseudorange_m        = PvtSolver::wrap_week_crossover(last_pvt_.rx_tow_sec - o.tx_time_sec) * PvtSolver::C_MPS;
+        dst.carrier_phase_cycles = o.carrier_phase_cycles;
+        dst.doppler_hz           = (float)o.doppler_hz;
+        double sv_x = 0.0, sv_y = 0.0, sv_z = 0.0, sv_clk = 0.0, az = 0.0, el = 0.0;
+        if (o.is_sbas) PvtSolver::compute_waas_pos_clock(o.waas_eph, o.tx_time_sec, sv_x, sv_y, sv_z, sv_clk);
+        else           PvtSolver::compute_sat_pos_clock(o.eph, o.tx_time_sec, sv_x, sv_y, sv_z, sv_clk);
+        PvtSolver::compute_az_el(sv_x, sv_y, sv_z, last_pvt_.x_ecef, last_pvt_.y_ecef, last_pvt_.z_ecef,
+                                 last_pvt_.lat_deg, last_pvt_.lon_deg, az, el);
+        dst.el_deg = (float)el;
+        dst.az_deg = (float)az;
+    }
+    obs_pkt.num_svs = sv_cnt;
+    net_if_.broadcast_sync_obs(obs_pkt, latched_epoch_ms);
+    bin_log_.write_record(PKT_TYPE_SYNC_OBS, latched_epoch_ms, &obs_pkt, (uint16_t)sizeof(obs_pkt));
+
+    // 0x13: SENSOR_STATUS (1 Hz UDP NI + .bin)
+    if ((pvt_fix_counter_ % 5U) == 1U) {
+        SWV ver = Version::get();
+        l1if_sensor_status_t st{};
+        st.epoch_counter_ms = latched_epoch_ms;
+        st.fault_mask       = (last_pvt_.num_waas == 0 ? L1IF_FAULT_NO_WAAS : 0U) |
+                              (last_pvt_.num_sats < 4 ? L1IF_FAULT_LOW_SVS : 0U) |
+                              (ConstellationManager::getInstance().getAlmanacCount() < 24 ? L1IF_FAULT_ALM_INCOMP : 0U);
+        st.start_mode       = (uint8_t)start_mode_;
+        st.search_paradigm  = (uint8_t)search_mgr_.get_paradigm();
+        st.is_scanning      = search_mgr_.is_scanning() ? 1U : 0U;
+        st.search_ms        = (uint8_t)search_mgr_.get_search_ms();
+        st.active_channels  = (uint8_t)active_channels;
+        st.almanac_count    = (uint8_t)ConstellationManager::getInstance().getAlmanacCount();
+        st.pps_jammed       = pps_disc_.pps_jammed ? 1U : 0U;
+        st.rtcm_frames_ok   = net_if_.get_rtcm_frame_count();
+        st.last_rtcm_type   = net_if_.get_last_rtcm_type();
+        std::snprintf(st.sw_git_ci, sizeof(st.sw_git_ci), "%.11s", ver.GitCI);
+        std::snprintf(st.drv_git_ci, sizeof(st.drv_git_ci), "%.11s", ver.DrvGitCI);
+        std::snprintf(st.gw_git_ci, sizeof(st.gw_git_ci), "%.15s", ver.GwGitCI);
+        net_if_.broadcast_sensor_status(st, latched_epoch_ms);
+        bin_log_.write_record(PKT_TYPE_SENSOR_STATUS, latched_epoch_ms, &st, (uint16_t)sizeof(st));
+    }
+
     if (first_fix && ui_log_cb_) {
         ui_log_cb_("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt_.num_sats) + " SVs)");
     }

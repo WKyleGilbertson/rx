@@ -8,11 +8,15 @@
 
 struct SatObservation {
     int prn;
-    double tx_time_sec;   
+    double tx_time_sec;
     double sub_ms;
     double doppler_hz;
     double cn0_dbhz;
-    bool is_sbas;
+    double carrier_phase_cycles = 0.0;
+    uint32_t lock_time_ms = 0;
+    bool adr_valid = false;
+    bool cycle_slip = false;
+    bool is_sbas = false;
     Ephemeris eph;
     WaasEphemeris waas_eph;
 };

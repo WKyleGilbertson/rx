@@ -66,6 +66,10 @@ void ChannelManager::reset_channel_locked(int c, uint8_t old_prn)
     smooth_code_phase_[c] = 0.0;
     hatch_sub_ms_[c] = 0.0;
     hatch_count_[c] = 0;
+    adr_cycles_[c] = 0.0;
+    adr_lock_ms_[c] = 0;
+    adr_valid_[c] = false;
+    adr_cycle_slip_[c] = false;
     ema_i_[c] = 0.0f;
     ema_q_[c] = 0.0f;
     ui_update_counter_[c] = 0;

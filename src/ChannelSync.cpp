@@ -63,6 +63,21 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
         float cn0_check = (ema_cn0_[c] > 0.0f) ? ema_cn0_[c] : ch.c_n0_db_hz;
         bool phase_lock_valid = (chan_pli_[c] >= 0.55f && cn0_check >= 31.0f);
 
+        if (phase_lock_valid) {
+            if (!adr_valid_[c]) {
+                adr_cycles_[c] = 0.0;
+                adr_lock_ms_[c] = 1;
+                adr_valid_[c] = true;
+            } else {
+                adr_cycles_[c] += (double)ch.doppler_hz * 0.001;
+                adr_lock_ms_[c]++;
+            }
+        } else {
+            if (adr_valid_[c]) adr_cycle_slip_[c] = true;
+            adr_valid_[c] = false;
+            adr_lock_ms_[c] = 0;
+        }
+
         if (!phase_lock_valid || hatch_count_[c] == 0) {
             hatch_sub_ms_[c] = raw_sub_ms;
             hatch_count_[c] = phase_lock_valid ? 1 : 0;

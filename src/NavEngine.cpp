@@ -3,6 +3,7 @@
 #include "EepromStorage.hpp"
 #include "StartupManager.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
 #include <iostream>
@@ -62,6 +63,10 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
         if (ui_log_cb_) ui_log_cb_("[-] UDP Broadcaster failed to initialize");
     }
 
+    if (bin_log_.open_session(net_if_.dev_tag(), "nav")) {
+        if (ui_log_cb_) ui_log_cb_("[+] Binary log active: " + bin_log_.path());
+    }
+
     std::string ntrip_status;
     net_if_.load_and_connect_ntrip("ntrip.conf", ntrip_status);
     if (ui_log_cb_) ui_log_cb_(ntrip_status);
@@ -71,6 +76,7 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
 }
 
 void NavEngine::shutdown() {
+    bin_log_.close();
     if (shm_block_) {
         munmap(shm_block_, sizeof(l1if_shm_block_t));
         shm_block_ = nullptr;
@@ -160,6 +166,35 @@ bool NavEngine::step() {
 
     if (trigger_5hz_pvt) {
         process_5hz_pvt(pvt_obs, latched_epoch_ms, active_channels);
+    }
+
+    if (++ui_bcast_div_ >= 10U) {
+        ui_bcast_div_ = 0;
+        l1if_ui_channels_t ui_pkt{};
+        ui_pkt.epoch_counter_ms = snap_.epoch_counter_ms;
+        ui_pkt.gps_week         = latest_gps_week_;
+        ui_pkt.num_channels     = NUM_CHANNELS;
+        for (int c = 0; c < NUM_CHANNELS; ++c) {
+            const auto& u = ui_chans_[c];
+            auto& d = ui_pkt.channels[c];
+            d.ch_idx           = (uint8_t)u.ch_idx;
+            d.prn              = u.prn;
+            d.eph_locked       = u.eph_locked ? 1U : 0U;
+            d.bit_synced       = u.bit_synced ? 1U : 0U;
+            std::snprintf(d.state_str, sizeof(d.state_str), "%s", u.state_str.c_str());
+            std::snprintf(d.sf_str, sizeof(d.sf_str), "%s", u.sf_str.c_str());
+            d.cn0              = u.cn0;
+            d.pli              = u.pli;
+            d.doppler          = u.doppler;
+            d.code_phase       = u.code_phase;
+            d.i_prompt         = u.i_prompt;
+            d.q_prompt         = u.q_prompt;
+            d.smooth_mag       = u.smooth_mag;
+            d.smooth_angle_deg = u.smooth_angle_deg;
+            d.parity_pass      = (uint16_t)u.parity_pass;
+            d.parity_fail      = (uint16_t)u.parity_fail;
+        }
+        net_if_.broadcast_ui_channels(ui_pkt, snap_.epoch_counter_ms);
     }
 
     search_mgr_.manage_channel_handoffs(snap_, active_channels, free_channel, cmd_queue_, ui_log_cb_);

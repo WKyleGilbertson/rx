@@ -100,6 +100,10 @@ private:
     double smooth_code_phase_[NUM_CHANNELS] = {0.0};
     double hatch_sub_ms_[NUM_CHANNELS] = {0.0};
     int hatch_count_[NUM_CHANNELS] = {0};
+    double adr_cycles_[NUM_CHANNELS] = {0.0};
+    uint32_t adr_lock_ms_[NUM_CHANNELS] = {0};
+    bool adr_valid_[NUM_CHANNELS] = {false};
+    bool adr_cycle_slip_[NUM_CHANNELS] = {false};
     int ui_update_counter_[NUM_CHANNELS] = {0};
     float display_mag_[NUM_CHANNELS] = {0.0f};
     float display_angle_[NUM_CHANNELS] = {0.0f};

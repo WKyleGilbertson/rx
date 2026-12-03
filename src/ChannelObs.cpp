@@ -79,6 +79,11 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
                 so.sub_ms = sub_ms;
                 so.doppler_hz = ema_doppler_[c];
                 so.cn0_dbhz = ema_cn0_[c];
+                so.carrier_phase_cycles = adr_cycles_[c];
+                so.lock_time_ms = adr_lock_ms_[c];
+                so.adr_valid = adr_valid_[c];
+                so.cycle_slip = adr_cycle_slip_[c];
+                adr_cycle_slip_[c] = false;
                 so.is_sbas = true;
                 so.waas_eph = weph;
                 pvt_obs.push_back(so);
@@ -119,6 +124,11 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
             so.sub_ms = sub_ms;
             so.doppler_hz = ema_doppler_[c];
             so.cn0_dbhz = ema_cn0_[c];
+            so.carrier_phase_cycles = adr_cycles_[c];
+            so.lock_time_ms = adr_lock_ms_[c];
+            so.adr_valid = adr_valid_[c];
+            so.cycle_slip = adr_cycle_slip_[c];
+            adr_cycle_slip_[c] = false;
             so.is_sbas = false;
             so.eph = eph;
             pvt_obs.push_back(so);

@@ -11,6 +11,7 @@
 #include "SearchManager.hpp"
 #include "ChannelManager.hpp"
 #include "NetworkInterface.hpp"
+#include "BinaryLogger.hpp"
 
 class NavEngine {
 public:
@@ -57,6 +58,8 @@ private:
     SearchManager search_mgr_;
     ChannelManager chan_mgr_;
     NetworkInterface net_if_;
+    BinaryLogger bin_log_;
+    uint32_t ui_bcast_div_ = 0;
 
     TrackingEpochSnapshot snap_{};
     std::array<ChannelUiSnapshot, NUM_CHANNELS> ui_chans_{};
