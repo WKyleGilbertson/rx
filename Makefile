@@ -35,45 +35,50 @@ HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
             $(BUILD_DIR)/g2init.o \
             $(BUILD_DIR)/l1if_hal_spc.o $(BUILD_DIR)/l1if_hal_i2c.o $(BUILD_DIR)/l1if_hal_fft.o $(BUILD_DIR)/l1if_hal_net.o
 
+NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
+               $(BUILD_DIR)/NavDecoder.o \
+               $(BUILD_DIR)/NavAlmanac.o \
+               $(BUILD_DIR)/WaasDecoder.o \
+               $(BUILD_DIR)/SearchManager.o \
+               $(BUILD_DIR)/SearchScanner.o \
+               $(BUILD_DIR)/SearchEviction.o \
+               $(BUILD_DIR)/SearchHandoff.o \
+               $(BUILD_DIR)/EphemerisMath.o \
+               $(BUILD_DIR)/PvtSolver.o \
+               $(BUILD_DIR)/ObsPreprocessor.o \
+               $(BUILD_DIR)/NavEkf.o \
+               $(BUILD_DIR)/VelocitySolver.o \
+               $(BUILD_DIR)/EepromStorage.o \
+               $(BUILD_DIR)/ChannelManager.o \
+               $(BUILD_DIR)/ChannelSync.o \
+               $(BUILD_DIR)/ChannelUi.o \
+               $(BUILD_DIR)/ChannelObs.o \
+               $(BUILD_DIR)/NavEngine.o \
+               $(BUILD_DIR)/NavPvtLoop.o \
+               $(BUILD_DIR)/NetworkInterface.o \
+               $(BUILD_DIR)/NtripClient.o \
+               $(BUILD_DIR)/BinaryLogger.o
+
+NAVD_OBJ  = $(BUILD_DIR)/l1ifnavd.o $(NAV_CORE_OBJ)
+
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
-            $(BUILD_DIR)/AcqEng.o \
-            $(BUILD_DIR)/NavDecoder.o \
-            $(BUILD_DIR)/NavAlmanac.o \
-            $(BUILD_DIR)/WaasDecoder.o \
-            $(BUILD_DIR)/SearchManager.o \
-            $(BUILD_DIR)/SearchScanner.o \
-            $(BUILD_DIR)/SearchEviction.o \
-            $(BUILD_DIR)/SearchHandoff.o \
-            $(BUILD_DIR)/EphemerisMath.o \
-            $(BUILD_DIR)/PvtSolver.o \
-            $(BUILD_DIR)/ObsPreprocessor.o \
-            $(BUILD_DIR)/NavEkf.o \
-            $(BUILD_DIR)/VelocitySolver.o \
-            $(BUILD_DIR)/EepromStorage.o \
-            $(BUILD_DIR)/ChannelManager.o \
-            $(BUILD_DIR)/ChannelSync.o \
-            $(BUILD_DIR)/ChannelUi.o \
-            $(BUILD_DIR)/ChannelObs.o \
             $(BUILD_DIR)/NcursesDisplay.o \
             $(BUILD_DIR)/NcursesSkyMap.o \
-            $(BUILD_DIR)/NavEngine.o \
-            $(BUILD_DIR)/NavPvtLoop.o \
-            $(BUILD_DIR)/NetworkInterface.o \
-            $(BUILD_DIR)/NtripClient.o \
-            $(BUILD_DIR)/BinaryLogger.o
+            $(NAV_CORE_OBJ)
 
 TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
             $(BUILD_DIR)/trkchan.o
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-.PHONY: all rxsh l1iftrkd seed_nvram clean test \
-        install install-all install-rxsh install-l1iftrkd install-seed_nvram install-service
+.PHONY: all rxsh l1iftrkd l1ifnavd seed_nvram clean test \
+        install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-seed_nvram install-service
 
-all: rxsh l1iftrkd seed_nvram
+all: rxsh l1iftrkd l1ifnavd seed_nvram
 
 rxsh: $(BIN_DIR)/rxsh
 l1iftrkd: $(BIN_DIR)/l1iftrkd
+l1ifnavd: $(BIN_DIR)/l1ifnavd
 seed_nvram: $(BIN_DIR)/seed_nvram
 
 $(BUILD_DIR) $(BIN_DIR):
@@ -84,6 +89,9 @@ $(HAL_LIB): $(HAL_OBJ) | $(BUILD_DIR)
 
 $(BIN_DIR)/l1iftrkd: $(TRKD_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+
+$(BIN_DIR)/l1ifnavd: $(NAVD_OBJ) $(HAL_LIB) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
 $(BIN_DIR)/rxsh: $(NAV_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lncurses -lstdc++
@@ -97,7 +105,7 @@ $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
 $(BUILD_DIR)/%.o: src/%.c | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -MMD -MP -DAPP_NAME=\"$(basename $(notdir $<))\" -c $< -o $@
 
-install: install-l1iftrkd install-rxsh install-seed_nvram
+install: install-l1iftrkd install-l1ifnavd install-rxsh install-seed_nvram
 install-all: install
 
 install-l1iftrkd: $(BIN_DIR)/l1iftrkd
@@ -107,6 +115,13 @@ install-l1iftrkd: $(BIN_DIR)/l1iftrkd
 	install -m 0755 $(BIN_DIR)/l1iftrkd $(DESTDIR)$(PREFIX)/sbin/l1iftrkd
 	-systemctl start l1iftrkd.service 2>/dev/null || true
 
+install-l1ifnavd: $(BIN_DIR)/l1ifnavd
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	-systemctl stop l1ifnavd.service 2>/dev/null || true
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1ifnavd $(DESTDIR)$(PREFIX)/sbin/l1ifnavd
+	-systemctl start l1ifnavd.service 2>/dev/null || true
+
 install-rxsh: $(BIN_DIR)/rxsh
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 0755 $(BIN_DIR)/rxsh $(DESTDIR)$(PREFIX)/bin/rxsh
@@ -115,13 +130,18 @@ install-seed_nvram: $(BIN_DIR)/seed_nvram
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 0755 $(BIN_DIR)/seed_nvram $(DESTDIR)$(PREFIX)/bin/seed_nvram
 
-install-service: $(BIN_DIR)/l1iftrkd
+install-service: $(BIN_DIR)/l1iftrkd $(BIN_DIR)/l1ifnavd
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	-systemctl stop l1ifnavd.service 2>/dev/null || true
 	-systemctl stop l1iftrkd.service 2>/dev/null || true
 	install -d $(DESTDIR)$(PREFIX)/sbin
 	install -m 0755 $(BIN_DIR)/l1iftrkd $(DESTDIR)$(PREFIX)/sbin/l1iftrkd
+	install -m 0755 $(BIN_DIR)/l1ifnavd $(DESTDIR)$(PREFIX)/sbin/l1ifnavd
 	install -m 0644 systemd/l1iftrkd.service /etc/systemd/system/l1iftrkd.service
+	install -m 0644 systemd/l1ifnavd.service /etc/systemd/system/l1ifnavd.service
 	systemctl daemon-reload
 	systemctl enable --now l1iftrkd.service
+	systemctl enable --now l1ifnavd.service
 
 clean:
 	rm -rf build $(BIN_DIR)

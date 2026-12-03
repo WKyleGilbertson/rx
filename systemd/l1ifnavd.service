@@ -1,0 +1,18 @@
+[Unit]
+Description=L1IFCape 5 Hz SATNAV Navigation & Integrity Daemon
+After=l1iftrkd.service network.target
+Requires=l1iftrkd.service
+
+[Service]
+Type=simple
+User=beagle
+Group=l1if
+WorkingDirectory=-/etc/l1if
+Environment=L1IF_LOG_DIR=/tmp/l1if
+ExecStartPre=+/bin/sh -c 'mkdir -p /tmp/l1if && chown beagle:l1if /tmp/l1if'
+ExecStart=/usr/local/sbin/l1ifnavd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
