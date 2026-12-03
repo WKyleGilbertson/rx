@@ -33,7 +33,7 @@ PREFIX   ?= /usr/local
 HAL_LIB   = $(BUILD_DIR)/libl1if_hal.a
 HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
             $(BUILD_DIR)/g2init.o \
-            $(BUILD_DIR)/l1if_hal.o
+            $(BUILD_DIR)/l1if_hal_spc.o $(BUILD_DIR)/l1if_hal_i2c.o $(BUILD_DIR)/l1if_hal_fft.o $(BUILD_DIR)/l1if_hal_net.o
 
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/AcqEng.o \
