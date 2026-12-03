@@ -131,6 +131,14 @@ bool NavEngine::step() {
             } else if (cmd == "RAW OFF") {
                 net_if_.set_raw_stream_enabled(false);
                 if (ui_log_cb_) ui_log_cb_("[C2] 1 kHz Raw Stream DISABLED");
+            } else if (cmd == "SEARCH_MS") {
+                cycle_search_ms();
+            } else if (cmd == "PURGE 1") {
+                purge_level(1);
+            } else if (cmd == "PURGE 2") {
+                purge_level(2);
+            } else if (cmd == "PURGE 3") {
+                purge_level(3);
             }
         },
         ui_log_cb_);

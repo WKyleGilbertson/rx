@@ -1,121 +1,294 @@
+#include <arpa/inet.h>
+#include <array>
 #include <atomic>
-#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
-#include <fstream>
-#include <iomanip>
-#include <iostream>
-#include <mutex>
-#include <ncurses.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
 #include <string>
-#include <sys/stat.h>
+#include <sys/socket.h>
 #include <unistd.h>
+#include <vector>
 
+#include "l1if_proto.h"
 #include "version.h"
-#include "NavEngine.hpp"
 #include "NcursesDisplay.hpp"
 
 static std::atomic<bool> g_running(true);
 static void sigint_handler(int) { g_running = false; }
 
-static std::string get_log_path(const char* filename)
-{
-    const char* env = std::getenv("L1IF_LOG_DIR");
-    std::string dir = (env && env[0]) ? env : "/tmp/l1if";
-    mkdir(dir.c_str(), 0777);
-    return dir + "/" + filename;
-}
+static int open_udp_rx_socket(uint16_t port) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return -1;
 
-static void write_debug_log(const std::string& message)
-{
-    static std::ofstream log_file(get_log_path("nav_debug.log"), std::ios_base::out | std::ios_base::app);
-    static std::mutex log_mtx;
-    std::lock_guard<std::mutex> lock(log_mtx);
-    if (log_file.is_open()) {
-        auto now = std::chrono::system_clock::now();
-        auto in_time_t = std::chrono::system_clock::to_time_t(now);
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+#ifdef SO_REUSEPORT
+    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
+#endif
 
-        if (!message.empty() && (message[0] == '-' || message.find('|') != std::string::npos)) {
-            log_file << message << "\n";
-        } else {
-            log_file << "[" << std::put_time(std::localtime(&in_time_t), "%Y-%m-%d %H:%M:%S") << "] "
-                     << message << "\n";
-        }
-        log_file.flush();
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+    sockaddr_in addr{};
+    addr.sin_family      = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port        = htons(port);
+    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
     }
+    return fd;
 }
 
-int main(int argc, char* argv[])
-{
-    (void)argc;
-    (void)argv;
+static bool resolve_ipv4_host(const std::string& host, uint16_t port, sockaddr_in& out_addr) {
+    addrinfo hints{};
+    hints.ai_family   = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) {
+        return false;
+    }
+    std::memcpy(&out_addr, res->ai_addr, sizeof(sockaddr_in));
+    out_addr.sin_port = htons(port);
+    freeaddrinfo(res);
+    return true;
+}
+
+int main(int argc, char* argv[]) {
     std::signal(SIGINT, sigint_handler);
+    std::signal(SIGTERM, sigint_handler);
     std::signal(SIGHUP, SIG_IGN);
     std::signal(SIGPIPE, SIG_IGN);
 
-    NcursesDisplay display;
-    if (!display.init()) {
-        std::cerr << "[-] Failed to initialize ncurses on /dev/tty\n";
+    bool explicit_host = false;
+    std::string target_host = "127.0.0.1";
+    if (argc > 1 && argv[1][0] != '\0') {
+        target_host = argv[1];
+        explicit_host = true;
+    } else if (const char* env_host = std::getenv("L1IF_HOST")) {
+        if (env_host[0] != '\0') {
+            target_host = env_host;
+            explicit_host = true;
+        }
+    }
+
+    int ni_fd = open_udp_rx_socket(L1IF_PORT_PVT_NI);
+    int mi_fd = open_udp_rx_socket(L1IF_PORT_MI_OBS);
+    int tx_fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (ni_fd < 0 || mi_fd < 0 || tx_fd < 0) {
+        std::fprintf(stderr, "[-] Failed to initialize UDP sockets (ports %u/%u)\n",
+                     L1IF_PORT_PVT_NI, L1IF_PORT_MI_OBS);
         return 1;
     }
-    int current_page = 1;
 
-    std::string nav_log_path = get_log_path("nav_debug.log");
-    FILE* log_fp1 = freopen(nav_log_path.c_str(), "a", stdout);
-    FILE* log_fp2 = freopen(nav_log_path.c_str(), "a", stderr);
-    (void)log_fp1;
-    (void)log_fp2;
-    setvbuf(stdout, NULL, _IOLBF, 0);
-    setvbuf(stderr, NULL, _IOLBF, 0);
+    sockaddr_in c2_addr{};
+    bool c2_resolved = resolve_ipv4_host(target_host, L1IF_PORT_C2_CMD, c2_addr);
+
+    NcursesDisplay display;
+    if (!display.init()) {
+        std::fprintf(stderr, "[-] Failed to initialize ncurses on /dev/tty\n");
+        return 1;
+    }
 
     std::deque<std::string> sys_log;
-    std::mutex log_mutex;
     auto push_log = [&](const std::string& msg) {
-        std::lock_guard<std::mutex> lk(log_mutex);
         if (sys_log.size() >= 6) sys_log.pop_front();
         sys_log.push_back(msg);
     };
 
-    SWV ver = Version::get();
-    std::string ver_msg = "[+] Started " + std::string(ver.Name) +
-                          " v" + std::to_string(ver.Major) + "." +
-                          std::to_string(ver.Minor) + "." + std::to_string(ver.Patch) +
-                          " [SW:" + std::string(ver.GitCI).substr(0, 8) +
-                          " | DRV:" + std::string(ver.DrvGitCI).substr(0, 8) +
-                          " | GW:" + std::string(ver.GwGitCI).substr(0, 16) + "]";
-    push_log(ver_msg);
-    Version::print();
+    SWV remote_ver = Version::get();
 
-    NavEngine engine;
-    if (!engine.init(push_log, write_debug_log)) {
-        display.shutdown();
-        return 1;
+    push_log("[+] Remote rxsh attached -> target " + target_host +
+             (c2_resolved ? " (resolved)" : " (listening on UDP 16368/16370)"));
+
+    auto send_c2 = [&](const std::string& cmd) {
+        if (!c2_resolved) {
+            c2_resolved = resolve_ipv4_host(target_host, L1IF_PORT_C2_CMD, c2_addr);
+        }
+        if (!c2_resolved) {
+            push_log("[-] Unresolved C2 target: " + target_host);
+            return;
+        }
+        ssize_t sent = sendto(tx_fd, cmd.data(), cmd.size(), 0,
+                              reinterpret_cast<const sockaddr*>(&c2_addr), sizeof(c2_addr));
+        if (sent < 0 && resolve_ipv4_host(target_host, L1IF_PORT_C2_CMD, c2_addr)) {
+            sent = sendto(tx_fd, cmd.data(), cmd.size(), 0,
+                          reinterpret_cast<const sockaddr*>(&c2_addr), sizeof(c2_addr));
+        }
+        if (sent > 0) {
+            push_log("[C2 -> " + target_host + "] " + cmd);
+        }
+    };
+
+    int current_page = 1;
+    uint64_t epoch_ms = 0;
+    uint32_t gps_week = 0;
+    StartMode start_mode = StartMode::COLD;
+    SearchParadigm paradigm = SearchParadigm::OPEN_SKY_SCAN;
+    bool is_scanning = false;
+    int search_ms = 2;
+    bool raw_stream_on = false;
+    bool got_telemetry = false;
+
+    PvtSolution pvt{};
+    std::array<ChannelUiSnapshot, NUM_CHANNELS> ui_chans{};
+    for (int c = 0; c < NUM_CHANNELS; ++c) {
+        ui_chans[c].ch_idx = c;
+        ui_chans[c].state_str = "IDLE";
+        ui_chans[c].sf_str = "-";
     }
+    std::vector<SeedTarget> sky_targets;
 
+    auto poll_socket = [&](int fd) {
+        uint8_t buf[1500];
+        sockaddr_in src{};
+        socklen_t slen = sizeof(src);
+        ssize_t n = 0;
+        while ((n = recvfrom(fd, buf, sizeof(buf), 0,
+                             reinterpret_cast<sockaddr*>(&src), &slen)) > 0) {
+            slen = sizeof(src);
+            if ((size_t)n < sizeof(RFE_Header_t)) continue;
+
+            RFE_Header_t hdr{};
+            std::memcpy(&hdr, buf, sizeof(RFE_Header_t));
+            const uint8_t* payload = buf + sizeof(RFE_Header_t);
+            const size_t rem = (size_t)n - sizeof(RFE_Header_t);
+            if (rem < hdr.payload_len) continue;
+
+            if (!explicit_host && src.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+                char ip_buf[INET_ADDRSTRLEN]{};
+                if (inet_ntop(AF_INET, &src.sin_addr, ip_buf, sizeof(ip_buf))) {
+                    target_host = ip_buf;
+                    c2_addr = src;
+                    c2_addr.sin_port = htons(L1IF_PORT_C2_CMD);
+                    c2_resolved = true;
+                    explicit_host = true;
+                    push_log("[+] Auto-discovered l1ifnavd at " + target_host);
+                }
+            }
+
+            if (hdr.pkt_type == PKT_TYPE_NAV_PVT_BIN &&
+                hdr.payload_len == sizeof(l1if_nav_pvt_bin_t))
+            {
+                l1if_nav_pvt_bin_t p{};
+                std::memcpy(&p, payload, sizeof(p));
+                pvt.valid           = (p.nav_state >= L1IF_NAV_STATE_2D);
+                pvt.provisional     = (p.nav_state < L1IF_NAV_STATE_SBAS);
+                pvt.vel_valid       = ((p.valid_mask & L1IF_PVT_VALID_HVEL) != 0);
+                pvt.num_sats        = p.num_sats;
+                pvt.num_waas        = p.num_waas;
+                pvt.x_ecef          = p.x_ecef;
+                pvt.y_ecef          = p.y_ecef;
+                pvt.z_ecef          = p.z_ecef;
+                pvt.lat_deg         = p.lat_deg;
+                pvt.lon_deg         = p.lon_deg;
+                pvt.alt_m           = p.alt_m;
+                pvt.v_east_mps      = p.v_east_mps;
+                pvt.v_north_mps     = p.v_north_mps;
+                pvt.v_up_mps        = p.v_up_mps;
+                pvt.speed_mps       = p.speed_mps;
+                pvt.heading_deg     = p.heading_deg;
+                pvt.clock_bias_m    = p.clock_bias_m;
+                pvt.clock_drift_ppb = p.clock_drift_ppb;
+                pvt.pdop            = p.pdop;
+                pvt.rx_tow_sec      = p.rx_tow_sec;
+                if (p.gps_week > 0) gps_week = p.gps_week;
+                got_telemetry = true;
+            }
+            else if (hdr.pkt_type == PKT_TYPE_SENSOR_STATUS &&
+                     hdr.payload_len == sizeof(l1if_sensor_status_t))
+            {
+                l1if_sensor_status_t st{};
+                std::memcpy(&st, payload, sizeof(st));
+                epoch_ms    = st.epoch_counter_ms;
+                start_mode  = static_cast<StartMode>(st.start_mode);
+                paradigm    = static_cast<SearchParadigm>(st.search_paradigm);
+                is_scanning = (st.is_scanning != 0);
+                search_ms   = st.search_ms > 0 ? st.search_ms : 2;
+                std::snprintf(remote_ver.GitCI, sizeof(remote_ver.GitCI), "%.11s", st.sw_git_ci);
+                std::snprintf(remote_ver.DrvGitCI, sizeof(remote_ver.DrvGitCI), "%.11s", st.drv_git_ci);
+                std::snprintf(remote_ver.GwGitCI, sizeof(remote_ver.GwGitCI), "%.15s", st.gw_git_ci);
+                got_telemetry = true;
+            }
+            else if (hdr.pkt_type == PKT_TYPE_UI_CHANNELS &&
+                     hdr.payload_len == sizeof(l1if_ui_channels_t))
+            {
+                l1if_ui_channels_t ui{};
+                std::memcpy(&ui, payload, sizeof(ui));
+                epoch_ms = ui.epoch_counter_ms;
+                if (ui.gps_week > 0) gps_week = ui.gps_week;
+                pvt.used_prns.clear();
+                int cnt = std::min<int>(ui.num_channels, NUM_CHANNELS);
+                for (int c = 0; c < cnt; ++c) {
+                    const auto& s = ui.channels[c];
+                    auto& d = ui_chans[c];
+                    d.ch_idx           = s.ch_idx;
+                    d.prn              = s.prn;
+                    d.eph_locked       = (s.eph_locked != 0);
+                    d.bit_synced       = (s.bit_synced != 0);
+                    d.state_str        = std::string(s.state_str, strnlen(s.state_str, sizeof(s.state_str)));
+                    d.sf_str           = std::string(s.sf_str, strnlen(s.sf_str, sizeof(s.sf_str)));
+                    d.cn0              = s.cn0;
+                    d.pli              = s.pli;
+                    d.doppler          = s.doppler;
+                    d.code_phase       = s.code_phase;
+                    d.i_prompt         = s.i_prompt;
+                    d.q_prompt         = s.q_prompt;
+                    d.smooth_mag       = s.smooth_mag;
+                    d.smooth_angle_deg = s.smooth_angle_deg;
+                    d.parity_pass      = s.parity_pass;
+                    d.parity_fail      = s.parity_fail;
+                    if (d.prn > 0 && d.eph_locked) {
+                        pvt.used_prns.push_back(d.prn);
+                    }
+                }
+                got_telemetry = true;
+            }
+            else if (hdr.pkt_type == PKT_TYPE_SYNC_OBS &&
+                     hdr.payload_len == sizeof(l1if_sync_obs_t))
+            {
+                l1if_sync_obs_t obs{};
+                std::memcpy(&obs, payload, sizeof(obs));
+                sky_targets.clear();
+                int cnt = std::min<int>(obs.num_svs, L1IF_PROTO_MAX_CH);
+                for (int i = 0; i < cnt; ++i) {
+                    SeedTarget t{};
+                    t.prn        = obs.svs[i].prn;
+                    t.doppler_hz = obs.svs[i].doppler_hz;
+                    t.snr        = obs.svs[i].cn0_dbhz;
+                    sky_targets.push_back(t);
+                }
+            }
+        }
+    };
+
+    uint32_t idle_ticks = 0;
     while (g_running) {
-        if (engine.step()) {
-            const auto& snap = engine.snapshot();
-            const auto& pvt  = engine.last_pvt();
-            std::lock_guard<std::mutex> lk(log_mutex);
+        poll_socket(ni_fd);
+        poll_socket(mi_fd);
+
+        if (got_telemetry || (++idle_ticks % 10U == 1U)) {
+            got_telemetry = false;
             if (current_page == 2) {
-                display.render_page2(snap.epoch_counter_ms, pvt);
+                display.render_page2(epoch_ms, pvt);
             } else if (current_page == 3) {
                 int active_gps = 0, active_waas = 0;
-                for (int c = 0; c < NUM_CHANNELS; c++) {
-                    if (snap.channels[c].state != TrackingState::IDLE) {
-                        if (snap.channels[c].prn <= 32) active_gps++;
+                for (int c = 0; c < NUM_CHANNELS; ++c) {
+                    if (ui_chans[c].state_str != "IDLE" && ui_chans[c].prn > 0) {
+                        if (ui_chans[c].prn <= 32) active_gps++;
                         else active_waas++;
                     }
                 }
-                double current_tow = (engine.latest_gps_week() > 0 && pvt.valid) ? pvt.rx_tow_sec : 0.0;
-                display.render_page3(engine.targets(), engine.ui_channels(),
-                                     active_gps, active_waas, pvt, current_tow);
+                double current_tow = (gps_week > 0 && pvt.valid) ? pvt.rx_tow_sec : 0.0;
+                display.render_page3(sky_targets, ui_chans, active_gps, active_waas, pvt, current_tow);
             } else {
-                display.render(snap.epoch_counter_ms, engine.start_mode(), engine.paradigm(),
-                               engine.is_scanning(), engine.latest_gps_week(), pvt,
-                               engine.ui_channels(), sys_log, ver, engine.search_ms());
+                display.render(epoch_ms, start_mode, paradigm, is_scanning,
+                               gps_week, pvt, ui_chans, sys_log, remote_ver, search_ms);
             }
         }
 
@@ -135,25 +308,28 @@ int main(int argc, char* argv[])
             current_page = 3;
             push_log("[*] Switched to Page 3: Constellation Map");
         } else if (key == 'd' || key == 'D') {
-            engine.trigger_csv_dump();
+            send_c2("DUMP");
         } else if (key == 's' || key == 'S') {
-            engine.trigger_scan();
+            send_c2("SCAN");
         } else if (key == 'm' || key == 'M') {
-            engine.cycle_search_ms();
+            send_c2("SEARCH_MS");
         } else if (key == 'r' || key == 'R') {
-            engine.toggle_raw_stream();
+            raw_stream_on = !raw_stream_on;
+            send_c2(raw_stream_on ? "RAW ON" : "RAW OFF");
         } else if (key == '7') {
-            engine.purge_level(1);
+            send_c2("PURGE 1");
         } else if (key == '8') {
-            engine.purge_level(2);
+            send_c2("PURGE 2");
         } else if (key == '9') {
-            engine.purge_level(3);
+            send_c2("PURGE 3");
         }
 
-        usleep(20000); // 50 Hz UI/RingBuffer poll
+        usleep(20000); // 50 Hz UI/UDP poll
     }
 
     display.shutdown();
-    engine.shutdown();
+    close(ni_fd);
+    close(mi_fd);
+    close(tx_fd);
     return 0;
 }
