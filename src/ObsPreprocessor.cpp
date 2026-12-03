@@ -264,13 +264,21 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         double cos_el     = std::cos(el_rad);
 
         double sigma_mp = 0.13 + 0.53 * std::exp(-el_clamped / 10.0);
+        if (el_clamped < 15.0) {
+            sigma_mp += 0.60 * (15.0 - el_clamped);
+        }
 
         double cn0 = std::clamp(prep.clean_obs[i].cn0_dbhz, 30.0, 55.0);
         double var_noise = 0.0625 * std::pow(10.0, (45.0 - cn0) / 10.0);
         if (cn0 < 41.0) {
             var_noise *= std::pow(10.0, (41.0 - cn0) / 5.0);
         }
-        double var_air = (sigma_mp * sigma_mp) + var_noise;
+        double var_warmup = 0.0;
+        if (prep.clean_obs[i].adr_valid && prep.clean_obs[i].lock_time_ms < 30000U) {
+            double lock_sec = std::max(1.0, (double)prep.clean_obs[i].lock_time_ms * 0.001);
+            var_warmup = 1.5 * ((30.0 / lock_sec) - 1.0);
+        }
+        double var_air = (sigma_mp * sigma_mp) + var_noise + var_warmup;
 
         double var_tropo = (0.12 * 1.001) * (0.12 * 1.001) / (0.002001 + sin_el * sin_el);
 

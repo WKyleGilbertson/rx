@@ -52,7 +52,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
         // DO-229E §2.1.4.1.2: Measurement Quality Monitoring
         float min_cn0 = is_sbas ? 34.0f : 33.0f;
         float min_pli = is_sbas ? 0.65f : 0.60f;
-        int min_hatch_ms = is_sbas ? 3000 : 1000;
+        int min_hatch_ms = is_sbas ? 10000 : 3000;
 
         if (chan_pli_[c] < min_pli || ema_cn0_[c] < min_cn0 || hatch_count_[c] < min_hatch_ms) {
             continue;
