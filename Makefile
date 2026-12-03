@@ -40,6 +40,9 @@ NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/NavDecoder.o \
             $(BUILD_DIR)/WaasDecoder.o \
             $(BUILD_DIR)/SearchManager.o \
+            $(BUILD_DIR)/SearchScanner.o \
+            $(BUILD_DIR)/SearchEviction.o \
+            $(BUILD_DIR)/SearchHandoff.o \
             $(BUILD_DIR)/EphemerisMath.o \
             $(BUILD_DIR)/PvtSolver.o \
             $(BUILD_DIR)/ObsPreprocessor.o \

@@ -56,6 +56,12 @@ public:
     bool is_scanning() const { return scan_in_progress_.load(); }
 
 private:
+    static double resolve_eval_tow(const PvtSolution& pvt);
+
+    void evict_degraded_channels(const TrackingEpochSnapshot& snap,
+                                 ipc_queue_t* cmd_queue,
+                                 std::function<void(const std::string&)> ui_log_cb);
+
     std::mutex mtx_;
     std::vector<SeedTarget> targets_;
     std::set<uint8_t> tracked_prns_;
