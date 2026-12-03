@@ -1,0 +1,43 @@
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include "l1if_proto.h"
+
+int main() {
+    // 1. Verify packed header & payload sizes are deterministic and fit single UDP MTU (<1472 B)
+    assert(sizeof(RFE_Header_t) == 35);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_nav_pvt_bin_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_sensor_status_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_sync_obs_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_ui_channels_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_raw_nav_frame_t) < 1472);
+
+    // 2. Verify CRC-32Q standard check vector ("123456789" -> 0x3010BF7F)
+    const char* check_str = "123456789";
+    uint32_t crc = l1if_crc32q(check_str, 9);
+    assert(crc == 0x3010BF7FU);
+
+    // 3. Verify bit-flip detection on a framed NAV_PVT_BIN record
+    struct {
+        RFE_Header_t hdr;
+        l1if_nav_pvt_bin_t pvt;
+    } __attribute__((packed)) rec;
+    std::memset(&rec, 0, sizeof(rec));
+    rec.hdr.pkt_type    = PKT_TYPE_NAV_PVT_BIN;
+    rec.hdr.fs_rate     = (uint32_t)L1IF_TCXO_HZ;
+    rec.hdr.payload_len = (uint16_t)sizeof(l1if_nav_pvt_bin_t);
+    rec.pvt.nav_state   = L1IF_NAV_STATE_SBAS;
+    rec.pvt.gps_week    = 2447;
+    rec.pvt.rx_tow_sec  = 345600.200;
+
+    uint32_t crc_ok = l1if_crc32q(&rec, sizeof(rec));
+    rec.pvt.gps_week ^= 1U;
+    uint32_t crc_bad = l1if_crc32q(&rec, sizeof(rec));
+    assert(crc_ok != crc_bad);
+
+    std::printf("[PASS] test_l1if_proto (hdr=%zu, pvt=%zu, status=%zu, obs=%zu, ui=%zu, raw=%zu)\n",
+                sizeof(RFE_Header_t), sizeof(l1if_nav_pvt_bin_t), sizeof(l1if_sensor_status_t),
+                sizeof(l1if_sync_obs_t), sizeof(l1if_ui_channels_t), sizeof(l1if_raw_nav_frame_t));
+    return 0;
+}
