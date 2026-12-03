@@ -43,6 +43,9 @@ NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/EphemerisMath.o \
             $(BUILD_DIR)/PvtSolver.o \
             $(BUILD_DIR)/ObsPreprocessor.o \
+            $(BUILD_DIR)/NavEkf.o \
+            $(BUILD_DIR)/VelocitySolver.o \
+            $(BUILD_DIR)/EepromStorage.o \
             $(BUILD_DIR)/ChannelManager.o \
             $(BUILD_DIR)/NcursesDisplay.o \
             $(BUILD_DIR)/NcursesSkyMap.o \
