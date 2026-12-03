@@ -38,6 +38,7 @@ HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/AcqEng.o \
             $(BUILD_DIR)/NavDecoder.o \
+            $(BUILD_DIR)/NavAlmanac.o \
             $(BUILD_DIR)/WaasDecoder.o \
             $(BUILD_DIR)/SearchManager.o \
             $(BUILD_DIR)/SearchScanner.o \

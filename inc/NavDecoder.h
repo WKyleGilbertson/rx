@@ -6,10 +6,10 @@
 class NavDecoder {
 public:
     NavDecoder(int prn);
-    
+
     // Ingests a single synchronized 20ms navigation bit (+1 or -1)
     void process_bit(int8_t bit);
-    
+
     bool is_synced() const { return _frameSync; }
     uint32_t get_tow() const { return _tow; }
 
@@ -51,6 +51,7 @@ public:
         _iode2 = 0xFE;
         _iode3 = 0xFD;
     }
+
     // Used at startup by StartupManager to restore SF1..5 from EEPROM
     void ingest_stored_subframe(int subframeID, const uint32_t words[10]) {
         for (int i = 0; i < 10; ++i) {
@@ -77,25 +78,25 @@ public:
 
 private:
     int _prn;
-    
+
     // Preamble & Word Assembly
     uint64_t _shiftReg64;       // 64-bit window for sliding preamble hunt
     uint32_t _shiftReg;         // 32-bit window for aligned word parity checks
     bool _frameSync;            // True when subframe boundary is locked
     bool _isInverted;           // True if BPSK phase is inverted (0x74 instead of 0x8B)
-    
+
     // Subframe State
     int _subframeBitIdx;
     int _wordCounter;
     int _parityFailCount;
     int _parityPassCount;
     int _d29Star, _d30Star;     // Parity state bits carried over from the previous word
-    
+
     uint32_t _subframeWords[10];
     uint32_t _tow;
     double _currentSubframeStartTow; // TOW (sec) at the leading edge of Word 1
     int _subframeID;
-    
+
     Ephemeris _ephemeris;
     Ephemeris _staging_eph;
     bool _hasSF1, _hasSF2, _hasSF3;
@@ -107,5 +108,6 @@ private:
     bool handle_word(int wordNum);
     bool is_parity_valid(uint32_t word, int lastD29, int lastD30);
     void decode_subframe(int subframeID);
+    void decode_almanac_iono_utc();
     int32_t extend_sign(uint32_t val, int bits);
 };

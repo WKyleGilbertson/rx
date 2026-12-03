@@ -1,10 +1,8 @@
 #include "NavDecoder.h"
-#include "ConstellationManager.hpp"
 #include "EepromStorage.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <string>
-#include <algorithm>
 
 NavDecoder::NavDecoder(int prn) : _prn(prn) {
     _shiftReg64 = 0;
@@ -20,7 +18,7 @@ NavDecoder::NavDecoder(int prn) : _prn(prn) {
     _tow = 0;
     _currentSubframeStartTow = 0.0;
     _subframeID = 0;
-   _hasSF1 = false;
+    _hasSF1 = false;
     _hasSF2 = false;
     _hasSF3 = false;
     _ephemeris = {};
@@ -31,7 +29,7 @@ NavDecoder::NavDecoder(int prn) : _prn(prn) {
     _iode1 = 0xFF;
     _iode2 = 0xFE;
     _iode3 = 0xFD;
-    
+
     std::fill(std::begin(_subframeWords), std::end(_subframeWords), 0);
 }
 
@@ -49,13 +47,11 @@ void NavDecoder::process_bit(int8_t bit) {
     _shiftReg64 = (_shiftReg64 << 1) | rawBit;
 
     if (!_frameSync) {
-        // Sliding 62-bit window: [prev_d29, prev_d30 (2b)] [Word 1 TLM (30b)] [Word 2 HOW (30b)]
         uint32_t w1_raw = (uint32_t)((_shiftReg64 >> 30) & 0x3FFFFFFFULL);
         uint32_t w2_raw = (uint32_t)(_shiftReg64 & 0x3FFFFFFFULL);
         int prev_d29 = (int)((_shiftReg64 >> 61) & 1ULL);
         int prev_d30 = (int)((_shiftReg64 >> 60) & 1ULL);
 
-        // Check both normal (inv=0) and inverted (inv=1) BPSK polarities
         for (int inv = 0; inv <= 1; ++inv) {
             uint32_t mask = inv ? 0x3FFFFFFFU : 0U;
             uint32_t w1 = w1_raw ^ mask;
@@ -74,7 +70,6 @@ void NavDecoder::process_bit(int8_t bit) {
 
             if (!is_parity_valid(w2, w1_d29, w1_d30)) continue;
 
-            // Verify Word 2 (HOW) Subframe ID is 1..5 and last 2 bits (d29, d30) are 00
             int w2_d29 = (int)((w2 >> 1) & 1U);
             int w2_d30 = (int)(w2 & 1U);
             if (w2_d29 != 0 || w2_d30 != 0) continue;
@@ -83,7 +78,6 @@ void NavDecoder::process_bit(int8_t bit) {
             int sf_id = (int)((w2_data >> 2) & 0x07U);
             if (sf_id < 1 || sf_id > 5) continue;
 
-            // TRUE SUBFRAME SYNC LOCKED!
             _isInverted = (inv == 1);
             _frameSync = true;
             _subframeWords[0] = w1_data;
@@ -113,11 +107,9 @@ void NavDecoder::process_bit(int8_t bit) {
 
             if (!handle_word(_wordCounter)) {
                 if (!_frameSync) _wordCounter = 0;
-            } else {
-                if (_wordCounter == 10) {
-                    _wordCounter = 0;
-                    _currentSubframeStartTow += 6.0;
-                }
+            } else if (_wordCounter == 10) {
+                _wordCounter = 0;
+                _currentSubframeStartTow += 6.0;
             }
         }
     }
@@ -148,7 +140,6 @@ bool NavDecoder::handle_word(int wordNum) {
 
     _parityPassCount++;
 
-    // IS-GPS-200: If previous word's D30* was 1, data bits D1..D24 are inverted!
     uint32_t rawData24 = (_shiftReg >> 6) & 0xFFFFFFU;
     uint32_t dataBits = _d30Star ? (~rawData24 & 0xFFFFFFU) : rawData24;
 
@@ -172,17 +163,12 @@ bool NavDecoder::handle_word(int wordNum) {
             return false;
         }
     } else if (wordNum == 10) {
-        // --- ADDED EEPROM STORAGE PATCH HERE ---
         int page_id = 0;
         if (_subframeID == 4 || _subframeID == 5) {
             page_id = (int)((_subframeWords[2] >> 16) & 0x3FU);
-            if (_subframeID == 4 && page_id == 56) page_id = 25; // Map Iono page into slot 25
+            if (_subframeID == 4 && page_id == 56) page_id = 25;
         }
-        
-        // Asynchronously save this fully validated subframe to NVRAM
         EepromStorage::getInstance().queue_subframe(_prn, _subframeID, page_id, _subframeWords);
-        // ---------------------------------------
-
         printf("[NAV] PRN %02d | Completed Subframe %d (TOW: %u)\n", _prn, _subframeID, _tow);
         decode_subframe(_subframeID);
     }
@@ -227,8 +213,7 @@ void NavDecoder::decode_subframe(int subframeID) {
         _staging_eph.af0 = extend_sign((_subframeWords[9] >> 2) & 0x3FFFFF, 22) * pow(2, -31);
         _staging_eph.tgd = extend_sign(_subframeWords[6] & 0xFF, 8) * pow(2, -31);
         _hasSF1 = true;
-    }
-    else if (subframeID == 2) {
+    } else if (subframeID == 2) {
         _iode2 = (uint8_t)((_subframeWords[2] >> 16) & 0xFFU);
         _staging_eph.crs = extend_sign(_subframeWords[2] & 0xFFFF, 16) * pow(2, -5);
         _staging_eph.dn = extend_sign(_subframeWords[3] >> 8, 16) * pow(2, -43) * GPS_PI;
@@ -242,8 +227,7 @@ void NavDecoder::decode_subframe(int subframeID) {
         _staging_eph.sqrta = sqrta_raw * pow(2, -19);
         _staging_eph.toe = ((_subframeWords[9] >> 8) & 0xFFFF) * 16;
         _hasSF2 = true;
-    }
-    else if (subframeID == 3) {
+    } else if (subframeID == 3) {
         _staging_eph.cic = extend_sign(_subframeWords[2] >> 8, 16) * pow(2, -29);
         uint32_t omega0_raw = ((_subframeWords[2] & 0xFF) << 24) | _subframeWords[3];
         _staging_eph.omega0 = extend_sign(omega0_raw, 32) * pow(2, -31) * GPS_PI;
@@ -257,86 +241,8 @@ void NavDecoder::decode_subframe(int subframeID) {
         _iode3 = (uint8_t)((_subframeWords[9] >> 16) & 0xFFU);
         _staging_eph.iDot = extend_sign((_subframeWords[9] >> 2) & 0x3FFF, 14) * pow(2, -43) * GPS_PI;
         _hasSF3 = true;
-    }
-    else if (subframeID == 4 || subframeID == 5) {
-        uint8_t data_id = (uint8_t)((_subframeWords[2] >> 22) & 0x03U);
-        uint8_t sv_id   = (uint8_t)((_subframeWords[2] >> 16) & 0x3FU);
-
-        // 1. Almanac Orbit & Clock Page for PRNs 1..32 (Data ID = 1)
-        if (data_id == 1 && sv_id >= 1 && sv_id <= 32) {
-            AlmanacEntry alm = {};
-            alm.prn      = (int)sv_id;
-            alm.ecc      = (double)(_subframeWords[2] & 0xFFFFU) * pow(2, -21);
-            alm.toa      = ((_subframeWords[3] >> 16) & 0xFFU) * 4096U;
-            double d_i   = (double)extend_sign(_subframeWords[3] & 0xFFFFU, 16) * pow(2, -19) * GPS_PI;
-            alm.i0       = (0.30 * GPS_PI) + d_i;
-            alm.omegaDot = (double)extend_sign((_subframeWords[4] >> 8) & 0xFFFFU, 16) * pow(2, -38) * GPS_PI;
-            alm.health   = (uint8_t)(_subframeWords[4] & 0xFFU);
-            alm.sqrta    = (double)(_subframeWords[5] & 0xFFFFFFU) * pow(2, -11);
-            alm.omega0   = (double)extend_sign(_subframeWords[6] & 0xFFFFFFU, 24) * pow(2, -23) * GPS_PI;
-            alm.omega    = (double)extend_sign(_subframeWords[7] & 0xFFFFFFU, 24) * pow(2, -23) * GPS_PI;
-            alm.m0       = (double)extend_sign(_subframeWords[8] & 0xFFFFFFU, 24) * pow(2, -23) * GPS_PI;
-
-            uint32_t af0_msb = (_subframeWords[9] >> 16) & 0xFFU;
-            uint32_t af0_lsb = (_subframeWords[9] >> 2)  & 0x07U;
-            uint32_t af0_raw = (af0_msb << 3) | af0_lsb;
-            uint32_t af1_raw = (_subframeWords[9] >> 5)  & 0x7FFU;
-
-            alm.af0  = (double)extend_sign(af0_raw, 11) * pow(2, -20);
-            alm.af1  = (double)extend_sign(af1_raw, 11) * pow(2, -38);
-            alm.week = _staging_eph.weekNumber ? _staging_eph.weekNumber : _ephemeris.weekNumber;
-
-            if (alm.sqrta > 2500.0 && alm.sqrta < 7000.0) {
-                alm.isValid = true;
-                if (ConstellationManager::getInstance().commitAlmanac(alm.prn, alm)) {
-                    int total = ConstellationManager::getInstance().getAlmanacCount();
-                    printf("[ALM] Decoded Almanac for PRN %02d (via PRN %02d) | Toa:%u Health:0x%02X | Collected: %d/32\n",
-                           alm.prn, _prn, alm.toa, alm.health, total);
-                }
-            }
-        }
-        // 2. Subframe 4 Page 18 (SV_ID = 56): Ionospheric Klobuchar Parameters
-        else if (data_id == 1 && sv_id == 56) {
-            IonoParams iono = {};
-            iono.alpha[0] = (double)extend_sign((_subframeWords[2] >> 8) & 0xFFU, 8) * pow(2, -30);
-            iono.alpha[1] = (double)extend_sign(_subframeWords[2] & 0xFFU, 8)        * pow(2, -27);
-            iono.alpha[2] = (double)extend_sign((_subframeWords[3] >> 16) & 0xFFU, 8)* pow(2, -24);
-            iono.alpha[3] = (double)extend_sign((_subframeWords[3] >> 8) & 0xFFU, 8) * pow(2, -24);
-
-            iono.beta[0]  = (double)extend_sign(_subframeWords[3] & 0xFFU, 8)        * pow(2, 11);
-            iono.beta[1]  = (double)extend_sign((_subframeWords[4] >> 16) & 0xFFU, 8)* pow(2, 14);
-            iono.beta[2]  = (double)extend_sign((_subframeWords[4] >> 8) & 0xFFU, 8) * pow(2, 16);
-            iono.beta[3]  = (double)extend_sign(_subframeWords[4] & 0xFFU, 8)        * pow(2, 16);
-            iono.isValid  = true;
-            // --- DECODE UTC PARAMETERS (IS-GPS-200 Section 20.3.3.5.2.4) ---
-            UtcParams utc = {};
-            utc.A1 = (double)extend_sign(_subframeWords[5] & 0xFFFFFFU, 24) * pow(2, -50);
-            
-            uint32_t a0_msb = _subframeWords[6] & 0xFFFFFFU;
-            uint32_t a0_lsb = (_subframeWords[7] >> 16) & 0xFFU;
-            uint32_t a0_raw = (a0_msb << 8) | a0_lsb;
-            utc.A0 = (double)extend_sign(a0_raw, 32) * pow(2, -30);
-            
-            utc.tot = ((_subframeWords[7] >> 8) & 0xFFU) * 4096;
-            utc.WNt = _subframeWords[7] & 0xFFU;
-            
-            utc.dt_ls  = (int8_t)extend_sign((_subframeWords[8] >> 16) & 0xFFU, 8);
-            utc.wn_lsf = (_subframeWords[8] >> 8) & 0xFFU;
-            utc.dn     = _subframeWords[8] & 0xFFU;
-            utc.dt_lsf = (int8_t)extend_sign((_subframeWords[9] >> 16) & 0xFFU, 8);
-            utc.isValid = true;
-            ConstellationManager::getInstance().commitUtc(utc);
-            // ---------------------------------------------------------------
-            
-            // Queue Subframe 4, Page 18 to be written to EEPROM
-            EepromStorage::getInstance().queue_subframe(_prn, 4, 18, _subframeWords);
-            
-            if (ConstellationManager::getInstance().commitIono(iono)) {
-                printf("[IONO] Decoded Klobuchar Iono & UTC (via PRN %02d): a0=%.2e b0=%.2e dTls=%ds\n",
-                       _prn, iono.alpha[0], iono.beta[0], (int)utc.dt_ls);
-
-            }
-        }
+    } else if (subframeID == 4 || subframeID == 5) {
+        decode_almanac_iono_utc();
     }
 
     if (_hasSF1 && _hasSF2 && _hasSF3 && (_iode1 == _iode2) && (_iode2 == _iode3)) {
@@ -352,7 +258,6 @@ void NavDecoder::decode_subframe(int subframeID) {
         _ephemeris.isValid = true;
         _ephemeris.isVerified = matches_prior || was_verified;
 
-        // Keep _hasSF1..3 true so UI shows '123'; only verify when a distinct subframe TOW arrives
         if (first_lock && !was_verified) {
             _ephemeris.isVerified = false;
         }
