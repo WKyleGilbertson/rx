@@ -47,6 +47,9 @@ NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/VelocitySolver.o \
             $(BUILD_DIR)/EepromStorage.o \
             $(BUILD_DIR)/ChannelManager.o \
+            $(BUILD_DIR)/ChannelSync.o \
+            $(BUILD_DIR)/ChannelUi.o \
+            $(BUILD_DIR)/ChannelObs.o \
             $(BUILD_DIR)/NcursesDisplay.o \
             $(BUILD_DIR)/NcursesSkyMap.o \
             $(BUILD_DIR)/NetworkInterface.o
