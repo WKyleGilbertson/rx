@@ -58,7 +58,9 @@ NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/NcursesSkyMap.o \
             $(BUILD_DIR)/NavEngine.o \
             $(BUILD_DIR)/NavPvtLoop.o \
-            $(BUILD_DIR)/NetworkInterface.o
+            $(BUILD_DIR)/NetworkInterface.o \
+            $(BUILD_DIR)/NtripClient.o \
+            $(BUILD_DIR)/BinaryLogger.o
 
 TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
             $(BUILD_DIR)/trkchan.o
