@@ -3,6 +3,7 @@
 #include <atomic>
 #include <csignal>
 #include <cstdio>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -136,6 +137,7 @@ int main(int argc, char* argv[]) {
     bool got_telemetry = false;
 
     PvtSolution pvt{};
+    std::chrono::steady_clock::time_point last_pvt_rx_time{};
     std::array<ChannelUiSnapshot, NUM_CHANNELS> ui_chans{};
     for (int c = 0; c < NUM_CHANNELS; ++c) {
         ui_chans[c].ch_idx = c;
@@ -200,6 +202,7 @@ int main(int argc, char* argv[]) {
                 pvt.pdop            = p.pdop;
                 pvt.rx_tow_sec      = p.rx_tow_sec;
                 if (p.gps_week > 0) gps_week = p.gps_week;
+                if (pvt.valid) last_pvt_rx_time = std::chrono::steady_clock::now();
                 got_telemetry = true;
             }
             else if (hdr.pkt_type == PKT_TYPE_SENSOR_STATUS &&
@@ -291,6 +294,18 @@ int main(int argc, char* argv[]) {
     while (g_running) {
         poll_socket(ni_fd);
         poll_socket(mi_fd);
+
+        if (pvt.valid && last_pvt_rx_time.time_since_epoch().count() > 0) {
+            auto pvt_age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - last_pvt_rx_time).count();
+            if (pvt_age_ms > 3000) {
+                pvt.valid       = false;
+                pvt.vel_valid   = false;
+                pvt.provisional = true;
+                pvt.num_sats    = (int)pvt.used_prns.size();
+                got_telemetry   = true;
+            }
+        }
 
         if (current_page == 3 && (++sky_req_ticks % 50U == 0U)) {
             send_c2("SKYMAP");

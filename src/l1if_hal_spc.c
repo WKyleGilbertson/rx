@@ -176,13 +176,18 @@ static void sit5155_discipline_step(hal_pps_discipliner_t *ctx,
     }
 
     if (ctx->tcxo_present == 0) {
-        uint16_t r01 = 0;
-        if (!sit5155_read_reg16(fd, 0x01, &r01)) {
+        uint16_t r00 = 0, r01 = 0;
+        if (!sit5155_read_reg16(fd, 0x00, &r00) || !sit5155_read_reg16(fd, 0x01, &r01)) {
             close(fd);
             ctx->tcxo_present = -1;
             return;
         }
         ctx->tcxo_reg01_hi = (uint16_t)(r01 & 0xFC00U);
+        uint32_t raw26     = (((uint32_t)(r01 & 0x03FFU)) << 16) | (uint32_t)r00;
+        int32_t fcw_init   = (raw26 & 0x02000000U) ? (int32_t)(raw26 | 0xFC000000U) : (int32_t)raw26;
+        ctx->tcxo_pull_ppb = (double)fcw_init / SIT5155_COUNTS_PER_PPB;
+        if (ctx->tcxo_pull_ppb >  SIT5155_MAX_PULL_PPB) ctx->tcxo_pull_ppb =  SIT5155_MAX_PULL_PPB;
+        if (ctx->tcxo_pull_ppb < -SIT5155_MAX_PULL_PPB) ctx->tcxo_pull_ppb = -SIT5155_MAX_PULL_PPB;
         ctx->tcxo_present  = 1;
     }
 
