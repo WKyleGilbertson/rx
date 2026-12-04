@@ -143,6 +143,8 @@ int main(int argc, char* argv[]) {
         ui_chans[c].sf_str = "-";
     }
     std::vector<SeedTarget> sky_targets;
+    l1if_sky_map_t sky_map{};
+    uint32_t sky_req_ticks = 0;
 
     auto poll_socket = [&](int fd) {
         uint8_t buf[1500];
@@ -264,6 +266,24 @@ int main(int argc, char* argv[]) {
                     sky_targets.push_back(t);
                 }
             }
+            else if (hdr.pkt_type == PKT_TYPE_SKY_MAP &&
+                     hdr.payload_len == sizeof(l1if_sky_map_t))
+            {
+                std::memcpy(&sky_map, payload, sizeof(sky_map));
+                got_telemetry = true;
+            }
+            else if (hdr.pkt_type == PKT_TYPE_DEBUG_MSG &&
+                     hdr.payload_len == sizeof(l1if_debug_msg_t))
+            {
+                l1if_debug_msg_t dbg{};
+                std::memcpy(&dbg, payload, sizeof(dbg));
+                size_t n = std::min<size_t>(dbg.text_len, L1IF_DBG_MAX_TEXT - 1U);
+                std::string msg(dbg.text, strnlen(dbg.text, n));
+                if (!msg.empty()) {
+                    push_log(msg);
+                    got_telemetry = true;
+                }
+            }
         }
     };
 
@@ -271,6 +291,10 @@ int main(int argc, char* argv[]) {
     while (g_running) {
         poll_socket(ni_fd);
         poll_socket(mi_fd);
+
+        if (current_page == 3 && (++sky_req_ticks % 50U == 0U)) {
+            send_c2("SKYMAP");
+        }
 
         if (got_telemetry || (++idle_ticks % 10U == 1U)) {
             got_telemetry = false;
@@ -285,7 +309,7 @@ int main(int argc, char* argv[]) {
                     }
                 }
                 double current_tow = (gps_week > 0 && pvt.valid) ? pvt.rx_tow_sec : 0.0;
-                display.render_page3(sky_targets, ui_chans, active_gps, active_waas, pvt, current_tow);
+                display.render_page3(sky_targets, ui_chans, active_gps, active_waas, pvt, current_tow, &sky_map);
             } else {
                 display.render(epoch_ms, start_mode, paradigm, is_scanning,
                                gps_week, pvt, ui_chans, sys_log, remote_ver, search_ms);
@@ -306,6 +330,8 @@ int main(int argc, char* argv[]) {
         } else if (key == '3') {
             if (current_page != 3) clear();
             current_page = 3;
+            sky_req_ticks = 0;
+            send_c2("SKYMAP");
             push_log("[*] Switched to Page 3: Constellation Map");
         } else if (key == 'd' || key == 'D') {
             send_c2("DUMP");

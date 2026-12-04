@@ -1,3 +1,5 @@
+#include <mutex>
+#include <algorithm>
 #include "ConstellationManager.hpp"
 #include "version.h"
 #include "NavEngine.hpp"
@@ -6,6 +8,7 @@
 #include "StartupManager.hpp"
 
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <fcntl.h>
 #include <iostream>
@@ -20,7 +23,24 @@ NavEngine::~NavEngine() {
 bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
                      std::function<void(const std::string&)> debug_log_cb)
 {
-    ui_log_cb_ = std::move(ui_log_cb);
+    auto raw_ui_cb = std::move(ui_log_cb);
+    ui_log_cb_ = [this, raw_ui_cb](const std::string& msg) {
+        if (raw_ui_cb) raw_ui_cb(msg);
+        static std::mutex dbg_mtx;
+        std::lock_guard<std::mutex> lk(dbg_mtx);
+        l1if_debug_msg_t dbg{};
+        if (msg.rfind("[-]", 0) == 0)      dbg.level = L1IF_DBG_LEVEL_ERROR;
+        else if (msg.rfind("[!]", 0) == 0) dbg.level = L1IF_DBG_LEVEL_WARN;
+        else if (!msg.empty() && msg[0] == '[') dbg.level = L1IF_DBG_LEVEL_EVENT;
+        else                               dbg.level = L1IF_DBG_LEVEL_INFO;
+        dbg.subsys = 0;
+        size_t n = std::min(msg.size(), (size_t)(L1IF_DBG_MAX_TEXT - 1U));
+        std::memcpy(dbg.text, msg.data(), n);
+        dbg.text[n] = '\0';
+        dbg.text_len = (uint16_t)n;
+        net_if_.broadcast_debug_msg(dbg, snap_.epoch_counter_ms);
+        bin_log_.write_record(PKT_TYPE_DEBUG_MSG, snap_.epoch_counter_ms, &dbg, (uint16_t)sizeof(dbg));
+    };
     debug_log_cb_ = std::move(debug_log_cb);
 
     spc_fd_ = hal_spc_open();
@@ -141,6 +161,8 @@ bool NavEngine::step() {
                 purge_level(2);
             } else if (cmd == "PURGE 3") {
                 purge_level(3);
+            } else if (cmd == "SKYMAP") {
+                broadcast_sky_map();
             }
         },
         ui_log_cb_);
@@ -282,4 +304,76 @@ void NavEngine::purge_level(int level) {
         start_mode_ = StartMode::COLD;
         if (ui_log_cb_) ui_log_cb_("[*] PURGE LEVEL 3: All data wiped. Downgrading to COLD start.");
     }
+}
+
+void NavEngine::broadcast_sky_map() {
+    auto& cm = ConstellationManager::getInstance();
+    double eval_tow = (last_pvt_.valid && last_pvt_.rx_tow_sec > 0.0) ? last_pvt_.rx_tow_sec : 0.0;
+    if (eval_tow <= 0.0) {
+        int leap_secs = 18;
+        auto utc = cm.getUtc();
+        if (utc.isValid && utc.dt_ls > 0) leap_secs = utc.dt_ls;
+        eval_tow = std::fmod((double)std::time(nullptr) - 315964800.0 + (double)leap_secs, 604800.0);
+    }
+
+    std::vector<l1if_sky_sv_t> list;
+    list.reserve(L1IF_SKY_MAX_SVS);
+
+    std::vector<int> all_prns;
+    for (int p = 1; p <= 32; ++p) all_prns.push_back(p);
+    for (int p : {131, 133, 135, 138}) all_prns.push_back(p);
+
+    for (int p : all_prns) {
+        l1if_sky_sv_t sv{};
+        sv.prn = (uint8_t)p;
+        sv.el_deg = -90.0f;
+        sv.az_deg = 0.0f;
+        bool has_az_el = false;
+
+        if (p <= 32) {
+            if (cm.hasValidAlmanac(p))   sv.flags |= L1IF_SKY_FLAG_HAS_ALM;
+            if (cm.hasValidEphemeris(p)) sv.flags |= L1IF_SKY_FLAG_HAS_EPH;
+            if (last_pvt_.valid || last_pvt_.lat_deg != 0.0) {
+                double az = 0.0, el = 0.0, dop = 0.0;
+                bool from_eph = false;
+                if (SearchManager::predict_az_el_doppler((uint8_t)p, eval_tow, last_pvt_, az, el, dop, from_eph)) {
+                    sv.az_deg = (float)az;
+                    sv.el_deg = (float)el;
+                    has_az_el = true;
+                }
+            }
+        } else {
+            sv.flags |= (L1IF_SKY_FLAG_HAS_ALM | L1IF_SKY_FLAG_IS_SBAS);
+            sv.el_deg = (p == 131) ? 35.0f : (p == 133) ? 43.0f : (p == 135) ? 38.0f : 30.0f;
+            sv.az_deg = (p == 131) ? 215.0f : (p == 133) ? 185.0f : (p == 135) ? 208.0f : 145.0f;
+            has_az_el = true;
+        }
+
+        bool tracked = false;
+        for (const auto& ch : ui_chans_) {
+            if (ch.state_str != "IDLE  " && (int)ch.prn == p) {
+                tracked = true;
+                sv.flags |= L1IF_SKY_FLAG_TRACKED;
+                if (p >= 120 && ch.eph_locked) sv.flags |= L1IF_SKY_FLAG_HAS_EPH;
+                break;
+            }
+        }
+
+        if (tracked || (has_az_el && sv.el_deg >= 5.0f)) {
+            list.push_back(sv);
+        }
+    }
+
+    std::sort(list.begin(), list.end(), [](const l1if_sky_sv_t& a, const l1if_sky_sv_t& b) {
+        return a.el_deg > b.el_deg;
+    });
+
+    l1if_sky_map_t pkt{};
+    pkt.gps_week   = latest_gps_week_;
+    pkt.rx_tow_sec = eval_tow;
+    pkt.num_svs    = (uint8_t)std::min(list.size(), (size_t)L1IF_SKY_MAX_SVS);
+    for (uint8_t i = 0; i < pkt.num_svs; ++i) {
+        pkt.svs[i] = list[i];
+    }
+    net_if_.broadcast_sky_map(pkt, snap_.epoch_counter_ms);
 }

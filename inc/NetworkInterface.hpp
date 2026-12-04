@@ -31,6 +31,8 @@ public:
     void broadcast_sensor_status(const l1if_sensor_status_t& st, uint64_t epoch_ms);
     void broadcast_sync_obs(const l1if_sync_obs_t& obs, uint64_t epoch_ms);
     void broadcast_ui_channels(const l1if_ui_channels_t& ui, uint64_t epoch_ms);
+    void broadcast_sky_map(const l1if_sky_map_t& sky, uint64_t epoch_ms);
+    void broadcast_debug_msg(const l1if_debug_msg_t& dbg, uint64_t epoch_ms);
     void broadcast_raw_nav_frame(const l1if_raw_nav_frame_t& frame, uint64_t epoch_ms);
 
     void set_raw_stream_enabled(bool en) { raw_stream_enabled_ = en; }

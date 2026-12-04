@@ -95,6 +95,16 @@ void NetworkInterface::broadcast_ui_channels(const l1if_ui_channels_t& ui, uint6
                             mi_seq_num_, &ui, (uint16_t)sizeof(ui));
 }
 
+void NetworkInterface::broadcast_sky_map(const l1if_sky_map_t& sky, uint64_t epoch_ms) {
+    broadcast_framed_packet(PORT_MI_OBS, PKT_TYPE_SKY_MAP, epoch_ms,
+                            mi_seq_num_, &sky, (uint16_t)sizeof(sky));
+}
+
+void NetworkInterface::broadcast_debug_msg(const l1if_debug_msg_t& dbg, uint64_t epoch_ms) {
+    broadcast_framed_packet(PORT_MI_OBS, PKT_TYPE_DEBUG_MSG, epoch_ms,
+                            mi_seq_num_, &dbg, (uint16_t)sizeof(dbg));
+}
+
 void NetworkInterface::broadcast_raw_nav_frame(const l1if_raw_nav_frame_t& frame, uint64_t epoch_ms) {
     broadcast_framed_packet(PORT_MI_OBS, PKT_TYPE_RAW_NAV_FRAME, epoch_ms,
                             mi_seq_num_, &frame, (uint16_t)sizeof(frame));
@@ -146,6 +156,18 @@ int NetworkInterface::poll_c2_commands(int spc_fd,
             if (hdr.pkt_type == PKT_TYPE_CMD_ASCII && rem_bytes > 0) {
                 std::string s((const char*)payload, std::min(rem_bytes, (size_t)hdr.payload_len));
                 if (ascii_cmd_cb) ascii_cmd_cb(s);
+                processed++;
+                continue;
+            }
+            if (hdr.pkt_type == PKT_TYPE_REQ_QUERY &&
+                hdr.payload_len == sizeof(l1if_req_query_t) &&
+                rem_bytes >= sizeof(l1if_req_query_t))
+            {
+                l1if_req_query_t req;
+                std::memcpy(&req, payload, sizeof(l1if_req_query_t));
+                if (req.req_pkt_type == PKT_TYPE_SKY_MAP && ascii_cmd_cb) {
+                    ascii_cmd_cb("SKYMAP");
+                }
                 processed++;
                 continue;
             }
