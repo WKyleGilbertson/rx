@@ -54,11 +54,15 @@ int     hal_spc_update_nco(int spc_fd, const channel_nco_update_t *upd);
 // 3. Hardware 1PPS & System/RTC Timebase Discipline HAL
 // =============================================================================
 typedef struct {
-    bool    pps_jammed;
-    double  pps_frac_accum;
-    double  sys_freq_ppm;
-    int64_t last_rtc_sync_sec;
-    uint8_t step_confirm_streak;
+    bool     pps_jammed;
+    double   pps_frac_accum;
+    double   sys_freq_ppm;
+    int64_t  last_rtc_sync_sec;
+    uint8_t  step_confirm_streak;
+    int8_t   tcxo_present;     // 0=unprobed, 1=SiT5155 @ 0x62, -1=absent
+    uint16_t tcxo_reg01_hi;    // Preserved upper bits [15:10] of reg 0x01 (OE)
+    double   tcxo_pull_ppb;    // Current commanded SiT5155 pull (ppb)
+    uint64_t tcxo_last_ms;     // Last 1 Hz servo update epoch_ms
 } hal_pps_discipliner_t;
 
 void    hal_pps_init(hal_pps_discipliner_t *ctx);

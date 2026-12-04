@@ -11,6 +11,15 @@
 #include <sys/ioctl.h>
 #include <sys/timex.h>
 #include <linux/rtc.h>
+#include <linux/i2c.h>
+#include <linux/i2c-dev.h>
+
+#define SIT5155_I2C_DEV          "/dev/i2c-0"
+#define SIT5155_I2C_ADDR         0x62
+#define SIT5155_PULL_RANGE_PPB   6250.0
+#define SIT5155_COUNTS_PER_PPB   (33554432.0 / SIT5155_PULL_RANGE_PPB)
+#define SIT5155_MAX_PULL_PPB     5500.0
+#define SIT5155_MAX_SLEW_PPB_S   1.0
 
 // =============================================================================
 // 1. SPC Correlator & Channel Control HAL
@@ -132,6 +141,72 @@ static uint32_t clamp_u32(uint32_t val, uint32_t lo, uint32_t hi) {
     return val;
 }
 
+static bool sit5155_read_reg16(int fd, uint8_t reg, uint16_t *out_val) {
+    uint8_t rx[2] = {0, 0};
+    struct i2c_msg msgs[2] = {
+        { .addr = SIT5155_I2C_ADDR, .flags = 0,        .len = 1, .buf = &reg },
+        { .addr = SIT5155_I2C_ADDR, .flags = I2C_M_RD, .len = 2, .buf = rx   },
+    };
+    struct i2c_rdwr_ioctl_data xfer = { .msgs = msgs, .nmsgs = 2 };
+    if (ioctl(fd, I2C_RDWR, &xfer) < 0) return false;
+    *out_val = (uint16_t)(((uint16_t)rx[0] << 8) | rx[1]);
+    return true;
+}
+
+static bool sit5155_write_reg16(int fd, uint8_t reg, uint16_t val) {
+    uint8_t tx[3] = { reg, (uint8_t)(val >> 8), (uint8_t)(val & 0xFF) };
+    struct i2c_msg msg = { .addr = SIT5155_I2C_ADDR, .flags = 0, .len = 3, .buf = tx };
+    struct i2c_rdwr_ioctl_data xfer = { .msgs = &msg, .nmsgs = 1 };
+    return (ioctl(fd, I2C_RDWR, &xfer) >= 0);
+}
+
+static void sit5155_discipline_step(hal_pps_discipliner_t *ctx,
+                                    double clock_drift_ppb,
+                                    double pdop,
+                                    uint64_t current_epoch_ms)
+{
+    if (ctx->tcxo_present < 0) return;
+    if (pdop >= 4.5 || fabs(clock_drift_ppb) > 5000.0) return;
+    if (ctx->tcxo_last_ms != 0 && (current_epoch_ms - ctx->tcxo_last_ms) < 1000ULL) return;
+
+    int fd = open(SIT5155_I2C_DEV, O_RDWR);
+    if (fd < 0) {
+        ctx->tcxo_present = -1;
+        return;
+    }
+
+    if (ctx->tcxo_present == 0) {
+        uint16_t r01 = 0;
+        if (!sit5155_read_reg16(fd, 0x01, &r01)) {
+            close(fd);
+            ctx->tcxo_present = -1;
+            return;
+        }
+        ctx->tcxo_reg01_hi = (uint16_t)(r01 & 0xFC00U);
+        ctx->tcxo_present  = 1;
+    }
+
+    // Integral step with slew limit (<= 1.0 ppb/s keeps L1 carrier slew <= 1.575 Hz/s)
+    double delta_ppb = -0.10 * clock_drift_ppb;
+    if (delta_ppb >  SIT5155_MAX_SLEW_PPB_S) delta_ppb =  SIT5155_MAX_SLEW_PPB_S;
+    if (delta_ppb < -SIT5155_MAX_SLEW_PPB_S) delta_ppb = -SIT5155_MAX_SLEW_PPB_S;
+
+    ctx->tcxo_pull_ppb += delta_ppb;
+    if (ctx->tcxo_pull_ppb >  SIT5155_MAX_PULL_PPB) ctx->tcxo_pull_ppb =  SIT5155_MAX_PULL_PPB;
+    if (ctx->tcxo_pull_ppb < -SIT5155_MAX_PULL_PPB) ctx->tcxo_pull_ppb = -SIT5155_MAX_PULL_PPB;
+
+    int32_t fcw = (int32_t)llround(ctx->tcxo_pull_ppb * SIT5155_COUNTS_PER_PPB);
+    uint32_t ufcw = ((uint32_t)fcw) & 0x03FFFFFFU;
+    uint16_t reg00 = (uint16_t)(ufcw & 0xFFFFU);
+    uint16_t reg01 = (uint16_t)(ctx->tcxo_reg01_hi | ((ufcw >> 16) & 0x03FFU));
+
+    if (sit5155_write_reg16(fd, 0x00, reg00)) {
+        sit5155_write_reg16(fd, 0x01, reg01);
+    }
+    close(fd);
+    ctx->tcxo_last_ms = current_epoch_ms;
+}
+
 bool hal_time_discipline_pps_and_rtc(int spc_fd,
                                      hal_pps_discipliner_t *ctx,
                                      uint32_t gps_week_mod1024,
@@ -184,6 +259,9 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
         }
         ioctl(spc_fd, SPC_IOC_STEER_PPS, &pps_cfg);
     }
+
+    // 1b. Discipline onboard SiT5155 I2C DCTCXO (0x62 on /dev/i2c-0) toward 0.0 ppb drift
+    sit5155_discipline_step(ctx, clock_drift_ppb, pdop, current_epoch_ms);
 
     // 2. Step CLOCK_REALTIME on large initial offsets (> 100 ms); otherwise smoothly slew via adjtimex()
     if (fabs(time_err_sec) > 0.100) {
