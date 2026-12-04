@@ -1,4 +1,5 @@
 #include "ObsPreprocessor.hpp"
+#include "l1ifutil.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -113,8 +114,8 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         double prev_rx_gps = last_nom_tow - (last_clk_bias_m / PvtSolver::C_MPS);
         double dt_gps = PvtSolver::wrap_week_crossover(med_rx_gps - prev_rx_gps);
         if (std::fabs(dt_gps) < 60.0) {
-            double dt_hw_ms = std::round(dt_gps * 1000.0) * 0.001;
-            prep.t_rx_nom = last_nom_tow + dt_hw_ms;
+            double n_hw_epochs = std::round(dt_gps / L1IF_HW_EPOCH_SEC);
+            prep.t_rx_nom = last_nom_tow + (n_hw_epochs * L1IF_HW_EPOCH_SEC);
 
             // Keep virtual receiver clock bias bounded within +/- 0.5 ms and sync EKF atomically
             double prev_bias_sec = last_clk_bias_m / PvtSolver::C_MPS;

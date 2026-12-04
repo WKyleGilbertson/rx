@@ -73,8 +73,15 @@ bool load_hotstart_state(struct HotStartNavState *st);
 }
 #endif
 
+#ifdef L1IF_BOARD_16368
 #define L1IF_TCXO_HZ             16368000.0
 #define L1IF_IF_HZ               4092000.0
+#else
+#define L1IF_TCXO_HZ             16367667.0
+#define L1IF_IF_HZ               4123968.0
+#endif
+#define L1IF_HW_EPOCH_TICKS      16368.0
+#define L1IF_HW_EPOCH_SEC        (L1IF_HW_EPOCH_TICKS / L1IF_TCXO_HZ)
 #define L1IF_CODE_HZ             1023000.0
 #define L1IF_CA_CHIPS            1023
 #define L1IF_SAMPLES_PER_CHIP_D  (L1IF_TCXO_HZ / L1IF_CODE_HZ)
