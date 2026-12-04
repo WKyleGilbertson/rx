@@ -71,7 +71,7 @@ TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-.PHONY: all rxsh l1iftrkd l1ifnavd seed_nvram clean test \
+.PHONY: all rxsh rxsh-host l1iftrkd l1ifnavd seed_nvram clean test \
         install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-seed_nvram install-service
 
 all: rxsh l1iftrkd l1ifnavd seed_nvram
@@ -150,6 +150,17 @@ HOST_TEST_DIR  := build/host_test
 HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_decoder \
                   $(HOST_TEST_DIR)/test_l1if_proto
+
+rxsh-host: | $(BIN_DIR)
+	mkdir -p build/host_rxsh
+	gcc -std=c11 -Wall -O2 $(INC_FLAGS) -c src/l1if_hal_net.c -o build/host_rxsh/l1if_hal_net.o
+	gcc -std=c11 -Wall -O2 -ffunction-sections -fdata-sections $(INC_FLAGS) -c src/l1ifutil.c -o build/host_rxsh/l1ifutil.o
+	$(HOST_TEST_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -pthread -Wl,--gc-sections \
+		-DCURRENT_HASH=\"$(shell git rev-parse HEAD 2>/dev/null || echo unknown)\" \
+		-DCURRENT_DATE=\"$(shell date +%Y-%m-%d)\" -DAPP_NAME=\"rxsh\" \
+		src/rxsh.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
+		build/host_rxsh/l1if_hal_net.o build/host_rxsh/l1ifutil.o \
+		-lncurses -lrt -lm -lpthread -o $(BIN_DIR)/rxsh-host
 
 test: $(HOST_TEST_BINS)
 	@for t in $(HOST_TEST_BINS); do ./$$t || exit 1; done

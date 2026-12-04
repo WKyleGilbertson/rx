@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-import sys
+import glob
+import math
 import os
 import re
-import math
-from datetime import datetime
+import sys
 from collections import Counter
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+try:
+    import l1if_proto as proto
+except ImportError:
+    proto = None
 
 # Surveyed reference coordinates (Louisville, CO)
 REF_LAT = 39.983378321868884
@@ -12,24 +19,56 @@ REF_LON = -105.13598495162547
 REF_ALT = 1625.0
 DEG_TO_M_LAT = 111034.6
 DEG_TO_M_LON = 111319.5 * math.cos(math.radians(REF_LAT))
+C_MPS = 299792458.0
+GPS_EPOCH_UNIX = 315964800.0
+LEAP_SECS = 18.0
 
-def parse_iso_utc(ts_str):
+
+def gps_to_unix(week: int, tow: float, fallback_unix: float) -> float:
+    if week > 0 and tow >= 0.0:
+        full_wk = week + 2048 if week < 1024 else week
+        return GPS_EPOCH_UNIX + full_wk * 604800.0 + tow - LEAP_SECS
+    return float(fallback_unix)
+
+
+def fmt_iso_utc(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def parse_iso_utc(ts_str: str):
     try:
-        return datetime.strptime(ts_str, "%Y-%m-%dT%H:%M:%S.%fZ").timestamp()
+        return datetime.strptime(ts_str, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc).timestamp()
     except Exception:
         return None
 
-def audit_logs(nav_path="/tmp/l1if/nav_debug.log", trkd_path="/tmp/l1if/l1iftrkd.log"):
+
+def find_latest_bin(log_dir: str):
+    bins = sorted(glob.glob(os.path.join(log_dir, "nav_*.bin")), key=os.path.getmtime)
+    return bins[-1] if bins else None
+
+
+def audit_logs(nav_arg=None, trkd_path=None):
+    log_dir = os.environ.get("L1IF_LOG_DIR", "/tmp/l1if")
+    if trkd_path is None:
+        trkd_path = os.path.join(log_dir, "l1iftrkd.log")
+
+    bin_path = None
+    nav_log_path = os.path.join(log_dir, "nav_debug.log")
+    if nav_arg:
+        if nav_arg.endswith(".bin"):
+            bin_path = nav_arg
+        else:
+            nav_log_path = nav_arg
+    else:
+        bin_path = find_latest_bin(log_dir)
+
     print("=" * 76)
     print("                     L1IF OVERNIGHT SOAK AUDIT REPORT")
     print("=" * 76)
 
     # --- 1. Audit l1iftrkd.log ---
-    trkd_banners = []
-    assign_events = []
-    zombie_events = []
+    trkd_banners, assign_events, zombie_events = [], [], []
     disabled_events = 0
-
     if os.path.exists(trkd_path):
         with open(trkd_path, "r", errors="replace") as f:
             for line in f:
@@ -41,175 +80,165 @@ def audit_logs(nav_path="/tmp/l1if/nav_debug.log", trkd_path="/tmp/l1if/l1iftrkd
                     zombie_events.append(line.strip())
                 elif "Disabled CH" in line:
                     disabled_events += 1
-    else:
-        print(f"[!] Warning: {trkd_path} not found.")
 
-    # --- 2. Audit nav_debug.log ---
-    if not os.path.exists(nav_path):
-        print(f"[-] Error: {nav_path} not found.")
+    # --- 2. Collect nav metadata/events from nav_debug.log (if present) ---
+    nav_banners, startup_states = [], []
+    pps_jams, rtc_steps, ekf_resets, outliers = [], [], [], []
+    evictions = Counter()
+    early_no_subframe, scan_dopplers_sample = [], []
+
+    # PVT series
+    ts_list, e_errs, n_errs, v_errs = [], [], [], []
+    sv_counts, pdops, clk_ms_list = [], [], []
+    waas_epochs = 0
+    bin_stats = None
+    source_label = nav_log_path
+
+    def classify_event_line(line: str, first_ts_ref):
+        s = line.strip()
+        if ("Started rxsh" in s) or ("Started l1ifnavd" in s) or ("=== l1ifnavd" in s):
+            nav_banners.append(s)
+        if "Startup State:" in s:
+            startup_states.append(s)
+        if "1PPS jam-synced" in s:
+            pps_jams.append(s)
+        if "Steered System & RTC Clock" in s:
+            rtc_steps.append(s)
+        if "Resetting EKF" in s:
+            ekf_resets.append(s)
+        if "RAIM" in s and "exclud" in s.lower():
+            outliers.append(s)
+        if "EVICTED PRN" in s:
+            if "No Subframe Sync" in s:
+                evictions["No Subframe Sync"] += 1
+                if len(early_no_subframe) < 5:
+                    early_no_subframe.append(s)
+            elif "Lost Lock" in s or "C/N0" in s:
+                evictions["Lost Lock"] += 1
+            else:
+                evictions["Other"] += 1
+        if not scan_dopplers_sample and "Fine Dop:" in s:
+            scan_dopplers_sample.append(s)
+
+    if os.path.exists(nav_log_path):
+        with open(nav_log_path, "r", errors="replace") as f:
+            for line in f:
+                classify_event_line(line, None)
+
+    # --- 3. Parse PVT (prefer .bin natively, fallback to nav_debug.log) ---
+    if bin_path and os.path.exists(bin_path) and proto is not None:
+        source_label = bin_path
+        bin_stats = {}
+        status_sw = None
+        for hdr, payload in proto.iter_bin_file(bin_path, stats=bin_stats):
+            msg = proto.decode_payload(hdr.pkt_type, payload)
+            if not msg:
+                continue
+            if hdr.pkt_type == proto.PKT_TYPE_NAV_PVT_BIN:
+                if msg["num_sats"] < 4 or msg["nav_state"] == 0:
+                    continue
+                t_unix = gps_to_unix(msg["gps_week"], msg["rx_tow_sec"], hdr.unix_time)
+                ts_list.append(t_unix)
+                e_errs.append((msg["lon_deg"] - REF_LON) * DEG_TO_M_LON)
+                n_errs.append((msg["lat_deg"] - REF_LAT) * DEG_TO_M_LAT)
+                v_errs.append(msg["alt_m"] - REF_ALT)
+                sv_counts.append(msg["num_sats"])
+                pdops.append(msg["pdop"])
+                clk_ms_list.append((msg["clock_bias_m"] / C_MPS) * 1000.0)
+                if msg["num_waas"] > 0:
+                    waas_epochs += 1
+            elif hdr.pkt_type == proto.PKT_TYPE_SENSOR_STATUS:
+                if status_sw is None and msg["sw_git_ci"]:
+                    sm = proto.START_MODE_NAMES.get(msg["start_mode"], str(msg["start_mode"]))
+                    status_sw = f"l1ifnavd [SW:{msg['sw_git_ci']} | DRV:{msg['drv_git_ci']} | GW:{msg['gw_git_ci']}]"
+                    if not startup_states:
+                        startup_states.append(f"[+] Startup State: {sm} (Alm:{msg['almanac_count']}/32)")
+            elif hdr.pkt_type == proto.PKT_TYPE_DEBUG_MSG:
+                if not os.path.exists(nav_log_path):
+                    classify_event_line(msg["text"], None)
+        if not nav_banners and status_sw:
+            nav_banners.append(status_sw)
+    elif os.path.exists(nav_log_path):
+        pvt_re = re.compile(
+            r"PVT 3D FIX \((\d+) SVs(?: \[(\d+) WAAS\])?, PDOP ([\d\.]+)\) \[(.*?)\]: "
+            r"Lat ([-+]?[\d\.]+), Lon ([-+]?[\d\.]+), Alt ([-+]?[\d\.]+) m \| .*?ClkBias: ([-+]?[\d\.]+) ms"
+        )
+        with open(nav_log_path, "r", errors="replace") as f:
+            for line in f:
+                m = pvt_re.search(line)
+                if m:
+                    t_unix = parse_iso_utc(m.group(4))
+                    if t_unix is None:
+                        continue
+                    ts_list.append(t_unix)
+                    sv_counts.append(int(m.group(1)))
+                    if m.group(2) and int(m.group(2)) > 0:
+                        waas_epochs += 1
+                    pdops.append(float(m.group(3)))
+                    lat, lon, alt = float(m.group(5)), float(m.group(6)), float(m.group(7))
+                    e_errs.append((lon - REF_LON) * DEG_TO_M_LON)
+                    n_errs.append((lat - REF_LAT) * DEG_TO_M_LAT)
+                    v_errs.append(alt - REF_ALT)
+                    clk_ms_list.append(float(m.group(8)))
+    else:
+        print(f"[-] Error: Neither .bin nor {nav_log_path} found.")
         return
 
-    rxsh_banners = []
-    startup_states = []
-    pps_jams = []
-    rtc_steps = []
-    ekf_resets = []
-    outliers = []
-    evictions = Counter()
-    early_no_subframe = []
-    scan_dopplers_sample = []
+    # Clock rollovers (+/-0.5 ms sawtooth) and gaps > 1.0 s
+    rollovers = 0
+    gaps = 0
+    for i in range(1, len(ts_list)):
+        if ts_list[i] - ts_list[i - 1] > 1.0:
+            gaps += 1
+        if abs(clk_ms_list[i] - clk_ms_list[i - 1]) > 0.5:
+            rollovers += 1
 
-    pvt_count = 0
-    first_utc_str = None
-    last_utc_str = None
-    first_ts = None
-    last_ts = None
-    prev_ts = None
+    def mean_std(arr):
+        if not arr:
+            return 0.0, 0.0
+        mu = sum(arr) / len(arr)
+        var = sum((x - mu) ** 2 for x in arr) / len(arr)
+        return mu, math.sqrt(var)
 
-    gaps = []  # (gap_sec, prev_utc_str, curr_utc_str)
-    prev_utc_str = None
+    e_mu, e_sd = mean_std(e_errs)
+    n_mu, n_sd = mean_std(n_errs)
+    v_mu, v_sd = mean_std(v_errs)
+    max_h = max((math.hypot(e, n) for e, n in zip(e_errs, n_errs)), default=0.0)
+    max_v = max((abs(v) for v in v_errs), default=0.0)
 
-    # Welford online stats for East, North, Alt errors
-    n_stat = 0
-    mean_e = mean_n = mean_u = 0.0
-    m2_e = m2_n = m2_u = 0.0
-    max_horiz_err = 0.0
-    max_vert_err = 0.0
-    min_svs = 99
-    max_svs = 0
-    min_pdop = 99.9
-    max_pdop = 0.0
-    waas_fix_epochs = 0
-
-    prev_clk_bias = None
-    clk_rollovers = 0
-
-    re_pvt = re.compile(
-        r"PVT 3D FIX \((\d+) SVs \[(\d+) WAAS\], PDOP ([\d.]+)\) \[([^\]]+)\]: "
-        r"Lat ([-\d.]+), Lon ([-\d.]+), Alt ([-\d.]+) m .*? ClkBias: ([+-]?[\d.]+) ms"
-    )
-    re_scan_row = re.compile(r"^\s*(\d+)\s*\|\s*([+-]?\d+(?:\.\d+)?)\s*\|\s*([+-]?\d+)\s*\|")
-
-    with open(nav_path, "r", errors="replace") as f:
-        for line in f:
-            s = line.strip()
-            if "GitCI:" in s and s.startswith("rxsh"):
-                rxsh_banners.append(s)
-            elif "[+] Startup State:" in s:
-                startup_states.append(s)
-            elif "Hardware 1PPS jam-synced" in s:
-                pps_jams.append(s)
-            elif "Steered System & RTC Clock" in s:
-                rtc_steps.append(s)
-            elif "PVT Integrity lost" in s:
-                ekf_resets.append(s)
-            elif "Outlier satellite dropped" in s:
-                outliers.append(s)
-            elif "EVICTED PRN" in s:
-                if "No Subframe Sync" in s:
-                    evictions["No Subframe Sync"] += 1
-                    if pvt_count < 300:  # First 60s of run
-                        early_no_subframe.append(s)
-                else:
-                    evictions["Lost Lock"] += 1
-            elif len(scan_dopplers_sample) < 8:
-                m_sc = re_scan_row.match(line)
-                if m_sc:
-                    scan_dopplers_sample.append(f"PRN {int(m_sc.group(1)):02d}: {m_sc.group(2)} Hz")
-
-            if "PVT 3D FIX" in s:
-                m = re_pvt.search(s)
-                if not m:
-                    continue
-                svs = int(m.group(1))
-                waas = int(m.group(2))
-                pdop = float(m.group(3))
-                utc_str = m.group(4)
-                lat = float(m.group(5))
-                lon = float(m.group(6))
-                alt = float(m.group(7))
-                clk_ms = float(m.group(8))
-
-                pvt_count += 1
-                if first_utc_str is None:
-                    first_utc_str = utc_str
-                last_utc_str = utc_str
-
-                ts = parse_iso_utc(utc_str)
-                if ts is not None:
-                    if first_ts is None:
-                        first_ts = ts
-                    last_ts = ts
-                    if prev_ts is not None:
-                        dt = ts - prev_ts
-                        if dt > 1.0:  # Gap > 1.0 sec (missed >4 consecutive 5 Hz fixes)
-                            gaps.append((dt, prev_utc_str, utc_str))
-                    prev_ts = ts
-                    prev_utc_str = utc_str
-
-                if prev_clk_bias is not None and abs(clk_ms - prev_clk_bias) > 0.5:
-                    clk_rollovers += 1
-                prev_clk_bias = clk_ms
-
-                min_svs = min(min_svs, svs)
-                max_svs = max(max_svs, svs)
-                min_pdop = min(min_pdop, pdop)
-                max_pdop = max(max_pdop, pdop)
-                if waas > 0:
-                    waas_fix_epochs += 1
-
-                err_n = (lat - REF_LAT) * DEG_TO_M_LAT
-                err_e = (lon - REF_LON) * DEG_TO_M_LON
-                err_u = alt - REF_ALT
-                h_err = math.hypot(err_e, err_n)
-                max_horiz_err = max(max_horiz_err, h_err)
-                max_vert_err = max(max_vert_err, abs(err_u))
-
-                n_stat += 1
-                de = err_e - mean_e
-                mean_e += de / n_stat
-                m2_e += de * (err_e - mean_e)
-
-                dn = err_n - mean_n
-                mean_n += dn / n_stat
-                m2_n += dn * (err_n - mean_n)
-
-                du = err_u - mean_u
-                mean_u += du / n_stat
-                m2_u += du * (err_u - mean_u)
-
-    # --- 3. Print Executive Summary ---
-    print("\n[1] VERSION & GIT HASH VERIFICATION")
-    print(f"    rxsh Banner   : {rxsh_banners[-1] if rxsh_banners else 'NONE'}")
+    print(f"\n[1] VERSION & GIT HASH VERIFICATION  (Source: {os.path.basename(source_label)})")
+    print(f"    Nav Banner    : {nav_banners[-1] if nav_banners else 'NONE'}")
     print(f"    l1iftrkd      : {trkd_banners[-1] if trkd_banners else 'NONE'}")
     print(f"    Startup Mode  : {startup_states[-1] if startup_states else 'NONE'}")
+    if bin_stats is not None:
+        print(f"    Binary Stream : {bin_stats['records']:,} CRC-32Q valid pkts | "
+              f"resync_events={bin_stats['resync_events']} ({bin_stats['resync_bytes']} B)")
 
     print("\n[2] FINE-DOPPLER ACQUISITION & STARTUP PULL-IN")
-    print(f"    First Scan Dop: {', '.join(scan_dopplers_sample[:6]) if scan_dopplers_sample else 'None'}")
+    print(f"    First Scan Dop: {scan_dopplers_sample[0] if scan_dopplers_sample else 'None'}")
     print(f"    Total Assigns : {len(assign_events)} channel assignments | {disabled_events} disables")
     print(f"    Startup False-Lock Evictions (<60s): {len(early_no_subframe)}")
-    for ev in early_no_subframe[:5]:
+    for ev in early_no_subframe[:3]:
         print(f"      -> {ev}")
 
     print("\n[3] 5 Hz PVT CONTINUITY & TIMING")
-    dur_hr = ((last_ts - first_ts) / 3600.0) if (first_ts and last_ts) else 0.0
-    print(f"    Span (UTC)    : {first_utc_str}  -->  {last_utc_str} ({dur_hr:.2f} hrs)")
-    print(f"    Total 3D Fixes: {pvt_count:,} epochs | WAAS-Aided: {waas_fix_epochs:,} ({100.0*waas_fix_epochs/max(1,pvt_count):.1f}%)")
-    print(f"    SVs in Fix    : min={min_svs if pvt_count else 0}, max={max_svs} | PDOP: {min_pdop:.2f} .. {max_pdop:.2f}")
-    print(f"    1PPS / Clock  : {len(pps_jams)} 1PPS jam-syncs | {len(rtc_steps)} RTC steps | {clk_rollovers} (+/-0.5ms) rollovers")
-    print(f"    Fix Dropouts  : {len(gaps)} gaps > 1.0s")
-    for dt, t0, t1 in gaps[:10]:
-        print(f"      -> GAP of {dt:.2f}s between {t0} and {t1}")
+    if ts_list:
+        span_hr = (ts_list[-1] - ts_list[0]) / 3600.0
+        waas_pct = 100.0 * waas_epochs / len(ts_list)
+        print(f"    Span (UTC)    : {fmt_iso_utc(ts_list[0])}  -->  {fmt_iso_utc(ts_list[-1])} ({span_hr:.2f} hrs)")
+        print(f"    Total 3D Fixes: {len(ts_list):,} epochs | WAAS-Aided: {waas_epochs:,} ({waas_pct:.1f}%)")
+        print(f"    SVs in Fix    : min={min(sv_counts)}, max={max(sv_counts)} | "
+              f"PDOP: {min(pdops):.2f} .. {max(pdops):.2f}")
+    else:
+        print("    Total 3D Fixes: 0 epochs")
+    print(f"    1PPS / Clock  : {len(pps_jams)} 1PPS jam-syncs | {len(rtc_steps)} RTC steps | {rollovers} (+/-0.5ms) rollovers")
+    print(f"    Fix Dropouts  : {gaps} gaps > 1.0s")
 
-    if n_stat > 1:
-        std_e = math.sqrt(m2_e / n_stat)
-        std_n = math.sqrt(m2_n / n_stat)
-        std_u = math.sqrt(m2_u / n_stat)
-        print("\n[4] POSITION ACCURACY (vs. Surveyed Reference)")
-        print(f"    East Error    : mean={mean_e:+.2f} m | 1-sigma={std_e:.2f} m")
-        print(f"    North Error   : mean={mean_n:+.2f} m | 1-sigma={std_n:.2f} m")
-        print(f"    Vert Error    : mean={mean_u:+.2f} m | 1-sigma={std_u:.2f} m")
-        print(f"    Max Excursion : Horiz={max_horiz_err:.2f} m | Vert={max_vert_err:.2f} m")
+    print("\n[4] POSITION ACCURACY (vs. Surveyed Reference)")
+    print(f"    East Error    : mean={e_mu:+.2f} m | 1-sigma={e_sd:.2f} m")
+    print(f"    North Error   : mean={n_mu:+.2f} m | 1-sigma={n_sd:.2f} m")
+    print(f"    Vert Error    : mean={v_mu:+.2f} m | 1-sigma={v_sd:.2f} m")
+    print(f"    Max Excursion : Horiz={max_h:.2f} m | Vert={max_v:.2f} m")
 
     print("\n[5] HARDWARE & TRACKING HEALTH ANOMALIES")
     print(f"    Zombie Resets : {len(zombie_events)}")
@@ -221,19 +250,7 @@ def audit_logs(nav_path="/tmp/l1if/nav_debug.log", trkd_path="/tmp/l1if/l1iftrkd
     print("=" * 76)
 
 
-def resolve_log(filename):
-    local_tmp = os.path.join(os.environ.get("L1IF_LOG_DIR", "/tmp/l1if"), filename)
-    if os.path.exists(local_tmp):
-        return local_tmp
-    if os.path.exists(filename):
-        return filename
-    os.makedirs("logs", exist_ok=True)
-    cached = os.path.join("logs", filename)
-    host = os.environ.get("BEAGLEV_HOST", "beagle@192.168.50.5")
-    os.system(f"rsync -az {host}:/tmp/l1if/{filename} {cached} 2>/dev/null")
-    return cached if os.path.exists(cached) else local_tmp
-
 if __name__ == "__main__":
-    nav_f = sys.argv[1] if len(sys.argv) > 1 else resolve_log("nav_debug.log")
-    trk_f = sys.argv[2] if len(sys.argv) > 2 else resolve_log("l1iftrkd.log")
-    audit_logs(nav_f, trk_f)
+    nav_arg = sys.argv[1] if len(sys.argv) > 1 else None
+    trkd_arg = sys.argv[2] if len(sys.argv) > 2 else None
+    audit_logs(nav_arg, trkd_arg)
