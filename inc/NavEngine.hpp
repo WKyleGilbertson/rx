@@ -61,6 +61,7 @@ private:
     BinaryLogger bin_log_;
     uint32_t ui_bcast_div_ = 0;
     uint64_t last_status_sec_ = 0;
+    void broadcast_sky_map();
 
     TrackingEpochSnapshot snap_{};
     std::array<ChannelUiSnapshot, NUM_CHANNELS> ui_chans_{};

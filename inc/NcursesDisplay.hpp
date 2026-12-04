@@ -1,3 +1,4 @@
+#include "l1if_proto.h"
 #pragma once
 #include <ncurses.h>
 #include <array>
@@ -40,7 +41,8 @@ public:
     void render_page3(const std::vector<SeedTarget>& targets,
                       const std::array<ChannelUiSnapshot, NUM_CHANNELS>& chans,
                       int active_gps, int active_waas,
-                      const PvtSolution& pvt, double tow_sec);
+                      const PvtSolution& pvt, double tow_sec,
+                      const l1if_sky_map_t* sky_map = nullptr);
 
 private:
     FILE* tty_fp_ = nullptr;
