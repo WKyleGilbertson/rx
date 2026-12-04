@@ -60,6 +60,7 @@ private:
     NetworkInterface net_if_;
     BinaryLogger bin_log_;
     uint32_t ui_bcast_div_ = 0;
+    uint64_t last_status_sec_ = 0;
 
     TrackingEpochSnapshot snap_{};
     std::array<ChannelUiSnapshot, NUM_CHANNELS> ui_chans_{};

@@ -12,6 +12,9 @@ int main() {
     assert(sizeof(RFE_Header_t) + sizeof(l1if_sync_obs_t) < 1472);
     assert(sizeof(RFE_Header_t) + sizeof(l1if_ui_channels_t) < 1472);
     assert(sizeof(RFE_Header_t) + sizeof(l1if_raw_nav_frame_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_sky_map_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_debug_msg_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_req_query_t) < 1472);
 
     // 2. Verify CRC-32Q standard check vector ("123456789" -> 0x3010BF7F)
     const char* check_str = "123456789";

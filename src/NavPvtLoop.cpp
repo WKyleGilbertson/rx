@@ -187,29 +187,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
     net_if_.broadcast_sync_obs(obs_pkt, latched_epoch_ms);
     bin_log_.write_record(PKT_TYPE_SYNC_OBS, latched_epoch_ms, &obs_pkt, (uint16_t)sizeof(obs_pkt));
 
-    // 0x13: SENSOR_STATUS (1 Hz UDP NI + .bin)
-    if ((pvt_fix_counter_ % 5U) == 1U) {
-        SWV ver = Version::get();
-        l1if_sensor_status_t st{};
-        st.epoch_counter_ms = latched_epoch_ms;
-        st.fault_mask       = (last_pvt_.num_waas == 0 ? L1IF_FAULT_NO_WAAS : 0U) |
-                              (last_pvt_.num_sats < 4 ? L1IF_FAULT_LOW_SVS : 0U) |
-                              (ConstellationManager::getInstance().getAlmanacCount() < 24 ? L1IF_FAULT_ALM_INCOMP : 0U);
-        st.start_mode       = (uint8_t)start_mode_;
-        st.search_paradigm  = (uint8_t)search_mgr_.get_paradigm();
-        st.is_scanning      = search_mgr_.is_scanning() ? 1U : 0U;
-        st.search_ms        = (uint8_t)search_mgr_.get_search_ms();
-        st.active_channels  = (uint8_t)active_channels;
-        st.almanac_count    = (uint8_t)ConstellationManager::getInstance().getAlmanacCount();
-        st.pps_jammed       = pps_disc_.pps_jammed ? 1U : 0U;
-        st.rtcm_frames_ok   = net_if_.get_rtcm_frame_count();
-        st.last_rtcm_type   = net_if_.get_last_rtcm_type();
-        std::snprintf(st.sw_git_ci, sizeof(st.sw_git_ci), "%.11s", ver.GitCI);
-        std::snprintf(st.drv_git_ci, sizeof(st.drv_git_ci), "%.11s", ver.DrvGitCI);
-        std::snprintf(st.gw_git_ci, sizeof(st.gw_git_ci), "%.15s", ver.GwGitCI);
-        net_if_.broadcast_sensor_status(st, latched_epoch_ms);
-        bin_log_.write_record(PKT_TYPE_SENSOR_STATUS, latched_epoch_ms, &st, (uint16_t)sizeof(st));
-    }
+    // 0x13: SENSOR_STATUS is emitted unconditionally at 1 Hz in NavEngine::step()
 
     if (first_fix && ui_log_cb_) {
         ui_log_cb_("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt_.num_sats) + " SVs)");

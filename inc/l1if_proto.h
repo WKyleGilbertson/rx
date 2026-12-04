@@ -35,6 +35,8 @@ extern "C" {
 #define PKT_TYPE_SYNC_OBS       0x14U
 #define PKT_TYPE_UI_CHANNELS    0x15U
 #define PKT_TYPE_RAW_NAV_FRAME  0x16U
+#define PKT_TYPE_SKY_MAP        0x17U
+#define PKT_TYPE_DEBUG_MSG      0x18U
 
 #ifndef PKT_TYPE_CMD_CH_CTRL
 #define PKT_TYPE_CMD_CH_CTRL    0x20U
@@ -45,6 +47,7 @@ extern "C" {
 #ifndef PKT_TYPE_CMD_ASCII
 #define PKT_TYPE_CMD_ASCII      0x22U
 #endif
+#define PKT_TYPE_REQ_QUERY      0x23U
 
 /* NAV_PVT_BIN (0x12) Discrete Navigation States */
 #define L1IF_NAV_STATE_NO_FIX   0U
@@ -80,8 +83,22 @@ extern "C" {
 #define L1IF_OBS_FLAG_HALF_CYC  (1U << 2)
 #define L1IF_OBS_FLAG_IS_SBAS   (1U << 3)
 
+/* SKY_MAP (0x17) Per-SV Flags */
+#define L1IF_SKY_FLAG_HAS_ALM   (1U << 0)
+#define L1IF_SKY_FLAG_HAS_EPH   (1U << 1)
+#define L1IF_SKY_FLAG_IS_SBAS   (1U << 2)
+#define L1IF_SKY_FLAG_TRACKED   (1U << 3)
+
+/* DEBUG_MSG (0x18) Severity Levels */
+#define L1IF_DBG_LEVEL_INFO     0U
+#define L1IF_DBG_LEVEL_WARN     1U
+#define L1IF_DBG_LEVEL_ERROR    2U
+#define L1IF_DBG_LEVEL_EVENT    3U
+
 #define L1IF_PROTO_MAX_CH       8U
 #define L1IF_RAW_NAV_MAX_BYTES  40U
+#define L1IF_SKY_MAX_SVS        36U
+#define L1IF_DBG_MAX_TEXT       160U
 
 #pragma pack(push, 1)
 
@@ -195,6 +212,38 @@ typedef struct {
     double   rx_tow_sec;
     uint8_t  data[L1IF_RAW_NAV_MAX_BYTES];
 } l1if_raw_nav_frame_t;
+
+/* 0x17: SKY_MAP (On-Demand MI Response, sorted descending by el_deg) */
+typedef struct {
+    uint8_t  prn;
+    uint8_t  flags;
+    uint16_t reserved;
+    float    el_deg;
+    float    az_deg;
+} l1if_sky_sv_t;
+
+typedef struct {
+    uint32_t      gps_week;
+    double        rx_tow_sec;
+    uint8_t       num_svs;
+    uint8_t       reserved[3];
+    l1if_sky_sv_t svs[L1IF_SKY_MAX_SVS];
+} l1if_sky_map_t;
+
+/* 0x18: DEBUG_MSG (TSIP 0x5F-style Framed Event/Debug Text) */
+typedef struct {
+    uint8_t  level;
+    uint8_t  subsys;
+    uint16_t text_len;
+    char     text[L1IF_DBG_MAX_TEXT];
+} l1if_debug_msg_t;
+
+/* 0x23: REQ_QUERY (TSIP-style Inbound C2 Request) */
+typedef struct {
+    uint8_t  req_pkt_type;
+    uint8_t  sub_id;
+    uint16_t flags;
+} l1if_req_query_t;
 
 #pragma pack(pop)
 
