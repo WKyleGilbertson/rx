@@ -20,7 +20,7 @@ extern "C" {
 #define L1IF_TWO_POW_32          4294967296.0
 #define L1IF_CA_CHIPS            1023
 #define L1IF_SAMPLES_PER_CHIP    16
-#define L1IF_SAMPLES_PER_MS      ((int)L1IF_SAMPLES_PER_MS_D)
+#define L1IF_SAMPLES_PER_MS      ((int)L1IF_HW_EPOCH_TICKS)
 #define L1IF_FFT_SIZE            16384
 
 static inline uint32_t l1if_hz_to_nco(double freq_hz) {
