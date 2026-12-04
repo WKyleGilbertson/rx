@@ -109,16 +109,20 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             for (int col = 0; col < 4; ++col)
                 HT_H[row][col] += h[row] * h[col];
     }
-    double tr_xyz = 0.0;
+    double q_xyz[3][3] = {{0}};
+    bool q_ok = true;
     for (int axis = 0; axis < 3; ++axis) {
         double e_vec[4] = {0, 0, 0, 0};
         e_vec[axis] = 1.0;
         double col_inv[4] = {0};
         if (solve_4x4(HT_H, e_vec, col_inv)) {
-            tr_xyz += col_inv[axis];
+            for (int r = 0; r < 3; ++r) q_xyz[r][axis] = col_inv[r];
+        } else {
+            q_ok = false;
         }
     }
-    if (tr_xyz > 0.0 && tr_xyz < 10000.0) {
+    double tr_xyz = q_xyz[0][0] + q_xyz[1][1] + q_xyz[2][2];
+    if (q_ok && tr_xyz > 0.0 && tr_xyz < 10000.0) {
         sol.pdop = std::sqrt(tr_xyz);
     }
 
@@ -128,8 +132,29 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     sol.clock_bias_m = cdt;
     ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
+    if (q_ok && tr_xyz > 0.0 && tr_xyz < 10000.0) {
+        constexpr double DEG2RAD = 3.14159265358979323846 / 180.0;
+        double phi = sol.lat_deg * DEG2RAD, lam = sol.lon_deg * DEG2RAD;
+        double sp = std::sin(phi), cp = std::cos(phi);
+        double sl = std::sin(lam), cl = std::cos(lam);
+        double e_u[3] = { -sl,      cl,      0.0 };
+        double n_u[3] = { -sp * cl, -sp * sl, cp };
+        double u_u[3] = {  cp * cl,  cp * sl, sp };
+        auto quad = [&](const double v[3]) {
+            double s = 0.0;
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    s += v[r] * q_xyz[r][c] * v[c];
+            return s;
+        };
+        double q_ee = quad(e_u), q_nn = quad(n_u), q_uu = quad(u_u);
+        if (q_ee + q_nn > 0.0) sol.hdop = std::sqrt(q_ee + q_nn);
+        if (q_uu > 0.0)        sol.vdop = std::sqrt(q_uu);
+    }
+
     // 3. DO-229E §2.1.1.5: Post-Fit Fault Detection & Exclusion (FDE)
     double max_norm_res = 0.0;
+    double wsse_sum = 0.0;
     size_t worst_sat_idx = 0;
 
     for (size_t i = 0; i < N; ++i) {
@@ -141,6 +166,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (prep.sv_z[i] - zu)*(prep.sv_z[i] - zu));
 
         double err = std::fabs(prep.pr_m[i] - (rho + cdt));
+        wsse_sum += prep.w_sat[i] * (err * err);
         double limit = std::clamp(4.0 * prep.sigma_sat[i], 10.0, 25.0);
         double norm_err = err / limit;
 
@@ -149,6 +175,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             worst_sat_idx = i;
         }
     }
+
+    sol.wsse = wsse_sum;
 
     if (max_norm_res > 1.0 && N >= 5) {
         std::vector<SatObservation> subset;

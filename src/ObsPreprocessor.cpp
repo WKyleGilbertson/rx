@@ -79,6 +79,16 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
 
     for (size_t i = 0; i < M_coarse; ++i) {
         if (coarse_obs[i].is_sbas) {
+            // DO-229E MT 9 GEO ephemeris validity gate (<= 360 s with midnight wrap)
+            double tod = std::fmod(med_rx_gps - 0.125, 86400.0);
+            if (tod < 0.0) tod += 86400.0;
+            double mt9_age = tod - (double)coarse_obs[i].waas_eph.toa;
+            if (mt9_age >  43200.0) mt9_age -= 86400.0;
+            if (mt9_age < -43200.0) mt9_age += 86400.0;
+            if (std::fabs(mt9_age) > 360.0) {
+                c_rx_gps[i] = med_rx_gps + 100.0;
+                continue;
+            }
             PvtSolver::compute_waas_pos_clock(coarse_obs[i].waas_eph, med_rx_gps - 0.125,
                                               c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
             double rho = sagnac_range_m(c_svx[i], c_svy[i], c_svz[i], prep.xu, prep.yu, prep.zu);
@@ -238,6 +248,23 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
                     prep.sv_z.erase(prep.sv_z.begin() + i);
                     prep.pr_m.erase(prep.pr_m.begin() + i);
                 }
+            }
+        }
+    }
+
+    // GPS-first GEO policy: exclude uncorrected WAAS GEO ranging when >= 5 healthy GPS SVs exist
+    int gps_clean_cnt = 0;
+    for (const auto& co : prep.clean_obs) {
+        if (!co.is_sbas) gps_clean_cnt++;
+    }
+    if (gps_clean_cnt >= 5) {
+        for (int i = (int)prep.clean_obs.size() - 1; i >= 0; --i) {
+            if (prep.clean_obs[i].is_sbas) {
+                prep.clean_obs.erase(prep.clean_obs.begin() + i);
+                prep.sv_x.erase(prep.sv_x.begin() + i);
+                prep.sv_y.erase(prep.sv_y.begin() + i);
+                prep.sv_z.erase(prep.sv_z.begin() + i);
+                prep.pr_m.erase(prep.pr_m.begin() + i);
             }
         }
     }

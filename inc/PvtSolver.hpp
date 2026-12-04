@@ -45,7 +45,10 @@ struct PvtSolution {
     double lat_deg = 0.0;
     double lon_deg = 0.0;
     double alt_m = 0.0;
+    double hdop = 99.9;
+    double vdop = 99.9;
     double pdop = 99.9;
+    double wsse = 0.0;
     double rx_tow_sec = 0.0;
     double latch_offset_ms = 0.0;
 };

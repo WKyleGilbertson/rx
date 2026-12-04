@@ -151,7 +151,10 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
     pvt_bin.heading_deg     = (float)last_pvt_.heading_deg;
     pvt_bin.clock_bias_m    = last_pvt_.clock_bias_m;
     pvt_bin.clock_drift_ppb = (float)last_pvt_.clock_drift_ppb;
+    pvt_bin.hdop            = (float)last_pvt_.hdop;
+    pvt_bin.vdop            = (float)last_pvt_.vdop;
     pvt_bin.pdop            = (float)last_pvt_.pdop;
+    pvt_bin.wsse            = (float)last_pvt_.wsse;
     pvt_bin.num_sats        = (uint8_t)last_pvt_.num_sats;
     pvt_bin.num_waas        = (uint8_t)last_pvt_.num_waas;
     net_if_.broadcast_pvt_bin(pvt_bin, latched_epoch_ms);
