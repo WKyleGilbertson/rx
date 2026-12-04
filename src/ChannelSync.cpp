@@ -82,7 +82,8 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             hatch_sub_ms_[c] = raw_sub_ms;
             hatch_count_[c] = phase_lock_valid ? 1 : 0;
         } else {
-            double pred_sub_ms = hatch_sub_ms_[c] - ((double)ch.doppler_hz / 1575420000.0);
+            double irq_ms = (double)L1IF_HW_EPOCH_TICKS / L1IF_SAMPLES_PER_MS_D;
+            double pred_sub_ms = hatch_sub_ms_[c] - (irq_ms - 1.0) - ((double)ch.doppler_hz / 1575420000.0);
             double diff = raw_sub_ms - pred_sub_ms;
             if (diff > 0.5)
                 pred_sub_ms += 1.0;
@@ -92,7 +93,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             if (hatch_count_[c] < 100000) hatch_count_[c]++;
             double alpha_h = 1.0 / (double)hatch_count_[c];
 
-            if (std::fabs(raw_sub_ms - pred_sub_ms) > 0.001) {
+            if (std::fabs(raw_sub_ms - pred_sub_ms) > 0.05) {
                 hatch_sub_ms_[c] = raw_sub_ms;
                 hatch_count_[c] = 1;
             } else {

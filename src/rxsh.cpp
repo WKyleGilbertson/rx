@@ -180,7 +180,7 @@ int main(int argc, char* argv[]) {
                 l1if_nav_pvt_bin_t p{};
                 std::memcpy(&p, payload, sizeof(p));
                 pvt.valid           = (p.nav_state >= L1IF_NAV_STATE_2D);
-                pvt.provisional     = (p.nav_state < L1IF_NAV_STATE_SBAS);
+                pvt.provisional     = (p.nav_state < L1IF_NAV_STATE_RAIM);
                 pvt.vel_valid       = ((p.valid_mask & L1IF_PVT_VALID_HVEL) != 0);
                 pvt.num_sats        = p.num_sats;
                 pvt.num_waas        = p.num_waas;
