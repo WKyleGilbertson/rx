@@ -6,6 +6,8 @@ import re
 import sys
 from datetime import datetime, timezone
 import numpy as np
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
@@ -27,11 +29,23 @@ LEAP_SECS = 18.0
 
 
 def find_default_input():
-    log_dir = os.environ.get("L1IF_LOG_DIR", "/tmp/l1if")
-    bins = sorted(glob.glob(os.path.join(log_dir, "nav_*.bin")), key=os.path.getmtime)
+    local_dir = os.environ.get("L1IF_LOG_DIR", "/tmp/l1if")
+    bins = sorted(glob.glob(os.path.join(local_dir, "nav_*.bin")), key=os.path.getmtime)
     if bins and proto is not None:
         return bins[-1]
-    return os.path.join(log_dir, "nav_debug.log")
+    if os.path.exists(os.path.join(local_dir, "nav_debug.log")):
+        return os.path.join(local_dir, "nav_debug.log")
+
+    os.makedirs("logs", exist_ok=True)
+    host = os.environ.get("BEAGLEV_HOST", "beagle@192.168.50.5")
+    os.system(
+        f"rsync -az --include='nav_*.bin' --include='nav_debug.log' "
+        f"--exclude='*' {host}:/tmp/l1if/ logs/ 2>/dev/null"
+    )
+    bins = sorted(glob.glob(os.path.join("logs", "nav_*.bin")), key=os.path.getmtime)
+    if bins and proto is not None:
+        return bins[-1]
+    return os.path.join("logs", "nav_debug.log")
 
 
 def load_pvt_bin(filename):
@@ -87,7 +101,7 @@ def load_pvt_log(filename):
 
 def main():
     in_path = sys.argv[1] if len(sys.argv) > 1 else find_default_input()
-    out_path = sys.argv[2] if len(sys.argv) > 2 else "position_error_analysis.jpg"
+    out_path = sys.argv[2] if len(sys.argv) > 2 else "position_error_analysis.png"
 
     if in_path.endswith(".bin") and proto is not None:
         times, lats, lons, alts, pdops, svs, waas_svs, clk = load_pvt_bin(in_path)
@@ -164,7 +178,7 @@ def main():
     ax2.set_ylabel("Clock Bias (ms)", color="purple")
 
     plt.tight_layout(rect=[0, 0, 1, 0.96])
-    plt.savefig(out_path, dpi=130)
+    plt.savefig(out_path, dpi=200)
     print(f"[PASS] Saved {out_path}")
 
 

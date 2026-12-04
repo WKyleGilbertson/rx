@@ -47,8 +47,21 @@ def find_latest_bin(log_dir: str):
     return bins[-1] if bins else None
 
 
+def resolve_log_dir() -> str:
+    local_dir = os.environ.get("L1IF_LOG_DIR", "/tmp/l1if")
+    if find_latest_bin(local_dir) or os.path.exists(os.path.join(local_dir, "nav_debug.log")):
+        return local_dir
+    os.makedirs("logs", exist_ok=True)
+    host = os.environ.get("BEAGLEV_HOST", "beagle@192.168.50.5")
+    os.system(
+        f"rsync -az --include='nav_*.bin' --include='nav_debug.log' "
+        f"--include='l1iftrkd.log' --exclude='*' {host}:/tmp/l1if/ logs/ 2>/dev/null"
+    )
+    return "logs"
+
+
 def audit_logs(nav_arg=None, trkd_path=None):
-    log_dir = os.environ.get("L1IF_LOG_DIR", "/tmp/l1if")
+    log_dir = resolve_log_dir() if not nav_arg else os.environ.get("L1IF_LOG_DIR", "/tmp/l1if")
     if trkd_path is None:
         trkd_path = os.path.join(log_dir, "l1iftrkd.log")
 
