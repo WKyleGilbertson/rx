@@ -1,11 +1,15 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include "Ephemeris.h"
 
 class NavDecoder {
 public:
+    using RawFrameCallback = std::function<void(uint8_t prn, uint8_t frame_len, double rx_tow_sec, const uint8_t* data)>;
+
     NavDecoder(int prn);
+    void set_raw_frame_callback(RawFrameCallback cb) { _raw_frame_cb = std::move(cb); }
 
     // Ingests a single synchronized 20ms navigation bit (+1 or -1)
     void process_bit(int8_t bit);
@@ -103,6 +107,8 @@ private:
     uint8_t _iode1 = 0xFF;
     uint8_t _iode2 = 0xFE;
     uint8_t _iode3 = 0xFD;
+
+    RawFrameCallback _raw_frame_cb;
 
     // Internal processing pipeline
     bool handle_word(int wordNum);

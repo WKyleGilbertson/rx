@@ -188,6 +188,16 @@ void WaasDecoder::handle_valid_frame(const uint8_t* bits, uint8_t inv, bool firs
     uint8_t preamble = extract_byte(bits, inv);
     uint8_t msg_type = (uint8_t)get_bits(bits, inv, 8, 6);
 
+    if (raw_frame_cb_) {
+        uint8_t raw[32] = {0};
+        for (int i = 0; i < 250; ++i) {
+            if ((bits[i] ^ inv) & 1U) {
+                raw[i >> 3] |= (uint8_t)(1U << (7 - (i & 7)));
+            }
+        }
+        raw_frame_cb_((uint8_t)prn_, 32U, current_msg_start_tow_, raw);
+    }
+
     if (first_lock) {
         printf("[WAAS] PRN %3d | Frame Sync LOCKED! Preamble:0x%02X MT:%02u (%s, Phase:%d)\n",
                prn_, preamble, msg_type, inv ? "INV" : "NORM", locked_phase_);

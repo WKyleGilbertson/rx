@@ -124,8 +124,10 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                                 bit_boundary_offset_[c] = (b0 > b1) ? 0 : 1;
                                 bit_sync_done_[c] = true;
                                 sbas_sym_count_[c] = 0;
-                                if (!waas_decoders_[c])
+                                if (!waas_decoders_[c]) {
                                     waas_decoders_[c] = new WaasDecoder(ch.prn);
+                                    if (raw_nav_cb_) waas_decoders_[c]->set_raw_frame_callback(raw_nav_cb_);
+                                }
                                 debug_log_cb("WAAS 500-SPS SYMBOL SYNC LOCKED PRN " + std::to_string(ch.prn) +
                                              " | Bin: " + std::to_string(bit_boundary_offset_[c]) +
                                              " | Flips: " + std::to_string(max_flips) + "/" + std::to_string(min_flips));
@@ -173,8 +175,10 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
                             bit_accumulator_[c] = 0;
                             ms_in_current_bit_[c] = (bit_sync_idx_[c] + 20 - bit_boundary_offset_[c]) % 20;
                             pending_rollover_[c] = 0;
-                            if (!decoders_[c])
+                            if (!decoders_[c]) {
                                 decoders_[c] = new NavDecoder(ch.prn);
+                                if (raw_nav_cb_) decoders_[c]->set_raw_frame_callback(raw_nav_cb_);
+                            }
                             if (ConstellationManager::getInstance().hasValidEphemeris(ch.prn)) {
                                 decoders_[c]->inject_ephemeris(ConstellationManager::getInstance().getEphemeris(ch.prn));
                                 debug_log_cb("HOT START: Injected stored ephemeris for PRN " + std::to_string(ch.prn));

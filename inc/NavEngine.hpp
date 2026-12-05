@@ -32,6 +32,9 @@ public:
     bool toggle_raw_stream();
     void trigger_csv_dump();
     void purge_level(int level); // 1=WARM, 2=MILD, 3=COLD
+    void set_bin_log_enabled(bool en);
+    bool is_bin_log_enabled() const { return bin_log_.is_open(); }
+    void set_debug_log_toggle_cb(std::function<void(bool)> cb) { dbg_log_toggle_cb_ = std::move(cb); }
 
     // Read-only state for UI / telemetry consumers
     const TrackingEpochSnapshot& snapshot() const { return snap_; }
@@ -48,6 +51,7 @@ private:
     void process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
                          uint64_t latched_epoch_ms,
                          int active_channels);
+    void emit_debug_msg(uint8_t level, uint8_t subsys, const std::string& msg);
 
     int spc_fd_ = -1;
     int shm_fd_ = -1;
@@ -73,6 +77,8 @@ private:
     int consecutive_pvt_rejections_ = 0;
     hal_pps_discipliner_t pps_disc_{};
 
+    bool bin_log_enabled_ = true;
     std::function<void(const std::string&)> ui_log_cb_;
     std::function<void(const std::string&)> debug_log_cb_;
+    std::function<void(bool)> dbg_log_toggle_cb_;
 };

@@ -16,6 +16,7 @@
 #include "NavEngine.hpp"
 
 static std::atomic<bool> g_running(true);
+static std::atomic<bool> g_debug_log_enabled(true);
 static void sigterm_handler(int) { g_running = false; }
 
 static std::string get_log_path(const char* filename)
@@ -28,9 +29,13 @@ static std::string get_log_path(const char* filename)
 
 static void write_debug_log(const std::string& message)
 {
-    static std::ofstream log_file(get_log_path("nav_debug.log"), std::ios_base::out | std::ios_base::app);
+    if (!g_debug_log_enabled.load()) return;
+    static std::ofstream log_file;
     static std::mutex log_mtx;
     std::lock_guard<std::mutex> lock(log_mtx);
+    if (!log_file.is_open()) {
+        log_file.open(get_log_path("nav_debug.log"), std::ios_base::out | std::ios_base::app);
+    }
     if (log_file.is_open()) {
         auto now = std::chrono::system_clock::now();
         auto in_time_t = std::chrono::system_clock::to_time_t(now);
@@ -49,14 +54,28 @@ static void write_debug_log(const std::string& message)
 
 int main(int argc, char* argv[])
 {
-    (void)argc;
-    (void)argv;
+    bool bin_log_en = true;
+    bool dbg_log_en = true;
+    const char* env_bin = std::getenv("L1IF_BIN_LOG");
+    if (env_bin && env_bin[0] == '0') bin_log_en = false;
+    const char* env_dbg = std::getenv("L1IF_DEBUG_LOG");
+    if (env_dbg && env_dbg[0] == '0') dbg_log_en = false;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg(argv[i]);
+        if (arg == "--no-bin-log")        bin_log_en = false;
+        else if (arg == "--bin-log")      bin_log_en = true;
+        else if (arg == "--no-debug-log") dbg_log_en = false;
+        else if (arg == "--debug-log")    dbg_log_en = true;
+    }
+    g_debug_log_enabled.store(dbg_log_en);
+
     std::signal(SIGINT, sigterm_handler);
     std::signal(SIGTERM, sigterm_handler);
     std::signal(SIGHUP, SIG_IGN);
     std::signal(SIGPIPE, SIG_IGN);
 
-    std::string nav_log_path = get_log_path("nav_debug.log");
+    std::string nav_log_path = dbg_log_en ? get_log_path("nav_debug.log") : "/dev/null";
     FILE* log_fp1 = std::freopen(nav_log_path.c_str(), "a", stdout);
     FILE* log_fp2 = std::freopen(nav_log_path.c_str(), "a", stderr);
     (void)log_fp1;
@@ -75,6 +94,8 @@ int main(int argc, char* argv[])
     Version::print();
 
     NavEngine engine;
+    engine.set_bin_log_enabled(bin_log_en);
+    engine.set_debug_log_toggle_cb([](bool en) { g_debug_log_enabled.store(en); });
     if (!engine.init(write_debug_log, write_debug_log)) {
         write_debug_log("[-] l1ifnavd failed to initialize NavEngine");
         return 1;

@@ -73,7 +73,7 @@ Raw 1 kHz correlator accumulators (`I/Q` Early/Prompt/Late), NCO states, code ph
 ### `0x14 SYNC_OBS` (`l1if_sync_obs_t`, 344 Bytes, 5 Hz)
 Synchronized per-SV observables for off-board RTK and post-processing.
 - Header: `gps_week` (`uint32_t`), `rx_tow_sec` (`double`), `clock_bias_m` (`double`), `num_svs` (`uint8_t`), `reserved[3]`.
-- Per-SV entry (`l1if_sync_obs_sv_t`, 40 B x 8): `prn`, `flags` (Bit 0:`ADR_VALID`, 1:`CYC_SLIP`, 2:`HALF_CYC`, 3:`IS_WAAS`), `reserved`, `el_deg`, `az_deg`, `cn0_dbhz`, `lock_time_ms`, `pseudorange_m`, `carrier_phase_cycles` (unwrapped L1 ADR), `doppler_hz`.
+- Per-SV entry (`l1if_sync_obs_sv_t`, 40 B x 8): `prn`, `flags` (Bit 0:`ADR_VALID`, 1:`CYC_SLIP`, 2:`HALF_CYC`, 3:`IS_WAAS`, 4:`USED_IN_PVT`), `reserved`, `el_deg`, `az_deg`, `cn0_dbhz`, `lock_time_ms`, `pseudorange_m`, `carrier_phase_cycles` (unwrapped L1 ADR), `doppler_hz`.
 
 ### `0x15 UI_CHANNELS` (`l1if_ui_channels_t`, 464 Bytes, 5–10 Hz)
 Per-channel tracker/decoder snapshot for the remote `rxsh` console.
@@ -97,5 +97,5 @@ Binary-framed event and diagnostic text correlated by `RFE_Header_t`.
 
 - `0x20 CMD_CH_CTRL`: Binary channel assignment/disable (`ChannelControlCommand`).
 - `0x21 CMD_NCO_UPD`: Direct carrier/code NCO update (`channel_nco_update_t`).
-- `0x22 CMD_ASCII`: Null-terminated ASCII command (`SCAN`, `DUMP`, `SEARCH_MS <n>`, `RAW ON|OFF`, `PURGE 1|2|3`, `SKYMAP`).
+- `0x22 CMD_ASCII`: Null-terminated ASCII command (`SCAN`, `DUMP`, `SEARCH_MS <n>`, `RAW ON|OFF`, `BINLOG ON|OFF`, `DBGLOG ON|OFF`, `PURGE 1|2|3`, `SKYMAP`).
 - `0x23 REQ_QUERY` (`l1if_req_query_t`, 4 B): On-demand packet request (`req_pkt_type`, `sub_id`, `flags`).

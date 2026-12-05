@@ -60,6 +60,9 @@ public:
         const TrackingEpochSnapshot &snap,
         std::function<void(const std::string &)> debug_log_cb);
 
+    using RawNavFrameCb = std::function<void(uint8_t prn, uint8_t frame_len, double rx_tow_sec, const uint8_t* data)>;
+    void set_raw_nav_frame_callback(RawNavFrameCb cb) { raw_nav_cb_ = std::move(cb); }
+
     void soft_resync_all();
 
 private:
@@ -107,4 +110,5 @@ private:
     int ui_update_counter_[NUM_CHANNELS] = {0};
     float display_mag_[NUM_CHANNELS] = {0.0f};
     float display_angle_[NUM_CHANNELS] = {0.0f};
+    RawNavFrameCb raw_nav_cb_;
 };

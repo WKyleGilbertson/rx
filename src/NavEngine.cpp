@@ -26,20 +26,11 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
     auto raw_ui_cb = std::move(ui_log_cb);
     ui_log_cb_ = [this, raw_ui_cb](const std::string& msg) {
         if (raw_ui_cb) raw_ui_cb(msg);
-        static std::mutex dbg_mtx;
-        std::lock_guard<std::mutex> lk(dbg_mtx);
-        l1if_debug_msg_t dbg{};
-        if (msg.rfind("[-]", 0) == 0)      dbg.level = L1IF_DBG_LEVEL_ERROR;
-        else if (msg.rfind("[!]", 0) == 0) dbg.level = L1IF_DBG_LEVEL_WARN;
-        else if (!msg.empty() && msg[0] == '[') dbg.level = L1IF_DBG_LEVEL_EVENT;
-        else                               dbg.level = L1IF_DBG_LEVEL_INFO;
-        dbg.subsys = 0;
-        size_t n = std::min(msg.size(), (size_t)(L1IF_DBG_MAX_TEXT - 1U));
-        std::memcpy(dbg.text, msg.data(), n);
-        dbg.text[n] = '\0';
-        dbg.text_len = (uint16_t)n;
-        net_if_.broadcast_debug_msg(dbg, snap_.epoch_counter_ms);
-        bin_log_.write_record(PKT_TYPE_DEBUG_MSG, snap_.epoch_counter_ms, &dbg, (uint16_t)sizeof(dbg));
+        uint8_t lvl = L1IF_DBG_LEVEL_INFO;
+        if (msg.rfind("[-]", 0) == 0)           lvl = L1IF_DBG_LEVEL_ERROR;
+        else if (msg.rfind("[!]", 0) == 0)      lvl = L1IF_DBG_LEVEL_WARN;
+        else if (!msg.empty() && msg[0] == '[') lvl = L1IF_DBG_LEVEL_EVENT;
+        emit_debug_msg(lvl, 0U, msg);
     };
     debug_log_cb_ = std::move(debug_log_cb);
 
@@ -64,6 +55,33 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
     cmd_queue_   = &shm_block_->cmd_ring;
 
     chan_mgr_.sync_on_startup(ring_buffer_, snap_);
+    chan_mgr_.set_raw_nav_frame_callback([this](uint8_t prn, uint8_t len, double rx_tow_sec, const uint8_t* data) {
+        l1if_raw_nav_frame_t frame{};
+        frame.prn        = prn;
+        frame.frame_len  = (len <= L1IF_RAW_NAV_MAX_BYTES) ? len : (uint8_t)L1IF_RAW_NAV_MAX_BYTES;
+        frame.rx_tow_sec = rx_tow_sec;
+        if (data && frame.frame_len > 0) {
+            std::memcpy(frame.data, data, frame.frame_len);
+        }
+        net_if_.broadcast_raw_nav_frame(frame, snap_.epoch_counter_ms);
+        bin_log_.write_record(PKT_TYPE_RAW_NAV_FRAME, snap_.epoch_counter_ms, &frame, (uint16_t)sizeof(frame));
+    });
+
+    bool udp_ok = net_if_.init_udp_broadcast(16368);
+    bool c2_ok  = net_if_.init_c2_listener(16367);
+    if (bin_log_enabled_ && bin_log_.open_session(net_if_.dev_tag(), "nav")) {
+        if (ui_log_cb_) ui_log_cb_("[+] Binary log active: " + bin_log_.path());
+    } else if (!bin_log_enabled_) {
+        if (ui_log_cb_) ui_log_cb_("[*] Binary log disabled at startup (use BINLOG ON to enable)");
+    }
+    if (udp_ok && ui_log_cb_) {
+        ui_log_cb_("[+] UDP Broadcaster initialized (Nav:16368 | Accum:16369 | Obs:16370)");
+    }
+    if (c2_ok && ui_log_cb_) {
+        ui_log_cb_("[+] Command Listener active on port 16367");
+    } else if (!udp_ok && ui_log_cb_) {
+        ui_log_cb_("[-] UDP Broadcaster failed to initialize");
+    }
 
     StartupContext boot_ctx = StartupManager::initialize([this](const std::string& m) {
         if (ui_log_cb_) ui_log_cb_(m);
@@ -75,19 +93,6 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
     last_pvt_        = boot_ctx.initial_pvt_seed;
     hal_pps_init(&pps_disc_);
     search_mgr_.set_receiver_state(last_pvt_);
-
-    if (net_if_.init_udp_broadcast(16368)) {
-        if (ui_log_cb_) ui_log_cb_("[+] UDP Broadcaster initialized (PVT:16368 | Raw1kHz:16369)");
-    }
-    if (net_if_.init_c2_listener(16367)) {
-        if (ui_log_cb_) ui_log_cb_("[+] UDP C2 Command Listener active on port 16367");
-    } else {
-        if (ui_log_cb_) ui_log_cb_("[-] UDP Broadcaster failed to initialize");
-    }
-
-    if (bin_log_.open_session(net_if_.dev_tag(), "nav")) {
-        if (ui_log_cb_) ui_log_cb_("[+] Binary log active: " + bin_log_.path());
-    }
 
     std::string ntrip_status;
     net_if_.load_and_connect_ntrip("ntrip.conf", ntrip_status);
@@ -163,6 +168,16 @@ bool NavEngine::step() {
                 purge_level(3);
             } else if (cmd == "SKYMAP") {
                 broadcast_sky_map();
+            } else if (cmd == "BINLOG ON") {
+                set_bin_log_enabled(true);
+            } else if (cmd == "BINLOG OFF") {
+                set_bin_log_enabled(false);
+            } else if (cmd == "DBGLOG ON") {
+                if (dbg_log_toggle_cb_) dbg_log_toggle_cb_(true);
+                if (ui_log_cb_) ui_log_cb_("[C2] Text debug log ENABLED");
+            } else if (cmd == "DBGLOG OFF") {
+                if (ui_log_cb_) ui_log_cb_("[C2] Text debug log DISABLED");
+                if (dbg_log_toggle_cb_) dbg_log_toggle_cb_(false);
             }
         },
         ui_log_cb_);
@@ -277,6 +292,32 @@ bool NavEngine::toggle_raw_stream() {
         ui_log_cb_(std::string("[*] 1 kHz RFE_Header_t Raw Stream (UDP 16369): ") + (en ? "ENABLED" : "DISABLED"));
     }
     return en;
+}
+
+void NavEngine::emit_debug_msg(uint8_t level, uint8_t subsys, const std::string& msg) {
+    static std::mutex dbg_mtx;
+    std::lock_guard<std::mutex> lk(dbg_mtx);
+    l1if_debug_msg_t dbg{};
+    dbg.level  = level;
+    dbg.subsys = subsys;
+    size_t n   = std::min(msg.size(), (size_t)(L1IF_DBG_MAX_TEXT - 1U));
+    std::memcpy(dbg.text, msg.data(), n);
+    dbg.text[n]  = '\0';
+    dbg.text_len = (uint16_t)n;
+    net_if_.broadcast_debug_msg(dbg, snap_.epoch_counter_ms);
+    bin_log_.write_record(PKT_TYPE_DEBUG_MSG, snap_.epoch_counter_ms, &dbg, (uint16_t)sizeof(dbg));
+}
+
+void NavEngine::set_bin_log_enabled(bool en) {
+    bin_log_enabled_ = en;
+    if (en) {
+        if (!bin_log_.is_open() && bin_log_.open_session(net_if_.dev_tag(), "nav")) {
+            if (ui_log_cb_) ui_log_cb_("[C2] Binary log ENABLED: " + bin_log_.path());
+        }
+    } else if (bin_log_.is_open()) {
+        if (ui_log_cb_) ui_log_cb_("[C2] Binary log DISABLED");
+        bin_log_.close();
+    }
 }
 
 void NavEngine::trigger_csv_dump() {

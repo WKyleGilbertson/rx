@@ -82,6 +82,7 @@ extern "C" {
 #define L1IF_OBS_FLAG_CYC_SLIP  (1U << 1)
 #define L1IF_OBS_FLAG_HALF_CYC  (1U << 2)
 #define L1IF_OBS_FLAG_IS_SBAS   (1U << 3)
+#define L1IF_OBS_FLAG_USED_IN_PVT (1U << 4)
 
 /* SKY_MAP (0x17) Per-SV Flags */
 #define L1IF_SKY_FLAG_HAS_ALM   (1U << 0)

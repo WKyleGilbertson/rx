@@ -48,6 +48,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
                           g_obs_drop_diag.empty() ? "" : " | sat_gate_drops:",
                           g_obs_drop_diag.c_str());
             if (debug_log_cb_) debug_log_cb_(skip_buf);
+            emit_debug_msg(L1IF_DBG_LEVEL_WARN, 1U, skip_buf);
         }
         if (!last_pvt_.valid) last_pvt_.num_sats = (int)pvt_obs.size();
         if (consecutive_pvt_rejections_ >= 40) {
@@ -170,10 +171,15 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
     for (const auto& o : pvt_obs) {
         if (sv_cnt >= L1IF_PROTO_MAX_CH) break;
         auto& dst = obs_pkt.svs[sv_cnt++];
+        bool used_in_pvt = false;
+        for (auto u_prn : last_pvt_.used_prns) {
+            if ((int)u_prn == o.prn) { used_in_pvt = true; break; }
+        }
         dst.prn                  = (uint8_t)o.prn;
         dst.flags                = (o.adr_valid ? L1IF_OBS_FLAG_ADR_VALID : 0U) |
                                    (o.cycle_slip ? L1IF_OBS_FLAG_CYC_SLIP : 0U) |
-                                   (o.is_sbas ? L1IF_OBS_FLAG_IS_SBAS : 0U);
+                                   (o.is_sbas ? L1IF_OBS_FLAG_IS_SBAS : 0U) |
+                                   (used_in_pvt ? L1IF_OBS_FLAG_USED_IN_PVT : 0U);
         dst.cn0_dbhz             = (float)o.cn0_dbhz;
         dst.lock_time_ms         = o.lock_time_ms;
         dst.pseudorange_m        = PvtSolver::wrap_week_crossover(last_pvt_.rx_tow_sec - o.tx_time_sec) * PvtSolver::C_MPS;

@@ -161,6 +161,7 @@ static bool sit5155_write_reg16(int fd, uint8_t reg, uint16_t val) {
 }
 
 static void sit5155_discipline_step(hal_pps_discipliner_t *ctx,
+                                    double clock_bias_m,
                                     double clock_drift_ppb,
                                     double pdop,
                                     uint64_t current_epoch_ms)
@@ -191,8 +192,14 @@ static void sit5155_discipline_step(hal_pps_discipliner_t *ctx,
         ctx->tcxo_present  = 1;
     }
 
+    // Outer phase loop (tau = 600 s, capped at +/-0.5 ppb) drives clock bias smoothly to 0
+    double bias_ns = (clock_bias_m / 299792458.0) * 1e9;
+    double phase_ppb = bias_ns / 600.0;
+    if (phase_ppb >  0.5) phase_ppb =  0.5;
+    if (phase_ppb < -0.5) phase_ppb = -0.5;
+
     // Integral step with slew limit (<= 1.0 ppb/s keeps L1 carrier slew <= 1.575 Hz/s)
-    double delta_ppb = -0.10 * clock_drift_ppb;
+    double delta_ppb = -0.10 * (clock_drift_ppb + phase_ppb);
     if (delta_ppb >  SIT5155_MAX_SLEW_PPB_S) delta_ppb =  SIT5155_MAX_SLEW_PPB_S;
     if (delta_ppb < -SIT5155_MAX_SLEW_PPB_S) delta_ppb = -SIT5155_MAX_SLEW_PPB_S;
 
@@ -265,8 +272,8 @@ bool hal_time_discipline_pps_and_rtc(int spc_fd,
         ioctl(spc_fd, SPC_IOC_STEER_PPS, &pps_cfg);
     }
 
-    // 1b. Discipline onboard SiT5155 I2C DCTCXO (0x62 on /dev/i2c-0) toward 0.0 ppb drift
-    sit5155_discipline_step(ctx, clock_drift_ppb, pdop, current_epoch_ms);
+    // 1b. Discipline onboard SiT5155 I2C DCTCXO (0x62 on /dev/i2c-0) toward 0.0 ppb drift & 0 ns bias
+    sit5155_discipline_step(ctx, clock_bias_m, clock_drift_ppb, pdop, current_epoch_ms);
 
     // 2. Step CLOCK_REALTIME on large initial offsets (> 100 ms); otherwise smoothly slew via adjtimex()
     if (fabs(time_err_sec) > 0.100) {

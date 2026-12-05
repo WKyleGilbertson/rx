@@ -169,6 +169,15 @@ bool NavDecoder::handle_word(int wordNum) {
             if (_subframeID == 4 && page_id == 56) page_id = 25;
         }
         EepromStorage::getInstance().queue_subframe(_prn, _subframeID, page_id, _subframeWords);
+        if (_raw_frame_cb) {
+            uint8_t raw[30];
+            for (int w = 0; w < 10; ++w) {
+                raw[w * 3 + 0] = (uint8_t)((_subframeWords[w] >> 16) & 0xFFU);
+                raw[w * 3 + 1] = (uint8_t)((_subframeWords[w] >> 8) & 0xFFU);
+                raw[w * 3 + 2] = (uint8_t)(_subframeWords[w] & 0xFFU);
+            }
+            _raw_frame_cb((uint8_t)_prn, 30U, _currentSubframeStartTow, raw);
+        }
         printf("[NAV] PRN %02d | Completed Subframe %d (TOW: %u)\n", _prn, _subframeID, _tow);
         decode_subframe(_subframeID);
     }

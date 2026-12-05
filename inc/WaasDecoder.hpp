@@ -1,11 +1,15 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include "Ephemeris.h"
 
 class WaasDecoder {
 public:
+    using RawFrameCallback = std::function<void(uint8_t prn, uint8_t frame_len, double rx_tow_sec, const uint8_t* data)>;
+
     explicit WaasDecoder(int prn = 0);
+    void set_raw_frame_callback(RawFrameCallback cb) { raw_frame_cb_ = std::move(cb); }
 
     void reset_sync();
     void process_soft_symbol(int32_t ip);
@@ -52,4 +56,5 @@ private:
 
     double current_msg_start_tow_ = 0.0;
     WaasEphemeris eph_;
+    RawFrameCallback raw_frame_cb_;
 };
