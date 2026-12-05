@@ -193,10 +193,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             auto bb = handoff_acq_eng_.capture_baseband(refine_ms);
             if (!bb.empty()) {
                 int c_bin = (int)std::round(center_dop / 500.0);
-                fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin, c_bin, bb, refine_ms);
-                if (!fft_res.found || fft_res.snr <= 11.2f) {
-                    fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
-                }
+                fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
             }
         }
 

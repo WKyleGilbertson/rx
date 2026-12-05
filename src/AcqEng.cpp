@@ -87,7 +87,6 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
     float best_snr = 0.0f;
     double best_doppler = 0.0;
     int best_idx = 0;
-    uint64_t best_max_mag = 0;
 
     std::vector<ComplexSample> fwd_bins(L1IF_FFT_SIZE);
     std::vector<ComplexSample> carrier(L1IF_SAMPLES_PER_MS);
@@ -164,15 +163,17 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
 
             hal_fft_execute_16k(&fft_dev_, fft_in.data(), fft_out.data());
 
+            double ms_scale = std::ldexp(1.0, 2 * shift);
             for (int i = 0; i < L1IF_FFT_SIZE; i++) {
                 uint32_t out_val = fft_out[i];
                 int16_t raw_re = out_val & 0xFFFF;
-                int16_t raw_im = -((out_val >> 16) & 0xFFFF); 
-                integrated_peaks[i] += ((int64_t)raw_re * raw_re) + ((int64_t)raw_im * raw_im);
+                int16_t raw_im = -((out_val >> 16) & 0xFFFF);
+                double pwr = ((double)raw_re * raw_re) + ((double)raw_im * raw_im);
+                integrated_peaks[i] += pwr * ms_scale;
             }
         }
 
-        uint64_t max_mag = 0;
+        double max_mag = 0.0;
         int max_idx = 0;
         for (int i = 0; i < RxConf::SAMPLES_PER_MS; i++) {
             if (integrated_peaks[i] > max_mag) {
@@ -181,30 +182,30 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
             }
         }
 
-        uint64_t clean_sum = 0;
+        int ref_idx = (fixed_idx >= 0 && fixed_idx < RxConf::SAMPLES_PER_MS) ? fixed_idx : max_idx;
+        double clean_sum = 0.0;
         int clean_cnt = 0;
         for (int i = 0; i < RxConf::SAMPLES_PER_MS; i++) {
-            int dist = std::abs(i - max_idx);
+            int dist = std::abs(i - ref_idx);
             if (dist > 16 && dist < (RxConf::SAMPLES_PER_MS - 16)) {
                 clean_sum += integrated_peaks[i];
                 clean_cnt++;
             }
         }
 
+        double avg_mag = (clean_cnt > 0) ? (clean_sum / (double)clean_cnt) : 1.0;
+        double snr = (avg_mag > 0.0) ? (integrated_peaks[ref_idx] / avg_mag) : 0.0;
+
         if (fixed_idx >= 0 && fixed_idx < RxConf::SAMPLES_PER_MS) {
-            return integrated_peaks[fixed_idx];
+            return snr;
         }
 
-        uint64_t avg_mag = (clean_cnt > 0) ? (clean_sum / clean_cnt) : 1;
-        float snr = (avg_mag > 0) ? (float)max_mag / (float)avg_mag : 0.0f;
-
-        if (snr > best_snr) {
-            best_snr = snr;
+        if ((float)snr > best_snr) {
+            best_snr = (float)snr;
             best_doppler = freq_hz;
             best_idx = max_idx;
-            best_max_mag = max_mag;
         }
-        return max_mag;
+        return snr;
     };
 
     // 1. Coarse 500 Hz bin search across [min_bin..max_bin]
@@ -212,30 +213,33 @@ AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int ma
         eval_freq((double)(bin * 500), -1);
     }
 
-    // 2. Fine-Doppler 250 Hz Straddle + 3-Point Parabolic Peak Interpolation
+    // 2. Fine-Doppler 250 Hz Straddle + 3-Point Parabolic Peak Interpolation (scale-invariant SNR)
     if (best_snr > 10.5f) {
         const double step_hz = 250.0;
         double f0 = best_doppler;
-        double a0 = std::sqrt((double)best_max_mag);
-        double a_minus = std::sqrt((double)eval_freq(f0 - step_hz, best_idx));
-        double a_plus  = std::sqrt((double)eval_freq(f0 + step_hz, best_idx));
+        double a0 = std::sqrt((double)best_snr);
+        double a_minus = std::sqrt(eval_freq(f0 - step_hz, best_idx));
+        double a_plus  = std::sqrt(eval_freq(f0 + step_hz, best_idx));
 
-        // If a half-bin neighbor is stronger than the coarse center, shift center to bracket the true peak
         if (a_plus > a0 && a_plus >= a_minus) {
             a_minus = a0;
             a0      = a_plus;
             f0     += step_hz;
-            a_plus  = std::sqrt((double)eval_freq(f0 + step_hz, best_idx));
+            a_plus  = std::sqrt(eval_freq(f0 + step_hz, best_idx));
         } else if (a_minus > a0 && a_minus > a_plus) {
             a_plus  = a0;
             a0      = a_minus;
             f0     -= step_hz;
-            a_minus = std::sqrt((double)eval_freq(f0 - step_hz, best_idx));
+            a_minus = std::sqrt(eval_freq(f0 - step_hz, best_idx));
+        }
+
+        if ((float)(a0 * a0) > best_snr) {
+            best_snr = (float)(a0 * a0);
         }
 
         double denom = a_minus - (2.0 * a0) + a_plus;
         double delta = 0.0;
-        if (std::fabs(denom) > 1e-6) {
+        if (denom < -1e-6) {
             delta = 0.5 * (a_minus - a_plus) / denom;
             delta = std::clamp(delta, -0.5, 0.5);
         }
