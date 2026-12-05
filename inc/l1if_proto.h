@@ -17,11 +17,11 @@ extern "C" {
  *   .bin : [RFE_Header_t (35 B) | Payload | CRC-32Q (4 B)]
  * ============================================================================= */
 
-/* UDP Port Map */
-#define L1IF_PORT_C2_CMD        16367U /* Inbound C2 / Binary Control */
-#define L1IF_PORT_PVT_NI        16368U /* NI: 5 Hz PVT_JSON (0x11) / NAV_PVT_BIN (0x12) / SENSOR_STATUS (0x13) */
-#define L1IF_PORT_RAW_SNAP      16369U /* MI: 1 kHz TRK_SNAP (0x10) on-demand */
-#define L1IF_PORT_MI_OBS        16370U /* MI: SYNC_OBS (0x14), UI_CHANNELS (0x15), RAW_NAV_FRAME (0x16) */
+/* Network Port Map */
+#define L1IF_PORT_C2_CMD        16367U /* Command Port: Inbound C2 / Binary Control */
+#define L1IF_PORT_PVT_NI        16368U /* Nav Port: 5 Hz PVT_JSON (0x11), NAV_PVT_BIN (0x12), 1 Hz SENSOR_STATUS (0x13) */
+#define L1IF_PORT_RAW_SNAP      16369U /* Accumulators Port: 1 kHz TRK_SNAP (0x10) on-demand */
+#define L1IF_PORT_MI_OBS        16370U /* Obs/Maint Port: SYNC_OBS (0x14), UI_CHANNELS (0x15), RAW_NAV_FRAME (0x16), SKY_MAP (0x17), DEBUG_MSG (0x18) */
 
 /* Packet Type IDs (guarded against existing l1ifutil.h definitions) */
 #ifndef PKT_TYPE_TRK_SNAP
@@ -213,7 +213,7 @@ typedef struct {
     uint8_t  data[L1IF_RAW_NAV_MAX_BYTES];
 } l1if_raw_nav_frame_t;
 
-/* 0x17: SKY_MAP (On-Demand MI Response, sorted descending by el_deg) */
+/* 0x17: SKY_MAP (On-Demand Obs/Maint Response, sorted descending by el_deg) */
 typedef struct {
     uint8_t  prn;
     uint8_t  flags;
@@ -230,7 +230,7 @@ typedef struct {
     l1if_sky_sv_t svs[L1IF_SKY_MAX_SVS];
 } l1if_sky_map_t;
 
-/* 0x18: DEBUG_MSG (TSIP 0x5F-style Framed Event/Debug Text) */
+/* 0x18: DEBUG_MSG (Framed Event/Debug Text) */
 typedef struct {
     uint8_t  level;
     uint8_t  subsys;
@@ -238,7 +238,7 @@ typedef struct {
     char     text[L1IF_DBG_MAX_TEXT];
 } l1if_debug_msg_t;
 
-/* 0x23: REQ_QUERY (TSIP-style Inbound C2 Request) */
+/* 0x23: REQ_QUERY (Inbound Binary Query Request) */
 typedef struct {
     uint8_t  req_pkt_type;
     uint8_t  sub_id;

@@ -7,7 +7,10 @@ import sys
 from datetime import datetime, timezone
 import numpy as np
 import matplotlib
-matplotlib.use("Agg")
+if "--show" not in sys.argv[1:] and os.environ.get("DISPLAY"):
+    pass
+elif "--show" not in sys.argv[1:]:
+    matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
 
@@ -100,8 +103,10 @@ def load_pvt_log(filename):
 
 
 def main():
-    in_path = sys.argv[1] if len(sys.argv) > 1 else find_default_input()
-    out_path = sys.argv[2] if len(sys.argv) > 2 else "position_error_analysis.png"
+    show_plot = "--show" in sys.argv[1:]
+    pos_args = [a for a in sys.argv[1:] if a != "--show"]
+    in_path = pos_args[0] if len(pos_args) > 0 else find_default_input()
+    out_path = pos_args[1] if len(pos_args) > 1 else "position_error_analysis.png"
 
     if in_path.endswith(".bin") and proto is not None:
         times, lats, lons, alts, pdops, svs, waas_svs, clk = load_pvt_bin(in_path)
@@ -136,11 +141,18 @@ def main():
     ax.grid(True, alpha=0.3)
     plt.colorbar(sc, ax=ax, label="PDOP")
 
-    # 2. Vertical error time series
+    # 2. Vertical error time series (band centered on mean vertical offset)
     ax = axes[0, 1]
+    v_mean = float(np.mean(vert_m))
     v_sd = float(np.std(vert_m))
     ax.plot(times, vert_m, color="crimson", lw=0.7, label="Vertical Error")
-    ax.axhspan(-v_sd, v_sd, color="crimson", alpha=0.15, label=f"±1σ ({v_sd:.1f} m)")
+    ax.axhspan(
+        v_mean - v_sd,
+        v_mean + v_sd,
+        color="crimson",
+        alpha=0.15,
+        label=f"Mean {v_mean:+.1f} m ±1σ ({v_sd:.1f} m)",
+    )
     ax.axhline(0, color="black", ls="--", lw=0.8)
     ax.set_title("Vertical (Altitude) Error Time Series")
     ax.set_xlabel("Time of Day (UTC)")
@@ -180,6 +192,8 @@ def main():
     plt.tight_layout(rect=[0, 0, 1, 0.96])
     plt.savefig(out_path, dpi=200)
     print(f"[PASS] Saved {out_path}")
+    if show_plot:
+        plt.show()
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 ## Pre-Phase 4: Protocol Extensions & Off-Board Tooling [COMPLETE]
 - **Unconditional 1 Hz `0x13 SENSOR_STATUS`:** Emitted from `NavEngine::step()` regardless of fix state so `rxsh` shows `HOT`/`WARM`/`MILD` immediately during pull-in.
 - **On-Demand `0x17 SKY_MAP` (`0x23 REQ_QUERY` / `SKYMAP`):** Emitted at 1 Hz only while `rxsh` Page 3 is active, returning predicted visible GPS/WAAS SVs sorted descending by elevation with `Az`/`El` and `Alm`/`Eph` flags.
-- **Framed Event Logging (`0x18 DEBUG_MSG`):** TSIP `0x5F`-style event text emitted to MI UDP `16370`, `.bin`, and thin `rxsh`'s live event log pane.
+- **Framed Event Logging (`0x18 DEBUG_MSG`):** Binary-framed event text emitted to the Obs/Maint Port (UDP `16370`), `.bin` logs, and thin `rxsh`'s live event log pane.
 - **Off-Board Clients & `.bin` Tooling:** `tools/l1if_proto.py` (`CRC-32Q` + sliding-offset mid-file resync), cross-platform `tools/l1if_monitor.py`, native `make rxsh-host`, and `.bin`-native `audit_soak.py` + `plot_pvt_error.py` (with `.log` fallback).
 
 ---

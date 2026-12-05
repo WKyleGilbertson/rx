@@ -47,6 +47,8 @@ struct ActiveChannel
     FILE *debug_log;
     int log_count;
     uint32_t diag_epochs;
+    bool prev_is_fll;
+    uint32_t last_warn_epoch;
     int32_t prev_ip;
     int32_t prev_qp;
     uint16_t prev_epoch_idx;
@@ -79,8 +81,19 @@ static void trkd_log(const char *fmt, ...)
 
 int main(int argc, char *argv[])
 {
-    (void)argc;
-    (void)argv;
+    bool diag_verbose = false;
+    for (int i = 1; i < argc; i++)
+    {
+        if (strcmp(argv[i], "--diag") == 0)
+        {
+            diag_verbose = true;
+        }
+    }
+    const char *diag_env = getenv("L1IF_TRKD_DIAG");
+    if (diag_env && diag_env[0] == '1')
+    {
+        diag_verbose = true;
+    }
     init_daemon_runtime();
 
     signal(SIGINT, sigint_handler);
@@ -175,6 +188,8 @@ int main(int argc, char *argv[])
                     hal_spc_assign_channel(spc_fd, cmd.channel_idx, ch->prn,
                                            cmd.seed_doppler_hz, cmd.seed_code_phase_chips, &cfg);
                     ch->diag_epochs = 0;
+                    ch->prev_is_fll = true;
+                    ch->last_warn_epoch = 0;
                     ch->prev_ip = 0;
                     ch->prev_qp = 0;
                     ch->prev_epoch_idx = 0xFFFF;
@@ -332,21 +347,36 @@ int main(int argc, char *argv[])
             obs->carr_dphase = upd.carr_freq;
             obs->code_dphase = upd.code_freq;
 
-            // -- C.5 Milestone Diagnostic Logging --
+            // -- C.5 Milestone & Anomaly Diagnostic Logging --
             ch->diag_epochs++;
-            if (ch->diag_epochs == 1 || ch->diag_epochs == 4 || ch->diag_epochs == 50 ||
-                ch->diag_epochs == 250 || ch->diag_epochs == 1000 || (ch->diag_epochs % 5000 == 0))
+            bool cur_is_fll = trk_chan_is_fll(&ch->tracker);
+            bool is_milestone = (ch->diag_epochs == 1 || ch->diag_epochs == 4 ||
+                                 ch->diag_epochs == 50 || ch->diag_epochs == 250 ||
+                                 ch->diag_epochs == 1000);
+            bool mode_changed = (ch->diag_epochs > 1 && cur_is_fll != ch->prev_is_fll);
+            bool is_degraded = (ch->diag_epochs > 1000 &&
+                                (ch->tracker.filtered_pli < 0.50f || obs->c_n0_db_hz < 32.0f) &&
+                                (ch->last_warn_epoch == 0 || (ch->diag_epochs - ch->last_warn_epoch) >= 5000));
+            bool is_periodic = (diag_verbose && (ch->diag_epochs % 5000 == 0));
+
+            if (is_milestone || mode_changed || is_degraded || is_periodic)
             {
-                trkd_log("[DIAG] CH %u (PRN %02u) @ %5u ms | %s | IP:%7d QP:%7d | IE:%6d IL:%6d | Dop:%+7.1f Hz | FLL:%+6.1f | PLL:%+6.3f | CN0:%4.1f | PLI:%+.2f",
-                         c, ch->prn, ch->diag_epochs,
-                         trk_chan_is_fll(&ch->tracker) ? "FLL" : "PLL",
+                const char *tag = is_degraded ? "[DIAG-WARN]" : "[DIAG]";
+                trkd_log("%s CH %u (PRN %02u) @ %5u ms | %s | IP:%7d QP:%7d | IE:%6d IL:%6d | Dop:%+7.1f Hz | FLL:%+6.1f | PLL:%+6.3f | CN0:%4.1f | PLI:%+.2f",
+                         tag, c, ch->prn, ch->diag_epochs,
+                         cur_is_fll ? "FLL" : "PLL",
                          hw->ip, hw->qp, hw->ie, hw->il,
                          (double)trk_chan_get_doppler(&ch->tracker),
                          (double)trk_chan_get_fll_err(&ch->tracker),
                          (double)trk_chan_get_pll_err(&ch->tracker),
                          (double)trk_chan_get_cn0_dbhz(&ch->tracker),
                          (double)ch->tracker.filtered_pli);
+                if (is_degraded)
+                {
+                    ch->last_warn_epoch = ch->diag_epochs;
+                }
             }
+            ch->prev_is_fll = cur_is_fll;
 
             // -- D. Debug Logging (On-Demand CSV) --
             if (ch->debug_log && ch->log_count < 1000)
