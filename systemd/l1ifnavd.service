@@ -10,7 +10,7 @@ Group=l1if
 WorkingDirectory=-/etc/l1if
 Environment=L1IF_LOG_DIR=/tmp/l1if
 ExecStartPre=+/bin/sh -c 'mkdir -p /tmp/l1if && chown beagle:l1if /tmp/l1if'
-ExecStart=/usr/local/sbin/l1ifnavd
+ExecStart=/usr/local/sbin/l1ifnavd --no-debug-log
 Restart=on-failure
 RestartSec=2
 

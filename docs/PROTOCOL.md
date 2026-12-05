@@ -65,8 +65,35 @@ Built-In Test (BIT), latched boot provenance (`start_mode`), fault flags, and SW
 
 ## 4. Accumulators Port (UDP `16369`)
 
-### `0x10 TRK_SNAP` (`TrackingEpochSnapshot`, 1 kHz On-Demand)
-Raw 1 kHz correlator accumulators (`I/Q` Early/Prompt/Late), NCO states, code phase, and tracking loop telemetry across all 8 hardware channels. **Disabled by default** to minimize network load; toggle on/off via `RAW ON` / `RAW OFF` on the Command Port.
+### `0x10 TRK_SNAP` (`TrackingEpochSnapshot`, 592 Bytes, 1 kHz On-Demand)
+Complete 8-channel hardware correlator and tracking-loop dump (`inc/tracking_ipc.h`, naturally aligned C struct, 592 B total including 4 B trailing struct alignment pad). **Disabled by default** to minimize network load; toggle on/off via `RAW ON` / `RAW OFF` on the Command Port.
+
+**Epoch Header (12 Bytes):**
+| Offset | Type | Field | Description |
+| :--- | :--- | :--- | :--- |
+| `0` | `uint64_t` | `epoch_counter_ms` | Monotonic 1 ms hardware epoch counter |
+| `8` | `uint32_t` | `raw_timestamp` | Raw hardware timestamp snapshot |
+| `12` | `ChannelObservables[8]` | `channels` | 8 x 72 B per-channel correlator & loop records (`12..587`), followed by 4 B struct tail pad (`588..591`) |
+
+**Per-Channel Record (`ChannelObservables`, 72 Bytes, naturally aligned):**
+| Offset | Type | Field | Description |
+| :--- | :--- | :--- | :--- |
+| `0` | `uint8_t` | `prn` | Assigned PRN (`1..32` GPS, `120..158` WAAS, `0` idle) |
+| `1` | `uint8_t` | `state` | `0=IDLE`, `1=SEARCHING`, `2=PULL_IN`, `3=WIDE_TRACKING`, `4=NARROW_TRACKING`, `5=LOSS_OF_LOCK` (+ 2 B pad at `2..3`) |
+| `4` | `int32_t[2]` | `i_prompt`, `q_prompt` | 24-bit signed Prompt arm I/Q accumulators (sign-extended) |
+| `12` | `int32_t[2]` | `i_early`, `q_early` | 24-bit signed Early arm I/Q accumulators |
+| `20` | `int32_t[2]` | `i_late`, `q_late` | 24-bit signed Late arm I/Q accumulators |
+| `28` | `int32_t[2]` | `i_noise`, `q_noise` | 24-bit signed Noise / Very-Early arm I/Q accumulators |
+| `36` | `uint32_t` | `carrier_phase` | Raw 32-bit hardware Carrier NCO phase word |
+| `40` | `uint16_t` | `epoch_idx` | Fractional sample/code phase counter (`0..16367`, divide by 16 for chips) |
+| `42` | `uint8_t` | `epoch_cnt` | 2-bit C/A epoch rollover counter (`0..3`, + 1 B pad at `43`) |
+| `44` | `float` | `c_n0_db_hz` | Estimated $C/N_0$ (dB-Hz) |
+| `48` | `float` | `pli` | Authoritative Phase Lock Indicator (`-1.0..+1.0`) |
+| `52` | `float` | `doppler_hz` | Tracked carrier Doppler (Hz) |
+| `56` | `uint32_t` | `tracked_ms` | Continuous tracking duration (ms) |
+| `60` | `uint32_t` | `assign_seq` | Monotonic channel assignment sequence counter |
+| `64` | `uint32_t` | `carr_dphase` | Active 32-bit Carrier NCO frequency control word |
+| `68` | `uint32_t` | `code_dphase` | Active 32-bit Code NCO frequency control word |
 
 ## 5. Obs/Maint Port (UDP `16370`)
 

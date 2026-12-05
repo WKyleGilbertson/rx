@@ -32,6 +32,12 @@ NAV_STATE_NAMES = {
 START_MODE_NAMES = {0: "COLD", 1: "MILD", 2: "WARM", 3: "HOT"}
 DBG_LEVEL_NAMES  = {0: "INFO", 1: "WARN", 2: "ERR", 3: "EVT"}
 
+OBS_FLAG_ADR_VALID   = 1 << 0
+OBS_FLAG_CYC_SLIP    = 1 << 1
+OBS_FLAG_HALF_CYC    = 1 << 2
+OBS_FLAG_IS_WAAS     = 1 << 3
+OBS_FLAG_USED_IN_PVT = 1 << 4
+
 # Struct formats (little-endian, packed)
 FMT_HDR        = "<BIIII16sH"          # 35 B
 FMT_NAV_PVT    = "<BBHI7d5fd7f2B2x"    # 124 B
@@ -43,6 +49,8 @@ FMT_UI_CH      = "<4B8s4s3fd2i2f2H"    # 56 B (x8 = 448 B -> 464 B)
 FMT_RAW_NAV    = "<BBHd40s"            # 52 B
 FMT_SKY_HDR    = "<IdB3x"              # 16 B
 FMT_SKY_SV     = "<BBHff"              # 12 B (x36 = 432 B -> 448 B)
+FMT_TRK_HDR    = "<QI"                 # 12 B (+ 8x72 B + 4 B pad = 592 B)
+FMT_TRK_CH     = "<BB2x8iIHBx3f4I"     # 72 B (natural C alignment)
 FMT_DEBUG_MSG  = "<BBH160s"            # 164 B
 FMT_REQ_QUERY  = "<BBH"                # 4 B
 
