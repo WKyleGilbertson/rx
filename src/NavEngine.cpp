@@ -74,6 +74,26 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
     } else if (!bin_log_enabled_) {
         if (ui_log_cb_) ui_log_cb_("[*] Binary log disabled at startup (use BINLOG ON to enable)");
     }
+    {
+        auto fmt_rev = [](const char* s, size_t n) -> std::string {
+            if (!s || !*s) return "unknown";
+            std::string str(s);
+            if (str == "unknown") return str;
+            bool dirty = (str.find("-dirty") != std::string::npos);
+            std::string out = str.substr(0, std::min(str.size(), n));
+            if (dirty && out.find("-dirty") == std::string::npos) out += "-dirty";
+            return out;
+        };
+        SWV ver = Version::get();
+        const char* trkd_ci = (shm_block_ && shm_block_->trkd_git_ci[0] != '\0')
+                                  ? shm_block_->trkd_git_ci
+                                  : "unknown";
+        std::string rev_msg = "[+] Stack Revisions: NAVD:" + fmt_rev(ver.GitCI, 8) +
+                              " | TRKD:" + fmt_rev(trkd_ci, 8) +
+                              " | DRV:" + fmt_rev(ver.DrvGitCI, 8) +
+                              " | GW:" + fmt_rev(ver.GwGitCI, 12);
+        if (ui_log_cb_) ui_log_cb_(rev_msg);
+    }
     if (udp_ok && ui_log_cb_) {
         ui_log_cb_("[+] UDP Broadcaster initialized (Nav:16368 | Accum:16369 | Obs:16370)");
     }

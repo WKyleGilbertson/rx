@@ -152,10 +152,12 @@ int main(int argc, char *argv[])
     struct spc_epoch_data raw_epoch;
     struct TrackingEpochSnapshot snap;
 
-    // 5. Version Info and Readiness Banner
+    // 5. Version Info and Readiness Banner (publish to SHM for l1ifnavd / .bin)
     SWV ver = get_version_info();
-    trkd_log("=== %s v%u.%u.%u Built: %s GitTag:%07x ===",
-             ver.Name, ver.Major, ver.Minor, ver.Patch, ver.BuildDate, ver.GitTag);
+    snprintf(shm_block->trkd_git_ci, sizeof(shm_block->trkd_git_ci), "%s", ver.GitCI);
+    snprintf(shm_block->trkd_build_date, sizeof(shm_block->trkd_build_date), "%s", ver.BuildDate);
+    trkd_log("=== %s v%u.%u.%u Built: %s GitTag:%07x GitCI:%s ===",
+             ver.Name, ver.Major, ver.Minor, ver.Patch, ver.BuildDate, ver.GitTag, ver.GitCI);
     trkd_log("[+] Tracking Daemon active (100% Pure C). Awaiting OSAL commands...");
 
     // 6. The 1 ms Hard Real-Time Loop

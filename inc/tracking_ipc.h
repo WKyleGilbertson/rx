@@ -206,6 +206,8 @@ static inline bool c_spsc_cmd_pop(c_spsc_cmd_ring_t *rb, struct ChannelControlCo
 typedef struct {
     c_spsc_ring_buffer_t telemetry;
     c_spsc_cmd_ring_t    cmd_ring;
+    char                 trkd_git_ci[48];
+    char                 trkd_build_date[20];
 } l1if_shm_block_t;
 
 // Alias ipc_queue_t to c_spsc_cmd_ring_t so existing C/C++ callers work unchanged

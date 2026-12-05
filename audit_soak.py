@@ -143,6 +143,7 @@ def audit_logs(nav_arg=None, trkd_path=None):
         source_label = bin_path
         bin_stats = {}
         status_sw = None
+        stack_rev_banner = None
         for hdr, payload in proto.iter_bin_file(bin_path, stats=bin_stats):
             msg = proto.decode_payload(hdr.pkt_type, payload)
             if not msg:
@@ -167,9 +168,13 @@ def audit_logs(nav_arg=None, trkd_path=None):
                     if not startup_states:
                         startup_states.append(f"[+] Startup State: {sm} (Alm:{msg['almanac_count']}/32)")
             elif hdr.pkt_type == proto.PKT_TYPE_DEBUG_MSG:
+                if "Stack Revisions:" in msg["text"]:
+                    stack_rev_banner = msg["text"].strip()
                 if not os.path.exists(nav_log_path):
                     classify_event_line(msg["text"], None)
-        if not nav_banners and status_sw:
+        if stack_rev_banner:
+            nav_banners.append(stack_rev_banner)
+        elif not nav_banners and status_sw:
             nav_banners.append(status_sw)
     elif os.path.exists(nav_log_path):
         pvt_re = re.compile(

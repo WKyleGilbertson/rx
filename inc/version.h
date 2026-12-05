@@ -11,11 +11,24 @@
 #ifndef PATCH_VERSION
 #define PATCH_VERSION 0
 #endif
+#ifdef L1IF_STATIC_VERSION
 #ifndef CURRENT_HASH
 #define CURRENT_HASH "unknown"
 #endif
 #ifndef CURRENT_DATE
 #define CURRENT_DATE "unknown"
+#endif
+#else
+#ifdef __cplusplus
+extern "C" {
+#endif
+extern const char L1IF_BUILD_GIT_HASH[];
+extern const char L1IF_BUILD_DATE[];
+#ifdef __cplusplus
+}
+#endif
+#define CURRENT_HASH L1IF_BUILD_GIT_HASH
+#define CURRENT_DATE L1IF_BUILD_DATE
 #endif
 #ifndef APP_NAME
 #define APP_NAME "L1IF"
@@ -24,7 +37,7 @@
 typedef struct {
     unsigned short int Major, Minor, Patch;
     unsigned int GitTag;
-    char GitCI[41];
+    char GitCI[48];
     char DrvGitCI[48];
     char GwGitCI[64];
     char BuildDate[20];

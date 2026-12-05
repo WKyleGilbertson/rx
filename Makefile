@@ -14,13 +14,16 @@ CC  = $(CROSS_COMPILE)gcc
 CXX = $(CROSS_COMPILE)g++
 AR  = $(CROSS_COMPILE)ar
 
-GIT_HASH   := $(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
+GIT_HASH   := $(shell h=$$(git rev-parse HEAD 2>/dev/null || echo unknown); \
+                if [ "$$h" != "unknown" ] && [ -n "$$(git status --porcelain -uno 2>/dev/null)" ]; then \
+                    echo "$${h}-dirty"; \
+                else \
+                    echo "$$h"; \
+                fi)
 BUILD_DATE := $(shell date +"%Y-%m-%d")
 
 INC_FLAGS = -Iinc
-COMMON    = -Wall -O3 $(INC_FLAGS) -pthread \
-            -DCURRENT_HASH=\"$(GIT_HASH)\" \
-            -DCURRENT_DATE=\"$(BUILD_DATE)\"
+COMMON    = -Wall -O3 $(INC_FLAGS) -pthread
 
 CFLAGS   = -std=c11 $(COMMON)
 CXXFLAGS = -std=c++17 $(COMMON)
@@ -29,6 +32,20 @@ LDFLAGS  = $(SYSROOT_LDFLAGS) -lrt -lm -lpthread
 BUILD_DIR = build/$(if $(CROSS_COMPILE),riscv64,native)
 BIN_DIR   = bin
 PREFIX   ?= /usr/local
+
+VERSION_SRC = $(BUILD_DIR)/version_stamp.c
+VERSION_OBJ = $(BUILD_DIR)/version_stamp.o
+
+ifneq ($(MAKECMDGOALS),clean)
+_STAMP_UPDATE := $(shell mkdir -p $(BUILD_DIR); \
+    printf 'const char L1IF_BUILD_GIT_HASH[] = "%s";\nconst char L1IF_BUILD_DATE[] = "%s";\n' \
+        "$(GIT_HASH)" "$(BUILD_DATE)" > $(VERSION_SRC).tmp; \
+    if ! cmp -s $(VERSION_SRC).tmp $(VERSION_SRC) 2>/dev/null; then \
+        mv $(VERSION_SRC).tmp $(VERSION_SRC); \
+    else \
+        rm -f $(VERSION_SRC).tmp; \
+    fi)
+endif
 
 HAL_LIB   = $(BUILD_DIR)/libl1if_hal.a
 HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
@@ -87,16 +104,19 @@ $(BUILD_DIR) $(BIN_DIR):
 $(HAL_LIB): $(HAL_OBJ) | $(BUILD_DIR)
 	$(AR) rcs $@ $^
 
-$(BIN_DIR)/l1iftrkd: $(TRKD_OBJ) $(HAL_LIB) | $(BIN_DIR)
+$(VERSION_OBJ): $(VERSION_SRC) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BIN_DIR)/l1iftrkd: $(TRKD_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
-$(BIN_DIR)/l1ifnavd: $(NAVD_OBJ) $(HAL_LIB) | $(BIN_DIR)
+$(BIN_DIR)/l1ifnavd: $(NAVD_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
-$(BIN_DIR)/rxsh: $(NAV_OBJ) $(HAL_LIB) | $(BIN_DIR)
+$(BIN_DIR)/rxsh: $(NAV_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lncurses -lstdc++
 
-$(BIN_DIR)/seed_nvram: $(SEED_OBJ) $(HAL_LIB) | $(BIN_DIR)
+$(BIN_DIR)/seed_nvram: $(SEED_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
@@ -156,7 +176,7 @@ rxsh-host: | $(BIN_DIR)
 	gcc -std=c11 -Wall -O2 $(INC_FLAGS) -c src/l1if_hal_net.c -o build/host_rxsh/l1if_hal_net.o
 	gcc -std=c11 -Wall -O2 -ffunction-sections -fdata-sections $(INC_FLAGS) -c src/l1ifutil.c -o build/host_rxsh/l1ifutil.o
 	$(HOST_TEST_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -pthread -Wl,--gc-sections \
-		-DCURRENT_HASH=\"$(shell git rev-parse HEAD 2>/dev/null || echo unknown)\" \
+		-DL1IF_STATIC_VERSION -DCURRENT_HASH=\"$(GIT_HASH)\" \
 		-DCURRENT_DATE=\"$(shell date +%Y-%m-%d)\" -DAPP_NAME=\"rxsh\" \
 		src/rxsh.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
 		build/host_rxsh/l1if_hal_net.o build/host_rxsh/l1ifutil.o \
