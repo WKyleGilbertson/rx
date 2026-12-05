@@ -188,9 +188,11 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         }
 
         AcquisitionResult fft_res = {false, t.prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
+        auto cap_time = std::chrono::steady_clock::now();
         {
             std::lock_guard<std::mutex> hw_lock(get_hw_mutex());
             auto bb = handoff_acq_eng_.capture_baseband(refine_ms);
+            cap_time = std::chrono::steady_clock::now();
             if (!bb.empty()) {
                 int c_bin = (int)std::round(center_dop / 500.0);
                 fft_res = handoff_acq_eng_.acquire_target(t.prn, c_bin - 1, c_bin + 1, bb, refine_ms);
@@ -198,12 +200,22 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         }
 
         if (fft_res.found && fft_res.snr > 11.2f) {
+            // Propagate code phase across FFT refinement + IPC latency (~20.81 chips/s on 16.367667 MHz TCXO)
+            double dt_sec = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - cap_time).count() + 0.002;
+            double code_freq_hz       = (double)RxConf::CODE_FREQ_HZ + (fft_res.doppler_hz / 1540.0);
+            double chips_per_hw_epoch = code_freq_hz * L1IF_HW_EPOCH_SEC;
+            double chip_drift_per_sec = (chips_per_hw_epoch - (double)RxConf::CA_CHIPS) / L1IF_HW_EPOCH_SEC;
+            double chip_shift         = chip_drift_per_sec * dt_sec;
+            double prop_chip          = std::fmod(std::round(fft_res.code_phase + chip_shift), (double)RxConf::CA_CHIPS);
+            if (prop_chip < 0.0) prop_chip += (double)RxConf::CA_CHIPS;
+
             ChannelControlCommand cmd = {
                 .channel_idx           = (uint8_t)assigned_ch,
                 .target_prn            = t.prn,
                 .enable                = true,
                 .seed_doppler_hz       = fft_res.doppler_hz,
-                .seed_code_phase_chips = fft_res.code_phase,
+                .seed_code_phase_chips = prop_chip,
                 .force_reacquire       = true
             };
             {
@@ -213,7 +225,9 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             ipc_queue_send(cmd_queue, &cmd, 100);
             ui_log_cb("[+] Refined Handoff: PRN " + std::to_string(t.prn) +
                       " -> CH " + std::to_string(assigned_ch) +
-                      " (SNR " + std::to_string((int)std::round(fft_res.snr)) + " dB)");
+                      " (SNR " + std::to_string((int)std::round(fft_res.snr)) +
+                      " dB, dt=" + std::to_string((int)std::round(dt_sec * 1000.0)) +
+                      " ms, dChip=" + std::to_string((int)std::round(chip_shift)) + ")");
         } else {
             {
                 std::lock_guard<std::mutex> lk(mtx_);
