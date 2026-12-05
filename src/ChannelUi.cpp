@@ -25,6 +25,7 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
 
         if (ch.state == TrackingState::IDLE) {
             eviction_pending_[c] = false;
+            first_seen_tracked_ms_[c] = 0;
             reset_channel_locked(c, ch.prn);
             if (free_channel == -1) free_channel = c;
             continue;
@@ -35,6 +36,9 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
             reset_channel_locked(c, last_prn_[c]);
             last_prn_[c] = ch.prn;
             last_assign_seq_[c] = ch.assign_seq;
+            // Anchor sync timeout to when l1ifnavd first observes this channel
+            // so restarts adopt live l1iftrkd channels instead of evicting them.
+            first_seen_tracked_ms_[c] = (ch.tracked_ms > 250U) ? (uint64_t)ch.tracked_ms : 250ULL;
         }
 
         if (eviction_pending_[c]) {
@@ -97,7 +101,9 @@ std::array<ChannelUiSnapshot, NUM_CHANNELS> ChannelManager::update_and_get_ui(
                 }
             }
 
-            int64_t elapsed_ms = (ch.tracked_ms > 250U) ? (int64_t)(ch.tracked_ms - 250U) : 0;
+            int64_t elapsed_ms = ((uint64_t)ch.tracked_ms > first_seen_tracked_ms_[c])
+                                     ? (int64_t)((uint64_t)ch.tracked_ms - first_seen_tracked_ms_[c])
+                                     : 0;
 
             bool is_masked = masked_prns.count(ch.prn) > 0;
             bool has_locked_nav = is_sbas

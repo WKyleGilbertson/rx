@@ -72,6 +72,7 @@ private:
     std::mutex mtx_;
     uint8_t last_prn_[NUM_CHANNELS] = {0};
     uint32_t last_assign_seq_[NUM_CHANNELS] = {0};
+    uint64_t first_seen_tracked_ms_[NUM_CHANNELS] = {0};
     float ema_doppler_[NUM_CHANNELS] = {0.0f};
     float chan_pli_[NUM_CHANNELS] = {0.0f};
     int chan_fault_count_[NUM_CHANNELS] = {0};

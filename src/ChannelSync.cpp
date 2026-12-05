@@ -25,6 +25,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
         const auto &ch = s.channels[c];
         if (ch.state == TrackingState::IDLE) {
             eviction_pending_[c] = false;
+            first_seen_tracked_ms_[c] = 0;
             if (last_prn_[c] != 0) {
                 reset_channel_locked(c, last_prn_[c]);
                 last_prn_[c] = 0;
@@ -37,6 +38,7 @@ void ChannelManager::process_1ms_epoch(const TrackingEpochSnapshot &s,
             reset_channel_locked(c, last_prn_[c]);
             last_prn_[c] = ch.prn;
             last_assign_seq_[c] = ch.assign_seq;
+            first_seen_tracked_ms_[c] = (ch.tracked_ms > 250U) ? (uint64_t)ch.tracked_ms : 250ULL;
         }
 
         if (ch.state != TrackingState::NARROW_TRACKING) continue;
