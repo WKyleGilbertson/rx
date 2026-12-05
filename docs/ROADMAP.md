@@ -15,9 +15,9 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ## Phase 2: Tiered Binary & Text Logging + Unified Wire Protocol [COMPLETE]
 - Pure-C11/C++17 `inc/l1if_proto.h` (`RFE_Header_t` 35 B + packed little-endian payloads + `CRC-32Q`) and full field-by-field `docs/PROTOCOL.md`.
-- Buffered `BinaryLogger` writing `/tmp/l1if/nav_*.bin` alongside `l1iftrkd.log` and `nav_debug.log`.
-- Continuous unwrapped L1 carrier phase (ADR) + cycle-slip/half-cycle flags in `ChannelManager` emitting `0x14 SYNC_OBS`.
-- *Pending operational polish:* Trim high-rate `PVT 3D FIX` ASCII lines from `nav_debug.log` and add `/etc/logrotate.d/l1if` (`copytruncate`).
+- Buffered `BinaryLogger` writing `/tmp/l1if/nav_*.bin` (opened before startup provenance) with optional CLI (`--no-bin-log`, `--no-debug-log`), env (`L1IF_BIN_LOG`, `L1IF_DEBUG_LOG`), and C2 (`BINLOG`/`DBGLOG ON|OFF`) toggles.
+- Continuous unwrapped L1 carrier phase (ADR), cycle-slip/half-cycle, and `USED_IN_PVT` (`1U << 4`) flags in `0x14 SYNC_OBS`, plus event-driven `0x16 RAW_NAV_FRAME` (30 B GPS subframes / 32 B WAAS frames).
+- Operational logging trimmed: `l1iftrkd` healthy 5 s heartbeats disabled by default (>95% volume reduction, ~255 KB steady-state) and `systemd/l1ifnavd.service` defaults to `--no-debug-log` (`.bin` as primary source of truth).
 
 ---
 
@@ -31,7 +31,9 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 - **Unconditional 1 Hz `0x13 SENSOR_STATUS`:** Emitted from `NavEngine::step()` regardless of fix state so `rxsh` shows `HOT`/`WARM`/`MILD` immediately during pull-in.
 - **On-Demand `0x17 SKY_MAP` (`0x23 REQ_QUERY` / `SKYMAP`):** Emitted at 1 Hz only while `rxsh` Page 3 is active, returning predicted visible GPS/WAAS SVs sorted descending by elevation with `Az`/`El` and `Alm`/`Eph` flags.
 - **Framed Event Logging (`0x18 DEBUG_MSG`):** Binary-framed event text emitted to the Obs/Maint Port (UDP `16370`), `.bin` logs, and thin `rxsh`'s live event log pane.
-- **Off-Board Clients & `.bin` Tooling:** `tools/l1if_proto.py` (`CRC-32Q` + sliding-offset mid-file resync), cross-platform `tools/l1if_monitor.py`, native `make rxsh-host`, and `.bin`-native `audit_soak.py` + `plot_pvt_error.py` (with `.log` fallback).
+- **Off-Board Clients & `.bin` Tooling:** `tools/l1if_proto.py` (`CRC-32Q`, sliding-offset resync, `USED_IN_PVT`, `0x10 TRK_SNAP` layout), cross-platform `tools/l1if_monitor.py`, native `make rxsh-host`, and `.bin`-native `audit_soak.py` + `plot_pvt_error.py` (with `.log` fallback).
+- **Oscillator Discipline & Restart Hardening:** SiT5155 I2C DCTCXO frequency + damped outer phase loop (`src/l1if_hal_spc.c`, ~0.135 ppb residual drift driving bias toward 0 ns), 4-SV PDOP hysteresis (`6.5` seed / `8.0` running), and 20 s `OPEN_SKY_SCAN` startup fallback in `ALMANAC_TARGETED` mode.
+- *Pending comms polish:* Migrate Command Port (`16367`) from UDP to non-blocking TCP with explicit ACK/NACK for stateful configuration (logging toggles, WAAS Beta-1/2/3 mode selection).
 
 ---
 

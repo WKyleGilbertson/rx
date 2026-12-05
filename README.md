@@ -3,54 +3,80 @@
 Real-time GPS/SBAS baseband tracking and navigation software for the **L1IFCape** and **BeagleV-Fire** PolarFire SoC platform.
 
 ### Architecture
-The receiver enforces a strict separation between deterministic 1 kHz baseband loop closure and asynchronous navigation processing, backed by a shared pure-C Hardware Abstraction Layer (`l1if_hal`):
-* **`l1iftrkd` (Pure C Hard-RT Daemon):** Runs at `SCHED_FIFO` real-time priority, closing 8 parallel carrier/code tracking loops (PLL/FLL/DLL) on every 1 ms FPGA interrupt (`MS_IRQ`) via `/dev/spc` and publishing coherent `I/Q` correlator epochs over a lockless SPSC shared-memory ring buffer.
-* **`rxsh` (Modular C++17 Navigation Engine & TUI):**
-  * **Acquisition (`AcqEng` / `SearchManager`):** Hardware-accelerated UIO FFT parallel code-phase search with Almanac-targeted channel mining.
-  * **Navigation & Integrity (`NavDecoder` / `WaasDecoder` / `ObsPreprocessor`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS Message Type 9/18/24/25 decoding, and pre-fit step detection.
-  * **PVT & Time Discipline (`PvtSolver` / `NavEkf` / `l1if_hal`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM fault detection, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
-  * **Persistence & Interface (`EepromStorage` / `NvramStorage` / `NcursesDisplay`):** Hot/warm-start state persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), UDP/NTRIP networking, and a 3-page `ncurses` terminal dashboard.
+The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigation/logging, and thin terminal/network clients across four layers backed by a shared pure-C Hardware Abstraction Layer (`libl1if_hal.a`):
+* **`l1iftrkd` (Layer 1 — Pure C11 Hard-RT Daemon, `systemd`):** Runs at `SCHED_FIFO` priority 90, closing 8 parallel carrier/code tracking loops (PLL/FLL/DLL) on every 1 ms FPGA interrupt (`MS_IRQ`) via `/dev/spc` and publishing coherent `I/Q` correlator epochs over a lockless SPSC shared-memory ring buffer (`/dev/shm/l1if_telemetry`).
+* **`l1ifnavd` (Layers 2–3 — Headless C++17 Navigation Daemon, `systemd`):**
+  * **Acquisition (`AcqEng` / `SearchManager`):** Hardware-accelerated UIO 16K FFT parallel code-phase search, Almanac-targeted single-bin channel mining, and automatic 20 s open-sky fallback when channels are idle.
+  * **Navigation & Integrity (`NavDecoder` / `WaasDecoder` / `ObsPreprocessor`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 9 GEO ephemeris + raw `0x16` frames), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
+  * **PVT & Time Discipline (`PvtSolver` / `NavEkf` / `l1if_hal_spc`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM FDE, SiT5155 I2C DCTCXO frequency + phase discipline, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
+  * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), unified `CRC-32Q` binary wire & `.bin` disk logging (`inc/l1if_proto.h`, UDP `16367`–`16370`), and optional NTRIP RTCMv3 ingest.
+* **`rxsh` & Off-Board Tools (Layer 4 — Stateless UDP/mDNS Clients):** Thin 3-page `ncurses` dashboard (`rxsh [host.local|ip]`), cross-platform Python monitor (`tools/l1if_monitor.py`), and `.bin`-native soak/accuracy scripts (`audit_soak.py`, `plot_pvt_error.py`) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
 
-### Build & Run (BeagleV-Fire)
-Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded:
+### Build, Test & Run
+Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present):
 ```bash
-make -j4
-sudo ./start-trkd.sh
-sudo ./rxsh
+# Host unit tests (x86_64) & full build
+make test
+make -j$(nproc)
+
+# Install systemd services & binaries on BeagleV-Fire
+sudo make install-service install-rxsh install-seed_nvram
+systemctl status l1iftrkd.service l1ifnavd.service
+
+# Attach local or remote TUI (zero impact on running daemons)
+rxsh                  # local on BeagleV
+./bin/rxsh beaglev.local   # remote via mDNS / IP (built via: make rxsh-host)
 ```
+
+### Documentation
+* **Binary Wire & `.bin` Disk Log ICD:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`inc/l1if_proto.h`, `tools/l1if_proto.py`)
+* **Implementation Roadmap:** [`docs/ROADMAP.md`](docs/ROADMAP.md)
+* **Agent & Contributor Contract:** [`AGENTS.md`](AGENTS.md)
+
 ```
 ===========================================================================
                       rx — Software Layer & File Map
 ===========================================================================
 
- [Layer 3: PVT, EKF, Networking & UI — rxsh (C++17, 5 Hz PVT / 50 Hz UI)]
-   src/rxsh.cpp                  Top-level executive & 1PPS/clock steering
+ [Layer 4: Thin Clients & Analysis Tools — rxsh (C++17) & Python]
+   src/rxsh.cpp                  Stateless UDP/mDNS TUI & C2 client
+   ├── NcursesDisplay.hpp/.cpp   Pages 1–2 (Channels, PVT & Integrity)
+   ├── NcursesSkyMap.cpp         Page 3 (On-demand 0x17 Sky Map)
+   └── tools/l1if_proto.py       CRC-32Q parser, l1if_monitor.py, audit_soak.py
+                               ▲
+                               │ UDP 16368 (Nav), 16369 (1kHz), 16370 (Obs/UI)
+                               ▼ UDP 16367 (C2) | /tmp/l1if/nav_*.bin
+ [Layer 3: Headless Navigation, PVT & Networking — l1ifnavd (C++17, 5 Hz)]
+   src/l1ifnavd.cpp              Headless systemd daemon (--no-debug-log)
+   ├── NavEngine.hpp/.cpp        50 Hz executive, C2 dispatch & 1 Hz status
+   ├── NavPvtLoop.cpp            5 Hz PVT, 1PPS/RTC/SiT5155 steer & 0x12/0x14
    ├── PvtSolver.hpp/.cpp        WLS + 4-sigma RAIM FDE + EKF orchestrator
-   │    ├── ObsPreprocessor.hpp  Coarse median, WAAS 1-ms snap, DO-229E wts
-   │    ├── EphemerisMath.hpp/.cpp Keplerian orbits, Klobuchar, Saastamoinen
-   │    ├── VelocitySolver.hpp   3D Doppler WLS & ENU velocity
-   │    └── NavEkf.hpp           8-state EKF (pos, vel, clk bias/drift)
-   ├── NetworkInterface.hpp/.cpp UDP 16368 (JSON), 16369 (Raw), 16367 (C2)
-   └── NcursesDisplay.hpp        3-page TUI (Channels / PVT / Sky Map)
+   │    ├── ObsPreprocessor      Coarse median, WAAS 1-ms snap, DO-229E wts
+   │    ├── EphemerisMath        Keplerian orbits, Klobuchar, Saastamoinen
+   │    ├── VelocitySolver       3D Doppler WLS & ENU velocity
+   │    └── NavEkf               8-state EKF (pos, vel, clk bias/drift)
+   ├── NetworkInterface / NtripClient   UDP broadcasters, C2 & RTCMv3 ingest
+   └── BinaryLogger.hpp/.cpp     Buffered CRC-32Q .bin session recorder
                                ▲
                                │ Observations & Decoded Ephemeris
- [Layer 2: Acquisition, Channels & Persistence — rxsh (C++17)]
-   ├── SearchManager.hpp/.cpp    Open-sky (41-bin) & Almanac (1-bin) scans
+ [Layer 2: Acquisition, Channels & Persistence — l1ifnavd (C++17)]
+   ├── SearchManager / SearchScanner / SearchEviction / SearchHandoff
    │    └── AcqEng.h/.cpp        16K Hardware FFT parallel code-phase search
-   ├── ChannelManager.hpp/.cpp   Bit/symbol sync, 100s Hatch filter, evictions
-   │    ├── NavDecoder.h/.cpp    IS-GPS-200 Subframes 1–5 + DO-229E verify
-   │    └── WaasDecoder.hpp      500-sps Viterbi, CRC-24Q, MT 9 GEO ephemeris
+   ├── ChannelManager / ChannelSync / ChannelUi / ChannelObs
+   │    ├── NavDecoder / NavAlmanac   IS-GPS-200 SF 1–5 + DO-229E verify
+   │    └── WaasDecoder.hpp/.cpp 500-sps Viterbi, CRC-24Q, MT 9 + 0x16 frames
    ├── ConstellationManager.hpp  Thread-safe GPS/WAAS ephemeris & almanac DB
    └── StartupManager / EepromStorage / NvramStorage (COLD..HOT boot)
                                ▲
                                │ /dev/shm/l1if_telemetry (Lockless SPSC)
- [Layer 1: Hard-RT 1 kHz Tracking Daemon — l1iftrkd (Pure C, SCHED_FIFO)]
+ [Layer 1: Hard-RT 1 kHz Tracking Daemon — l1iftrkd (Pure C11, SCHED_FIFO)]
    ├── src/l1iftrkd.c            1 ms /dev/spc read loop & zombie watchdog
    └── inc/trkchan.h / .c        FLL/Costas PLL/DLL, C/N0, authoritative PLI
                                ▲
                                │ Pure-C Hardware & IPC Contract
- [Layer 0: Shared Pure-C HAL & Core Library (linked by l1iftrkd & rxsh)]
-   ├── inc/l1if_hal.h / .c       Single owner of /dev/spc, UIO FFT/Snap, I2C
+ [Layer 0: Shared Pure-C HAL & Protocol Library (libl1if_hal.a)]
+   ├── inc/l1if_hal.h            Unified HAL API (l1if_hal_spc/i2c/fft/net.c)
+   ├── inc/l1if_proto.h          Packed wire/disk structs & CRC-32Q (0x10..0x23)
    ├── inc/tracking_ipc.h        OS-agnostic C11/C++17 SPSC telemetry/cmd SHM
    ├── inc/spc.h                 Kernel UAPI structs, IOCTLs & APB offsets
    ├── inc/g2init.h / .c         GPS (1–32) & WAAS (120–158) Gold code seeds
