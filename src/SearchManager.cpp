@@ -129,6 +129,8 @@ void SearchManager::update_paradigm(bool has_almanac_or_fix,
         if (elapsed >= interval && tracked_cnt < 8) {
             trigger_open_sky_scan(ui_log_cb, debug_log_cb);
         }
+    } else if (!has_almanac_or_fix && tracked_cnt < 6 && elapsed >= 20) {
+        trigger_open_sky_scan(ui_log_cb, debug_log_cb);
     }
 }
 

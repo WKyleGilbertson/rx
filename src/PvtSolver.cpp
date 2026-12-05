@@ -193,8 +193,8 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double pos_jump = std::sqrt((xu - g_ekf.x[0])*(xu - g_ekf.x[0]) +
                                     (yu - g_ekf.x[1])*(yu - g_ekf.x[1]) +
                                     (zu - g_ekf.x[2])*(zu - g_ekf.x[2]));
-        // 4-SV fixes have zero FDE redundancy; reject weak geometry or >12m excursions
-        if (N == 4 && (sol.pdop > 6.0 || max_norm_res > 0.45 || pos_jump > 12.0)) {
+        // 4-SV fixes have zero FDE redundancy; reject weak geometry (>8.0, >1.5 hysteresis above 6.5 seed) or >12m excursions
+        if (N == 4 && (sol.pdop > 8.0 || max_norm_res > 0.45 || pos_jump > 12.0)) {
             step_ok = false;
         } else if (pos_jump > 150.0) {
             if (well_constrained_wls) g_ekf.reset();
