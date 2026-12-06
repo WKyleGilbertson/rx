@@ -56,6 +56,7 @@ NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
                $(BUILD_DIR)/NavDecoder.o \
                $(BUILD_DIR)/NavAlmanac.o \
                $(BUILD_DIR)/WaasDecoder.o \
+               $(BUILD_DIR)/WaasCorrections.o \
                $(BUILD_DIR)/SearchManager.o \
                $(BUILD_DIR)/SearchScanner.o \
                $(BUILD_DIR)/SearchEviction.o \
@@ -193,9 +194,9 @@ $(HOST_TEST_DIR)/test_l1if_proto: tests/test_l1if_proto.cpp inc/l1if_proto.h inc
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_l1if_proto.cpp -o $@
 
-$(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp inc/WaasDecoder.hpp inc/Ephemeris.h
+$(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp -lm -o $@
+	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d

@@ -1,4 +1,5 @@
 #include "ObsPreprocessor.hpp"
+#include "WaasCorrections.hpp"
 #include <atomic>
 #include "l1ifutil.h"
 #include <algorithm>
@@ -192,13 +193,20 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         }
 
         if (std::fabs(rx_diff) < sat_gate) {
+            double sx = c_svx[i], sy = c_svy[i], sz = c_svz[i];
+            double waas_pr_m = 0.0, waas_udre_var = 0.0;
+            if (g_waas_mode.load() == WaasMode::BETA1 && !coarse_obs[i].is_sbas) {
+                WaasCorrections::instance().apply_gps_correction(
+                    coarse_obs[i].prn, -1, prep.t_rx_nom,
+                    sx, sy, sz, waas_pr_m, waas_udre_var);
+            }
             prep.clean_obs.push_back(coarse_obs[i]);
-            prep.sv_x.push_back(c_svx[i]);
-            prep.sv_y.push_back(c_svy[i]);
-            prep.sv_z.push_back(c_svz[i]);
-            double atmos_m = PvtSolver::compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i],
+            prep.sv_x.push_back(sx);
+            prep.sv_y.push_back(sy);
+            prep.sv_z.push_back(sz);
+            double atmos_m = PvtSolver::compute_atmos_delay_m(sx, sy, sz,
                                                               prep.xu, prep.yu, prep.zu, coarse_obs[i].tx_time_sec);
-            prep.pr_m.push_back(((prep.t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * PvtSolver::C_MPS - atmos_m);
+            prep.pr_m.push_back(((prep.t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * PvtSolver::C_MPS - atmos_m + waas_pr_m);
         } else {
             char dbuf[48];
             std::snprintf(dbuf, sizeof(dbuf), "%s%u(%+.2fms)",
