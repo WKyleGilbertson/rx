@@ -122,8 +122,8 @@ int main(int argc, char* argv[]) {
              (c2_resolved ? " (resolved)" : " (listening on UDP 16368/16370)"));
 
     int c2_tcp_fd = -1;
-    std::string c2_tcp_rx;
-    bool version_requested = false;
+    std::vector<uint8_t> c2_tcp_rx;
+    bool tcp_streaming = false;
 
     auto ensure_c2_tcp = [&]() -> bool {
         if (c2_tcp_fd >= 0) return true;
@@ -144,6 +144,9 @@ int main(int argc, char* argv[]) {
         if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
         c2_tcp_fd = fd;
         c2_tcp_rx.clear();
+        const char* init_cmds = "STREAM ON\nVERSION\n";
+        send(c2_tcp_fd, init_cmds, std::strlen(init_cmds), MSG_NOSIGNAL);
+        tcp_streaming = true;
         return true;
     };
 
@@ -157,6 +160,7 @@ int main(int argc, char* argv[]) {
             }
             close(c2_tcp_fd);
             c2_tcp_fd = -1;
+            tcp_streaming = false;
         }
         if (!c2_resolved) {
             c2_resolved = resolve_ipv4_host(target_host, L1IF_PORT_C2_CMD, c2_addr);
@@ -172,26 +176,7 @@ int main(int argc, char* argv[]) {
         }
     };
 
-    auto poll_c2_tcp = [&]() {
-        if (c2_tcp_fd < 0) return;
-        char rbuf[512];
-        ssize_t n = 0;
-        while ((n = recv(c2_tcp_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT)) > 0) {
-            c2_tcp_rx.append(rbuf, (size_t)n);
-        }
-        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
-            close(c2_tcp_fd);
-            c2_tcp_fd = -1;
-            return;
-        }
-        size_t nl = std::string::npos;
-        while ((nl = c2_tcp_rx.find('\n')) != std::string::npos) {
-            std::string reply = c2_tcp_rx.substr(0, nl);
-            c2_tcp_rx.erase(0, nl + 1U);
-            if (!reply.empty() && reply.back() == '\r') reply.pop_back();
-            if (!reply.empty()) push_log("[C2 <-] " + reply);
-        }
-    };
+    // Placeholder: poll_c2_tcp defined after handle_frame
 
     // Revision-keyed .bin recorder (writes verbatim RFE_Header_t + Payload + CRC-32Q)
     FILE* rec_fp = nullptr;
@@ -270,34 +255,8 @@ int main(int argc, char* argv[]) {
     l1if_sky_map_t sky_map{};
     uint32_t sky_req_ticks = 0;
 
-    auto poll_socket = [&](int fd) {
-        uint8_t buf[1500];
-        sockaddr_in src{};
-        socklen_t slen = sizeof(src);
-        ssize_t n = 0;
-        while ((n = recvfrom(fd, buf, sizeof(buf), 0,
-                             reinterpret_cast<sockaddr*>(&src), &slen)) > 0) {
-            slen = sizeof(src);
-            if ((size_t)n < sizeof(RFE_Header_t)) continue;
-
-            RFE_Header_t hdr{};
-            std::memcpy(&hdr, buf, sizeof(RFE_Header_t));
-            const uint8_t* payload = buf + sizeof(RFE_Header_t);
-            const size_t rem = (size_t)n - sizeof(RFE_Header_t);
-            if (rem < hdr.payload_len) continue;
-            record_packet(buf, sizeof(RFE_Header_t) + hdr.payload_len);
-
-            if (!explicit_host && src.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
-                char ip_buf[INET_ADDRSTRLEN]{};
-                if (inet_ntop(AF_INET, &src.sin_addr, ip_buf, sizeof(ip_buf))) {
-                    target_host = ip_buf;
-                    c2_addr = src;
-                    c2_addr.sin_port = htons(L1IF_PORT_C2_CMD);
-                    c2_resolved = true;
-                    explicit_host = true;
-                    push_log("[+] Auto-discovered l1ifnavd at " + target_host);
-                }
-            }
+    auto handle_frame = [&](const uint8_t* frame_buf, const RFE_Header_t& hdr, const uint8_t* payload) {
+            record_packet(frame_buf, sizeof(RFE_Header_t) + hdr.payload_len);
 
             if (hdr.pkt_type == PKT_TYPE_NAV_PVT_BIN &&
                 hdr.payload_len == sizeof(l1if_nav_pvt_bin_t))
@@ -419,6 +378,69 @@ int main(int argc, char* argv[]) {
                     got_telemetry = true;
                 }
             }
+    };
+
+    auto poll_socket = [&](int fd) {
+        uint8_t buf[1500];
+        sockaddr_in src{};
+        socklen_t slen = sizeof(src);
+        ssize_t n = 0;
+        while ((n = recvfrom(fd, buf, sizeof(buf), 0,
+                             reinterpret_cast<sockaddr*>(&src), &slen)) > 0) {
+            slen = sizeof(src);
+            if ((size_t)n < sizeof(RFE_Header_t)) continue;
+            RFE_Header_t hdr{};
+            std::memcpy(&hdr, buf, sizeof(RFE_Header_t));
+            const size_t rem = (size_t)n - sizeof(RFE_Header_t);
+            if (rem < hdr.payload_len) continue;
+            if (!explicit_host && src.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+                char ip_buf[INET_ADDRSTRLEN]{};
+                if (inet_ntop(AF_INET, &src.sin_addr, ip_buf, sizeof(ip_buf))) {
+                    target_host = ip_buf;
+                    c2_addr = src;
+                    c2_addr.sin_port = htons(L1IF_PORT_C2_CMD);
+                    c2_resolved = true;
+                    explicit_host = true;
+                    push_log("[+] Auto-discovered l1ifnavd at " + target_host);
+                }
+            }
+            if (!tcp_streaming) {
+                handle_frame(buf, hdr, buf + sizeof(RFE_Header_t));
+            }
+        }
+    };
+
+    auto poll_c2_tcp = [&]() {
+        if (c2_tcp_fd < 0) return;
+        uint8_t rbuf[4096];
+        ssize_t n = 0;
+        while ((n = recv(c2_tcp_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT)) > 0) {
+            c2_tcp_rx.insert(c2_tcp_rx.end(), rbuf, rbuf + n);
+        }
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            close(c2_tcp_fd);
+            c2_tcp_fd = -1;
+            tcp_streaming = false;
+            return;
+        }
+        while (c2_tcp_rx.size() >= sizeof(RFE_Header_t) + 4U) {
+            RFE_Header_t hdr{};
+            std::memcpy(&hdr, c2_tcp_rx.data(), sizeof(RFE_Header_t));
+            if (hdr.pkt_type < 0x10U || hdr.pkt_type > 0x25U || hdr.payload_len > 1400U) {
+                c2_tcp_rx.erase(c2_tcp_rx.begin());
+                continue;
+            }
+            const size_t total_len = sizeof(RFE_Header_t) + hdr.payload_len + 4U;
+            if (c2_tcp_rx.size() < total_len) break;
+            uint32_t rx_crc = 0;
+            std::memcpy(&rx_crc, c2_tcp_rx.data() + sizeof(RFE_Header_t) + hdr.payload_len, 4U);
+            uint32_t calc_crc = l1if_crc32q(c2_tcp_rx.data(), sizeof(RFE_Header_t) + hdr.payload_len);
+            if (rx_crc != calc_crc) {
+                c2_tcp_rx.erase(c2_tcp_rx.begin());
+                continue;
+            }
+            handle_frame(c2_tcp_rx.data(), hdr, c2_tcp_rx.data() + sizeof(RFE_Header_t));
+            c2_tcp_rx.erase(c2_tcp_rx.begin(), c2_tcp_rx.begin() + (ptrdiff_t)total_len);
         }
     };
 
@@ -427,11 +449,8 @@ int main(int argc, char* argv[]) {
         poll_socket(ni_fd);
         poll_socket(mi_fd);
         poll_c2_tcp();
-        if (!version_requested && c2_resolved) {
-            if (ensure_c2_tcp()) {
-                version_requested = true;
-                send_c2("VERSION");
-            }
+        if (c2_tcp_fd < 0 && c2_resolved && (idle_ticks % 50U == 0U)) {
+            ensure_c2_tcp();
         }
 
         if (pvt.valid && last_pvt_rx_time.time_since_epoch().count() > 0) {

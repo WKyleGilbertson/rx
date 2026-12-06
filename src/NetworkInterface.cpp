@@ -52,7 +52,18 @@ void NetworkInterface::broadcast_framed_packet(uint16_t port, uint8_t pkt_type,
 
     std::memcpy(buf, &hdr, sizeof(RFE_Header_t));
     std::memcpy(buf + sizeof(RFE_Header_t), payload, payload_len);
-    hal_net_udp_broadcast(udp_fd_, port, buf, sizeof(RFE_Header_t) + payload_len);
+    const size_t frame_len = sizeof(RFE_Header_t) + payload_len;
+    hal_net_udp_broadcast(udp_fd_, port, buf, frame_len);
+
+    if (pkt_type != PKT_TYPE_TRK_SNAP && !c2_clients_.empty() && frame_len + 4U <= sizeof(buf)) {
+        uint32_t crc = l1if_crc32q(buf, frame_len);
+        std::memcpy(buf + frame_len, &crc, sizeof(crc));
+        for (const auto& c : c2_clients_) {
+            if (c.streaming && c.fd >= 0) {
+                hal_net_tcp_send(c.fd, buf, frame_len + 4U);
+            }
+        }
+    }
 }
 
 void NetworkInterface::broadcast_pvt(const PvtSolution& pvt, int latest_gps_week) {
@@ -130,7 +141,7 @@ int NetworkInterface::poll_c2_commands(int spc_fd,
                 hal_net_close(c2_clients_.front().fd);
                 c2_clients_.erase(c2_clients_.begin());
             }
-            c2_clients_.push_back(C2TcpClient{cfd, {}});
+            c2_clients_.push_back(C2TcpClient{cfd, false, {}});
         }
 
         for (auto it = c2_clients_.begin(); it != c2_clients_.end(); ) {
@@ -156,9 +167,43 @@ int NetworkInterface::poll_c2_commands(int spc_fd,
                     line.pop_back();
                 }
                 if (line.empty()) continue;
+                if (line == "STREAM ON") {
+                    it->streaming = true;
+                    processed++;
+                    continue;
+                }
+                if (line == "STREAM OFF") {
+                    it->streaming = false;
+                    const char* ok = "OK STREAM OFF\n";
+                    hal_net_tcp_send(it->fd, ok, std::strlen(ok));
+                    processed++;
+                    continue;
+                }
                 std::string reply = ascii_cmd_cb ? ascii_cmd_cb(line) : std::string("ERR no handler");
-                reply.push_back('\n');
-                hal_net_tcp_send(it->fd, reply.data(), reply.size());
+                if (it->streaming) {
+                    l1if_debug_msg_t dbg{};
+                    dbg.level = L1IF_DBG_LEVEL_EVENT;
+                    size_t n = std::min(reply.size(), (size_t)(L1IF_DBG_MAX_TEXT - 1U));
+                    std::memcpy(dbg.text, reply.data(), n);
+                    dbg.text[n] = '\0';
+                    dbg.text_len = (uint16_t)n;
+                    uint8_t fbuf[sizeof(RFE_Header_t) + sizeof(l1if_debug_msg_t) + 4U];
+                    RFE_Header_t hdr{};
+                    hdr.pkt_type    = PKT_TYPE_DEBUG_MSG;
+                    hdr.fs_rate     = (uint32_t)L1IF_SCLK_HZ;
+                    hdr.unix_time   = (uint32_t)std::time(nullptr);
+                    hdr.seq_num     = mi_seq_num_++;
+                    std::memcpy(hdr.dev_tag, dev_tag_, 16);
+                    hdr.payload_len = (uint16_t)sizeof(dbg);
+                    std::memcpy(fbuf, &hdr, sizeof(hdr));
+                    std::memcpy(fbuf + sizeof(hdr), &dbg, sizeof(dbg));
+                    uint32_t crc = l1if_crc32q(fbuf, sizeof(hdr) + sizeof(dbg));
+                    std::memcpy(fbuf + sizeof(hdr) + sizeof(dbg), &crc, sizeof(crc));
+                    hal_net_tcp_send(it->fd, fbuf, sizeof(fbuf));
+                } else {
+                    reply.push_back('\n');
+                    hal_net_tcp_send(it->fd, reply.data(), reply.size());
+                }
                 processed++;
             }
 

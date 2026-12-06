@@ -66,6 +66,7 @@ private:
 
     struct C2TcpClient {
         int fd = -1;
+        bool streaming = false;
         std::string rx_buf;
     };
 
