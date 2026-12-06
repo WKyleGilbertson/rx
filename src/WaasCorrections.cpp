@@ -39,9 +39,13 @@ void WaasCorrections::record_epoch_applied(int n_applied) {
 
 std::string WaasCorrections::status_summary() const {
     std::lock_guard<std::mutex> lk(mtx_);
+    size_t max_ltc = 0;
+    for (const auto& kv : geos_) {
+        if (kv.second.ltc.size() > max_ltc) max_ltc = kv.second.ltc.size();
+    }
     char buf[128];
-    std::snprintf(buf, sizeof(buf), "geos=%zu mt1=%u fast=%u ltc=%u applied=%d",
-                  geos_.size(), mt1_cnt_, fast_cnt_, ltc_cnt_, last_applied_);
+    std::snprintf(buf, sizeof(buf), "geos=%zu mt1=%u fast=%u ltc=%u ltc_svs=%zu applied=%d",
+                  geos_.size(), mt1_cnt_, fast_cnt_, ltc_cnt_, max_ltc, last_applied_);
     return std::string(buf);
 }
 
@@ -93,6 +97,8 @@ void WaasCorrections::parse_ltc_half(GeoState& geo, const uint8_t* bits, uint8_t
     if (!geo.has_mask) return;
     uint32_t vel_code = get_bits(bits, inv, start_bit, 1);
     if (vel_code == 0U) {
+        uint32_t iodp = get_bits(bits, inv, start_bit + 103, 2);
+        if (iodp != geo.iodp) return;
         for (int k = 0; k < 2; ++k) {
             int b = start_bit + 1 + k * 51;
             uint32_t slot = get_bits(bits, inv, b, 6);
@@ -113,7 +119,7 @@ void WaasCorrections::parse_ltc_half(GeoState& geo, const uint8_t* bits, uint8_t
     } else {
         int b = start_bit + 1;
         uint32_t slot = get_bits(bits, inv, b, 6);
-        uint32_t iodp = get_bits(bits, inv, b + 102, 2);
+        uint32_t iodp = get_bits(bits, inv, b + 103, 2);
         if (slot == 0U || slot > 51U || iodp != geo.iodp) return;
         uint8_t prn = geo.slot_to_prn[slot];
         if (prn < 1U || prn > 32U) return;
