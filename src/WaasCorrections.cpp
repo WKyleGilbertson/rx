@@ -1,6 +1,7 @@
 #include "WaasCorrections.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace {
 constexpr double C_MPS = 299792458.0;
@@ -19,7 +20,29 @@ WaasCorrections& WaasCorrections::instance() {
 
 void WaasCorrections::reset() {
     std::lock_guard<std::mutex> lk(mtx_);
+    ref_tow_sec_ = 0.0;
+    mt1_cnt_ = fast_cnt_ = ltc_cnt_ = 0;
+    last_applied_ = 0;
     geos_.clear();
+}
+
+void WaasCorrections::set_reference_tow(double gps_tow_sec) {
+    if (gps_tow_sec <= 0.0) return;
+    std::lock_guard<std::mutex> lk(mtx_);
+    ref_tow_sec_ = gps_tow_sec;
+}
+
+void WaasCorrections::record_epoch_applied(int n_applied) {
+    std::lock_guard<std::mutex> lk(mtx_);
+    last_applied_ = n_applied;
+}
+
+std::string WaasCorrections::status_summary() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "geos=%zu mt1=%u fast=%u ltc=%u applied=%d",
+                  geos_.size(), mt1_cnt_, fast_cnt_, ltc_cnt_, last_applied_);
+    return std::string(buf);
 }
 
 uint32_t WaasCorrections::get_bits(const uint8_t* bits, uint8_t inv, int start, int len) {
@@ -116,6 +139,9 @@ void WaasCorrections::ingest_message(int geo_prn, uint8_t msg_type,
                                      const uint8_t* bits250, uint8_t inv,
                                      double rx_tow_sec) {
     std::lock_guard<std::mutex> lk(mtx_);
+    if (rx_tow_sec <= 0.0 && ref_tow_sec_ > 0.0) {
+        rx_tow_sec = std::round(ref_tow_sec_);
+    }
     GeoState& geo = geos_[geo_prn];
 
     if (msg_type == 0U) {
@@ -140,6 +166,7 @@ void WaasCorrections::ingest_message(int geo_prn, uint8_t msg_type,
         }
         geo.iodp = new_iodp;
         geo.has_mask = true;
+        mt1_cnt_++;
         return;
     }
     if (!geo.has_mask) return;
@@ -156,6 +183,7 @@ void WaasCorrections::ingest_message(int geo_prn, uint8_t msg_type,
             uint8_t udrei = (uint8_t)get_bits(bits250, inv, 174 + k * 4, 4);
             update_fast_slot(geo, slot, prc_m, udrei, iodf, rx_tow_sec);
         }
+        fast_cnt_++;
     } else if (msg_type == 7U) {
         uint8_t iodp = (uint8_t)get_bits(bits250, inv, 18, 2);
         if (iodp != geo.iodp) return;
@@ -177,9 +205,12 @@ void WaasCorrections::ingest_message(int geo_prn, uint8_t msg_type,
             }
         }
         parse_ltc_half(geo, bits250, inv, 120, rx_tow_sec);
+        fast_cnt_++;
+        ltc_cnt_++;
     } else if (msg_type == 25U) {
         parse_ltc_half(geo, bits250, inv, 14, rx_tow_sec);
         parse_ltc_half(geo, bits250, inv, 120, rx_tow_sec);
+        ltc_cnt_++;
     }
 }
 
@@ -217,25 +248,24 @@ bool WaasCorrections::apply_gps_correction(uint8_t prn, int iode, double rx_tow_
         double dx = 0.0, dy = 0.0, dz = 0.0;
 
         auto it = geo.ltc.find(prn);
-        if (it != geo.ltc.end() && it->second.valid) {
-            const WaasLongTermCorr& ltc = it->second;
-            double ltc_age = wrap_week(rx_tow_sec - ltc.t_rec);
-            bool iode_ok = (iode < 0) || (ltc.iode == (uint8_t)iode);
-            if (iode_ok && ltc_age >= -2.0 && ltc_age <= 240.0) {
-                double dt_lt = 0.0;
-                if (ltc.vel_code == 1U) {
-                    double tod = std::fmod(rx_tow_sec, 86400.0);
-                    if (tod < 0.0) tod += 86400.0;
-                    dt_lt = tod - ltc.t0_tod;
-                    if (dt_lt >  43200.0) dt_lt -= 86400.0;
-                    if (dt_lt < -43200.0) dt_lt += 86400.0;
-                }
-                dx = ltc.dx_m + ltc.dvx_mps * dt_lt;
-                dy = ltc.dy_m + ltc.dvy_mps * dt_lt;
-                dz = ltc.dz_m + ltc.dvz_mps * dt_lt;
-                pr_c += (ltc.daf0_s + ltc.daf1_sps * dt_lt) * C_MPS;
-            }
+        if (it == geo.ltc.end() || !it->second.valid) continue;
+        const WaasLongTermCorr& ltc = it->second;
+        double ltc_age = wrap_week(rx_tow_sec - ltc.t_rec);
+        bool iode_ok = (iode < 0) || (ltc.iode == (uint8_t)iode);
+        if (!iode_ok || ltc_age < -2.0 || ltc_age > 240.0) continue;
+
+        double dt_lt = 0.0;
+        if (ltc.vel_code == 1U) {
+            double tod = std::fmod(rx_tow_sec, 86400.0);
+            if (tod < 0.0) tod += 86400.0;
+            dt_lt = tod - ltc.t0_tod;
+            if (dt_lt >  43200.0) dt_lt -= 86400.0;
+            if (dt_lt < -43200.0) dt_lt += 86400.0;
         }
+        dx = ltc.dx_m + ltc.dvx_mps * dt_lt;
+        dy = ltc.dy_m + ltc.dvy_mps * dt_lt;
+        dz = ltc.dz_m + ltc.dvz_mps * dt_lt;
+        pr_c += (ltc.daf0_s + ltc.daf1_sps * dt_lt) * C_MPS;
 
         best_var = var;
         best_pr  = pr_c;

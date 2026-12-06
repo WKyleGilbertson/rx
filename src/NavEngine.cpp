@@ -4,6 +4,7 @@
 #include "version.h"
 #include "NavEngine.hpp"
 #include "ObsPreprocessor.hpp"
+#include "WaasCorrections.hpp"
 #include "NvramStorage.h"
 #include "EepromStorage.hpp"
 #include "StartupManager.hpp"
@@ -215,7 +216,7 @@ bool NavEngine::step() {
             } else if (cmd == "WAAS" || cmd == "WAAS STATUS") {
                 WaasMode wm = search_mgr_.get_waas_mode();
                 const char* s = (wm == WaasMode::OFF) ? "OFF" : (wm == WaasMode::BETA0 ? "BETA0" : "BETA1");
-                return std::string("OK WAAS ") + s;
+                return std::string("OK WAAS ") + s + " | " + WaasCorrections::instance().status_summary();
             } else if (cmd == "WAAS OFF") {
                 search_mgr_.set_waas_mode(WaasMode::OFF);
                 ObsPreprocessor::set_waas_mode(WaasMode::OFF);

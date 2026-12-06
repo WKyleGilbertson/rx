@@ -1,4 +1,5 @@
 #include "ChannelManager.hpp"
+#include "WaasCorrections.hpp"
 #include "l1ifutil.h"
 
 namespace {
@@ -41,6 +42,7 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
     if (!ref_candidates.empty()) {
         std::sort(ref_candidates.begin(), ref_candidates.end());
         ref_gps_tow = ref_candidates[ref_candidates.size() / 2];
+        if (ref_gps_tow > 0.0) WaasCorrections::instance().set_reference_tow(ref_gps_tow);
     }
 
     for (int c = 0; c < NUM_CHANNELS; c++) {

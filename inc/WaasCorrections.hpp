@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 struct WaasFastCorr {
@@ -35,6 +36,9 @@ public:
     static WaasCorrections& instance();
 
     void reset();
+    void set_reference_tow(double gps_tow_sec);
+    void record_epoch_applied(int n_applied);
+    std::string status_summary() const;
 
     void ingest_message(int geo_prn, uint8_t msg_type,
                         const uint8_t* bits250, uint8_t inv,
@@ -64,5 +68,10 @@ private:
                                  uint8_t udrei, uint8_t iodf, double rx_tow_sec);
 
     mutable std::mutex mtx_;
+    double ref_tow_sec_ = 0.0;
+    uint32_t mt1_cnt_ = 0;
+    uint32_t fast_cnt_ = 0;
+    uint32_t ltc_cnt_ = 0;
+    int last_applied_ = 0;
     std::unordered_map<int, GeoState> geos_;
 };

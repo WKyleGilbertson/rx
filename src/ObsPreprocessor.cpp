@@ -193,20 +193,13 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         }
 
         if (std::fabs(rx_diff) < sat_gate) {
-            double sx = c_svx[i], sy = c_svy[i], sz = c_svz[i];
-            double waas_pr_m = 0.0, waas_udre_var = 0.0;
-            if (g_waas_mode.load() == WaasMode::BETA1 && !coarse_obs[i].is_sbas) {
-                WaasCorrections::instance().apply_gps_correction(
-                    coarse_obs[i].prn, -1, prep.t_rx_nom,
-                    sx, sy, sz, waas_pr_m, waas_udre_var);
-            }
             prep.clean_obs.push_back(coarse_obs[i]);
-            prep.sv_x.push_back(sx);
-            prep.sv_y.push_back(sy);
-            prep.sv_z.push_back(sz);
-            double atmos_m = PvtSolver::compute_atmos_delay_m(sx, sy, sz,
+            prep.sv_x.push_back(c_svx[i]);
+            prep.sv_y.push_back(c_svy[i]);
+            prep.sv_z.push_back(c_svz[i]);
+            double atmos_m = PvtSolver::compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i],
                                                               prep.xu, prep.yu, prep.zu, coarse_obs[i].tx_time_sec);
-            prep.pr_m.push_back(((prep.t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * PvtSolver::C_MPS - atmos_m + waas_pr_m);
+            prep.pr_m.push_back(((prep.t_rx_nom - coarse_obs[i].tx_time_sec) + c_clk[i]) * PvtSolver::C_MPS - atmos_m);
         } else {
             char dbuf[48];
             std::snprintf(dbuf, sizeof(dbuf), "%s%u(%+.2fms)",
@@ -308,6 +301,35 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
     prep.clean_gps_sats = (int)N - prep.num_waas;
     if (N < 4 || prep.clean_gps_sats < 4) return prep;
 
+    // DO-229E BETA1: apply matched fast+long-term corrections all-or-none across clean GPS SVs
+    std::vector<double> udre_var(N, -1.0);
+    int applied_gps = 0;
+    if (wmode == WaasMode::BETA1 && prep.clean_gps_sats >= 4) {
+        std::vector<double> tx_x = prep.sv_x, tx_y = prep.sv_y, tx_z = prep.sv_z;
+        std::vector<double> tx_pr(N, 0.0), tx_var(N, -1.0);
+        int matched = 0;
+        for (size_t i = 0; i < N; ++i) {
+            if (prep.clean_obs[i].is_sbas) continue;
+            if (WaasCorrections::instance().apply_gps_correction(
+                    prep.clean_obs[i].prn, -1, prep.t_rx_nom,
+                    tx_x[i], tx_y[i], tx_z[i], tx_pr[i], tx_var[i])) {
+                matched++;
+            }
+        }
+        if (matched == prep.clean_gps_sats) {
+            for (size_t i = 0; i < N; ++i) {
+                if (prep.clean_obs[i].is_sbas) continue;
+                prep.sv_x[i] = tx_x[i];
+                prep.sv_y[i] = tx_y[i];
+                prep.sv_z[i] = tx_z[i];
+                prep.pr_m[i] += tx_pr[i];
+                udre_var[i] = tx_var[i];
+            }
+            applied_gps = matched;
+        }
+    }
+    WaasCorrections::instance().record_epoch_applied(applied_gps);
+
     // DO-229E §2.1.2.2.2.2 & Appendix J: Total Measurement Variance (w_i = 1 / sigma_i^2)
     prep.w_sat.assign(N, 1.0);
     prep.sigma_sat.assign(N, 3.0);
@@ -343,7 +365,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         double f_pp_sq     = 1.0 / std::max(0.1, 1.0 - sin_z_prime * sin_z_prime);
         double var_uire    = 2.25 * f_pp_sq;
 
-        double var_flt = prep.clean_obs[i].is_sbas ? 12.0 : 4.0;
+        double var_flt = (udre_var[i] > 0.0) ? udre_var[i] : (prep.clean_obs[i].is_sbas ? 12.0 : 4.0);
 
         double var_total  = var_flt + var_uire + var_tropo + var_air;
         prep.sigma_sat[i] = std::sqrt(var_total);
