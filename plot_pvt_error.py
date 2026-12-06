@@ -105,14 +105,15 @@ def load_pvt_log(filename):
 def extract_bin_revision(path):
     if proto is None:
         return None
-    for pkt_type, _hdr, payload in proto.iter_bin_file(path):
-        if pkt_type == proto.PKT_TYPE_DEBUG_MSG:
-            msg = proto.parse_debug_msg(payload)["text"]
+    for hdr, payload in proto.iter_bin_file(path):
+        if hdr.pkt_type == proto.PKT_TYPE_DEBUG_MSG:
+            msg = (proto.decode_payload(hdr.pkt_type, payload) or {}).get("text", "")
             if "Stack Revisions:" in msg:
                 return msg.split("Stack Revisions:", 1)[1].strip()
-        elif pkt_type == proto.PKT_TYPE_SENSOR_STATUS:
-            st = proto.parse_sensor_status(payload)
-            return f"NAVD:{st['sw_git_ci'][:8]}"
+        elif hdr.pkt_type == proto.PKT_TYPE_SENSOR_STATUS:
+            st = proto.decode_payload(hdr.pkt_type, payload) or {}
+            if st.get("sw_git_ci"):
+                return f"NAVD:{st['sw_git_ci'][:8]}"
     return None
 
 

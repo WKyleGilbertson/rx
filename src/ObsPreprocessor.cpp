@@ -1,4 +1,5 @@
 #include "ObsPreprocessor.hpp"
+#include <atomic>
 #include "l1ifutil.h"
 #include <algorithm>
 #include <cmath>
@@ -18,6 +19,11 @@ double sagnac_range_m(double sv_x, double sv_y, double sv_z,
                      (sv_z  - rx_z) * (sv_z  - rx_z));
 }
 } // namespace
+
+static std::atomic<WaasMode> g_waas_mode{WaasMode::BETA0};
+
+void ObsPreprocessor::set_waas_mode(WaasMode mode) { g_waas_mode.store(mode); }
+WaasMode ObsPreprocessor::get_waas_mode() { return g_waas_mode.load(); }
 
 PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
                                        const PvtSolution& last_fix,
@@ -265,12 +271,15 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         }
     }
 
-    // GPS-first GEO policy: exclude uncorrected WAAS GEO ranging when >= 5 healthy GPS SVs exist
+    // WAAS mode policy: OFF strips all SBAS; BETA0 uses GEOs only if < 5 GPS; BETA1 keeps GEOs
     int gps_clean_cnt = 0;
     for (const auto& co : prep.clean_obs) {
         if (!co.is_sbas) gps_clean_cnt++;
     }
-    if (gps_clean_cnt >= 5) {
+    WaasMode wmode = g_waas_mode.load();
+    bool strip_sbas = (wmode == WaasMode::OFF) ||
+                      (wmode == WaasMode::BETA0 && gps_clean_cnt >= 5);
+    if (strip_sbas) {
         for (int i = (int)prep.clean_obs.size() - 1; i >= 0; --i) {
             if (prep.clean_obs[i].is_sbas) {
                 prep.clean_obs.erase(prep.clean_obs.begin() + i);

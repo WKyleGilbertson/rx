@@ -32,8 +32,12 @@ struct PreparedEpoch {
     std::vector<double> sigma_sat;
 };
 
+#include "NavTypes.hpp"
+
 class ObsPreprocessor {
 public:
+    static void set_waas_mode(WaasMode mode);
+    static WaasMode get_waas_mode();
     static PreparedEpoch prepare(const std::vector<SatObservation>& obs,
                                  const PvtSolution& last_fix,
                                  NavEkf& ekf,

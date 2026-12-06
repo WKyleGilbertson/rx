@@ -27,6 +27,12 @@ enum class StartMode : uint8_t {
     HOT  = 4  // Valid NVRAM position/time + Almanac + unexpired Ephemeris
 };
 
+enum class WaasMode : uint8_t {
+    OFF   = 0, // 8 GPS / 0 WAAS; intrinsic GPS only
+    BETA0 = 1, // 7 GPS / 1 WAAS (CH 7); intrinsic GPS + opportunistic GEO ranging
+    BETA1 = 2  // 6 GPS / 2 WAAS (CH 6-7); DO-229E Class Beta-1
+};
+
 class SystemUtils {
 public:
         // Extracts clean Crockford Base32 product key string from getID

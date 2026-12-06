@@ -38,6 +38,9 @@ public:
                                  ipc_queue_t* cmd_queue,
                                  std::function<void(const std::string&)> ui_log_cb);
 
+    void set_waas_mode(WaasMode mode) { waas_mode_.store(mode); }
+    WaasMode get_waas_mode() const { return waas_mode_.load(); }
+
     void set_prn_cooldown(uint8_t prn);
     bool is_prn_masked(uint8_t prn) const;
     const std::set<uint8_t>& get_masked_prns() const { return masked_prns_; }
@@ -72,6 +75,7 @@ private:
     std::atomic<bool> scan_in_progress_{false};
     int search_ms_ = 3;
 
+    std::atomic<WaasMode> waas_mode_{WaasMode::BETA0};
     std::atomic<bool> handoff_in_progress_{false};
     std::chrono::steady_clock::time_point ch_assign_holdoff_[NUM_CHANNELS]{};
     std::mutex cooldown_mtx_;

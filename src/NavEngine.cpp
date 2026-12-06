@@ -3,6 +3,7 @@
 #include "ConstellationManager.hpp"
 #include "version.h"
 #include "NavEngine.hpp"
+#include "ObsPreprocessor.hpp"
 #include "NvramStorage.h"
 #include "EepromStorage.hpp"
 #include "StartupManager.hpp"
@@ -211,6 +212,25 @@ bool NavEngine::step() {
                 if (ui_log_cb_) ui_log_cb_("[C2] Text debug log DISABLED");
                 if (dbg_log_toggle_cb_) dbg_log_toggle_cb_(false);
                 return "OK DBGLOG OFF";
+            } else if (cmd == "WAAS" || cmd == "WAAS STATUS") {
+                WaasMode wm = search_mgr_.get_waas_mode();
+                const char* s = (wm == WaasMode::OFF) ? "OFF" : (wm == WaasMode::BETA0 ? "BETA0" : "BETA1");
+                return std::string("OK WAAS ") + s;
+            } else if (cmd == "WAAS OFF") {
+                search_mgr_.set_waas_mode(WaasMode::OFF);
+                ObsPreprocessor::set_waas_mode(WaasMode::OFF);
+                if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> OFF (8 GPS / 0 WAAS)");
+                return "OK WAAS OFF";
+            } else if (cmd == "WAAS BETA0") {
+                search_mgr_.set_waas_mode(WaasMode::BETA0);
+                ObsPreprocessor::set_waas_mode(WaasMode::BETA0);
+                if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> BETA0 (7 GPS / 1 WAAS)");
+                return "OK WAAS BETA0";
+            } else if (cmd == "WAAS BETA1") {
+                search_mgr_.set_waas_mode(WaasMode::BETA1);
+                ObsPreprocessor::set_waas_mode(WaasMode::BETA1);
+                if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> BETA1 (6 GPS / 2 WAAS)");
+                return "OK WAAS BETA1";
             } else if (cmd == "VERSION") {
                 auto fmt_rev = [](const char* s, size_t n) -> std::string {
                     if (!s || !*s) return "unknown";
