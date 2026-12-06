@@ -8,38 +8,46 @@
   2. **Build:** Run build/test commands only after the patch applies cleanly.
   3. **Commit:** Run git commit only after the build/tests pass.
 
-## 2. Layer Boundaries & Ownership
-- **Layer 0 — HAL & IPC (`inc/spc.h`, `inc/l1if_hal.h`, `src/l1if_hal.c`, `inc/tracking_ipc.h`, `inc/g2init.h/.c`, `inc/l1ifutil.h/.c`):**
+## 2. Host (`p2p`) vs. Target (`BeagleV`) Execution Boundaries
+- **Host (`kyle@p2p:~/bvf/rx`):** All code edits, unit tests (`make test`), RISC-V cross-compilation (`make -j4`), native host TUI (`make rxsh-host`), remote `.bin` recording (`rxsh --record logs`), and offline analysis (`audit_soak.py`, `plot_pvt_error.py`).
+- **Target (`beagle@BeagleV:~/lab/rx`):** Deploy-only (`git pull`, native build, `sudo make install-l1ifnavd`, `sudo systemctl restart l1ifnavd`).
+- **Agent Guardrail:** Never SSH to `BeagleV`, never restart `l1iftrkd.service`, and never modify `/dev/shm/l1if_telemetry` or `inc/tracking_ipc.h` unless explicitly instructed.
+
+## 3. Layer Boundaries & Ownership ("Where Things Live")
+- **Layer 0 — HAL & IPC (`inc/spc.h`, `inc/l1if_hal.h`, `src/l1if_hal_{spc,i2c,fft,net}.c`, `inc/tracking_ipc.h`, `inc/g2init.h/.c`, `inc/l1ifutil.h/.c`):**
   - **Pure C11 only.** `inc/tracking_ipc.h` must remain 100% OS-agnostic (no POSIX headers).
-  - `l1if_hal` is the single owner of `/dev/spc`, `/dev/uio0`, `/dev/uio_snap`, MAX31343 RTC/NVRAM, 24CS256 EEPROM, and low-level sockets.
+  - `libl1if_hal.a` is the single owner of `/dev/spc`, `/dev/uio0`, `/dev/uio_snap`, MAX31343 RTC/NVRAM, 24CS256 EEPROM, SiT5155 I2C DCTCXO discipline, and low-level UDP/TCP sockets.
 - **Layer 1 — Hard-RT 1 kHz Tracking (`src/l1iftrkd.c`, `inc/trkchan.h`, `src/trkchan.c`):**
-  - **Pure C11 only** (`SCHED_FIFO` prio 90, `systemd/l1iftrkd.service`).
-  - Zero dynamic heap allocation, zero blocking I/O in the 1 ms loop.
+  - **Pure C11 only, frozen during nav/UI work** (`SCHED_FIFO` prio 90, `systemd/l1iftrkd.service`).
+  - Zero dynamic heap allocation, zero blocking I/O in the 1 ms loop. Publishes `trkd_git_ci` to SHM.
   - `trkchan` is the single source of truth for `pli`, `tracked_ms`, and `assign_seq`.
-- **Layer 2 — Acquisition, Storage & Channel Management (`AcqEng`, `SearchManager`, `ChannelManager`, `NavDecoder`, `WaasDecoder`, `ConstellationManager`, `EepromStorage`, `NvramStorage`, `StartupManager`):**
-  - C++17 (migrating incrementally to C11 behind `make test` + `.bin` replay gates).
-- **Layer 3 — PVT, EKF, Networking & UI (`EphemerisMath`, `ObsPreprocessor`, `VelocitySolver`, `NavEkf`, `PvtSolver`, `NetworkInterface`, `NcursesDisplay`, `rxsh.cpp`):**
-  - Navigation core moves to headless `l1ifnavd`; `rxsh` becomes a thin UI client.
+- **Layers 2–3 — Headless Navigation Daemon (`l1ifnavd`, C++17, `systemd/l1ifnavd.service`):**
+  - Acquisition & channel management: `AcqEng`, `Search{Manager,Scanner,Eviction,Handoff}`, `Channel{Manager,Sync,Ui,Obs}`, `NavDecoder`, `NavAlmanac`, `WaasDecoder`, `ConstellationManager`, `EepromStorage`, `NvramStorage`, `StartupManager`.
+  - PVT, EKF, and telemetry: `EphemerisMath`, `ObsPreprocessor`, `VelocitySolver`, `NavEkf`, `PvtSolver`, `NavEngine`, `NavPvtLoop`, `NetworkInterface`, `NtripClient`, `BinaryLogger`.
+  - Streams UDP `16368` (Nav), `16369` (1 kHz Accum, off by default), `16370` (Obs/Maint) and serves TCP/UDP `16367` C2 (`OK`/`ERR` replies, `VERSION`, `BINLOG ON|OFF`, etc.). Local `.bin` logging is **OFF by default** (on-demand via `--bin-log` or `BINLOG ON`).
+- **Layer 4 — Thin Client & Offline Tooling (`src/rxsh.cpp`, `Ncurses{Display,SkyMap}`, `tools/l1if_proto.py`, `audit_soak.py`, `plot_pvt_error.py`):**
+  - `rxsh` is a stateless local/remote TUI + TCP `16367` C2 client + revision-keyed `.bin` recorder (`--record [dir]` or live `l` key, auto-rotating on `NAVD` GitCI change).
+  - `plot_pvt_error.py` and `audit_soak.py` consume `.bin` directly (with multi-file `.bin` stitching in `plot_pvt_error.py`).
 
-## 3. Code Structure & Size Rules
-- **300-Line Cap:** Keep every `.c`, `.cpp`, `.h`, and `.hpp` file at or under **300 lines**. Decompose oversized modules into focused translation units before adding new features.
-- **Strict Header/Implementation Split:** `.hpp` and `.h` files hold declarations, structs, and trivial inline accessors only; move all non-trivial method bodies into `.cpp` / `.c` files.
-- **No Duplicate Headers:** Unify `inc/version.h` and `inc/version.hpp` into a single C/C++ header.
+## 4. Code Structure & Wire-Compatibility Rules
+- **300-Line Cap:** Keep every `.c`, `.cpp`, `.h`, and `.hpp` file at or under **300 lines**. Decompose oversized modules before adding new features.
+- **Strict Header/Implementation Split:** `.hpp` and `.h` files hold declarations, structs, and trivial inline accessors only.
+- **Protocol Lockstep:** Any change to `inc/l1if_proto.h` must update `tests/test_l1if_proto.cpp`, `tools/l1if_proto.py`, and `docs/PROTOCOL.md` in the same commit.
 
-## 4. Hardware Invariants
+## 5. Hardware Invariants
 - TCXO / Sample Rate: `16,368,000.0` Hz (16 samples/chip, 16,368 samples/ms).
 - Real IF: `4.092 MHz` (`dphase = 0x40000000` on 32-bit Carrier NCO).
 - C/A Code Rate: `1.023 MHz` (`dphase = 0x10000000` on 32-bit Code NCO).
 - Fractional chip phase: `(timestamps & 0xFFFF) / 16.0f`.
 - Correlator pipeline latency: 2 ms (requires 3-epoch flush on channel assignment).
-- Runtime logs live on tmpfs at `/tmp/l1if`.
+- On-board runtime logs live on tmpfs at `/tmp/l1if`; host recordings live in `logs/`.
 
-## 5. Build & Verification Commands
+## 6. Build & Verification Gate
+- Native host unit tests (`x86_64`, zero `/dev/*` deps): `rm -rf build/host_test && make test`
 - Cross-compile (`p2p` -> `riscv64`): `make -j4`
-- Native host unit tests (`x86_64`, zero `/dev/*` deps): `make test` (added in Phase 1.2)
-- Clean: `make clean`
-- Deploy on BeagleV: `sudo make install`
+- Host TUI (`x86_64`): `make rxsh-host`
+- Every task must pass `make test` and `make -j4` before committing.
 
-## 6. Reference Specs
-- `docs/ROADMAP.md` — Active phased refactor, binary logging, `l1ifnavd` split, and RTK/3-BVF roadmap.
-- `docs/PROTOCOL.md` — Unified binary wire & `.bin` disk log ICD (`l1if_proto.h`, `RFE_Header_t`, UDP ports `16367`–`16370`, COBS + CRC-32Q).
+## 7. Reference Specs
+- `docs/ROADMAP.md` — Active phased roadmap (WAAS Class Beta-0/1/2/3, Phase 4 RTK sidecar, 3-BVF attitude).
+- `docs/PROTOCOL.md` — Unified binary wire & `.bin` disk log ICD (`l1if_proto.h`, `RFE_Header_t`, ports `16367`–`16370`, CRC-32Q).
