@@ -336,6 +336,8 @@ bool NavEngine::step() {
         st.active_channels  = (uint8_t)active_channels;
         st.almanac_count    = (uint8_t)ConstellationManager::getInstance().getAlmanacCount();
         st.pps_jammed       = pps_disc_.pps_jammed ? 1U : 0U;
+        st.waas_mode        = (uint8_t)search_mgr_.get_waas_mode();
+        st.waas_applied     = (uint8_t)WaasCorrections::instance().get_last_applied();
         st.rtcm_frames_ok   = net_if_.get_rtcm_frame_count();
         st.last_rtcm_type   = net_if_.get_last_rtcm_type();
         std::snprintf(st.sw_git_ci, sizeof(st.sw_git_ci), "%.11s", ver.GitCI);

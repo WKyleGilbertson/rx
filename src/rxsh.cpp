@@ -237,6 +237,8 @@ int main(int argc, char* argv[]) {
     uint64_t epoch_ms = 0;
     uint32_t gps_week = 0;
     StartMode start_mode = StartMode::COLD;
+    WaasMode waas_mode = WaasMode::BETA0;
+    uint8_t waas_applied = 0;
     SearchParadigm paradigm = SearchParadigm::OPEN_SKY_SCAN;
     bool is_scanning = false;
     int search_ms = 2;
@@ -296,7 +298,9 @@ int main(int argc, char* argv[]) {
                 start_mode  = static_cast<StartMode>(st.start_mode);
                 paradigm    = static_cast<SearchParadigm>(st.search_paradigm);
                 is_scanning = (st.is_scanning != 0);
-                search_ms   = st.search_ms > 0 ? st.search_ms : 2;
+                search_ms    = st.search_ms > 0 ? st.search_ms : 2;
+                waas_mode    = static_cast<WaasMode>(st.waas_mode);
+                waas_applied = st.waas_applied;
                 std::snprintf(remote_ver.GitCI, sizeof(remote_ver.GitCI), "%.11s", st.sw_git_ci);
                 std::snprintf(remote_ver.DrvGitCI, sizeof(remote_ver.DrvGitCI), "%.11s", st.drv_git_ci);
                 std::snprintf(remote_ver.GwGitCI, sizeof(remote_ver.GwGitCI), "%.15s", st.gw_git_ci);
@@ -472,7 +476,7 @@ int main(int argc, char* argv[]) {
         if (got_telemetry || (++idle_ticks % 10U == 1U)) {
             got_telemetry = false;
             if (current_page == 2) {
-                display.render_page2(epoch_ms, pvt);
+                display.render_page2(epoch_ms, pvt, waas_mode, waas_applied);
             } else if (current_page == 3) {
                 int active_gps = 0, active_waas = 0;
                 for (int c = 0; c < NUM_CHANNELS; ++c) {

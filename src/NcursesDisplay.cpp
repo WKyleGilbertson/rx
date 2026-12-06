@@ -190,7 +190,8 @@ void NcursesDisplay::render(uint64_t epoch_ms,
     refresh();
 }
 
-void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt) {
+void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
+                                  WaasMode waas_mode, uint8_t waas_applied) {
     erase();
 
     bool is_current_fix = (pvt.valid && pvt.rx_tow_sec > 0.0 && pvt.num_sats >= 4);
@@ -200,7 +201,19 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt) {
              (unsigned long long)epoch_ms);
     attroff(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
 
-    mvprintw(3, 2, "NAV State : %-30s", is_current_fix ? "3D Nav (RAIM Active)" : (pvt.valid ? "Seed Position (Unvalidated)" : "Acquiring / Unvalidated"));
+    const char* waas_lbl = (waas_mode == WaasMode::OFF)   ? "OFF" :
+                           (waas_mode == WaasMode::BETA0) ? "BETA0" :
+                           (waas_mode == WaasMode::BETA1) ? "BETA1" : "BETA2+";
+    char waas_buf[32];
+    if (waas_mode >= WaasMode::BETA1) {
+        if (waas_applied > 0) std::snprintf(waas_buf, sizeof(waas_buf), "%s (Active: %u SVs)", waas_lbl, (unsigned)waas_applied);
+        else                  std::snprintf(waas_buf, sizeof(waas_buf), "%s (Waiting)", waas_lbl);
+    } else {
+        std::snprintf(waas_buf, sizeof(waas_buf), "%s", waas_lbl);
+    }
+    mvprintw(3, 2, "NAV State : %-26s | WAAS: %s",
+             is_current_fix ? "3D Nav (RAIM Active)" : (pvt.valid ? "Seed Position (Unvalidated)" : "Acquiring / Unvalidated"),
+             waas_buf);
     mvprintw(4, 2, "Position  : Lat: %11.6f deg | Lon: %12.6f deg | Alt: %7.1f m",
              pvt.lat_deg, pvt.lon_deg, pvt.alt_m);
     mvprintw(5, 2, "Velocity  : Spd: %7.2f m/s     | Hdg: %6.1f deg | V_Up: %+6.2f m/s",

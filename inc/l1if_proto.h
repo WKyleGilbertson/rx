@@ -145,10 +145,11 @@ typedef struct {
     uint8_t  active_channels;
     uint8_t  almanac_count;
     uint8_t  pps_jammed;
-    uint8_t  reserved;
+    uint8_t  waas_mode;      /* 0=OFF, 1=BETA0, 2=BETA1, 3=BETA2, 4=BETA3 */
     uint32_t rtcm_frames_ok;
     uint16_t last_rtcm_type;
-    uint16_t pad;
+    uint8_t  waas_applied;   /* GPS SVs receiving WAAS differential corrections */
+    uint8_t  pad;
     char     sw_git_ci[12];
     char     drv_git_ci[12];
     char     gw_git_ci[16];

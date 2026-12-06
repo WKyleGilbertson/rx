@@ -38,6 +38,7 @@ public:
     void reset();
     void set_reference_tow(double gps_tow_sec);
     void record_epoch_applied(int n_applied);
+    int get_last_applied() const { std::lock_guard<std::mutex> lk(mtx_); return last_applied_; }
     std::string status_summary() const;
 
     void ingest_message(int geo_prn, uint8_t msg_type,
