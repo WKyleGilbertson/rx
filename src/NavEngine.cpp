@@ -98,7 +98,7 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
         ui_log_cb_("[+] UDP Broadcaster initialized (Nav:16368 | Accum:16369 | Obs:16370)");
     }
     if (c2_ok && ui_log_cb_) {
-        ui_log_cb_("[+] Command Listener active on port 16367");
+        ui_log_cb_("[+] Command Listener active on TCP/UDP port 16367");
     } else if (!udp_ok && ui_log_cb_) {
         ui_log_cb_("[-] UDP Broadcaster failed to initialize");
     }
@@ -165,40 +165,73 @@ bool NavEngine::step() {
 
     net_if_.poll_c2_commands(
         spc_fd_, cmd_queue_,
-        [this](const std::string& cmd) {
+        [this](const std::string& cmd) -> std::string {
             if (cmd == "SCAN") {
                 trigger_scan();
+                return "OK SCAN";
             } else if (cmd == "DUMP") {
                 int ret = std::system("killall -USR1 l1iftrkd 2>/dev/null");
                 (void)ret;
                 if (ui_log_cb_) ui_log_cb_("[C2] Triggered 1000-epoch CSV dump");
+                return "OK DUMP";
             } else if (cmd == "RAW ON") {
                 net_if_.set_raw_stream_enabled(true);
                 if (ui_log_cb_) ui_log_cb_("[C2] 1 kHz Raw Stream ENABLED on UDP 16369");
+                return "OK RAW ON";
             } else if (cmd == "RAW OFF") {
                 net_if_.set_raw_stream_enabled(false);
                 if (ui_log_cb_) ui_log_cb_("[C2] 1 kHz Raw Stream DISABLED");
+                return "OK RAW OFF";
             } else if (cmd == "SEARCH_MS") {
                 cycle_search_ms();
+                return "OK SEARCH_MS";
             } else if (cmd == "PURGE 1") {
                 purge_level(1);
+                return "OK PURGE 1";
             } else if (cmd == "PURGE 2") {
                 purge_level(2);
+                return "OK PURGE 2";
             } else if (cmd == "PURGE 3") {
                 purge_level(3);
+                return "OK PURGE 3";
             } else if (cmd == "SKYMAP") {
                 broadcast_sky_map();
+                return "OK SKYMAP";
             } else if (cmd == "BINLOG ON") {
                 set_bin_log_enabled(true);
+                return bin_log_.is_open() ? ("OK BINLOG ON " + bin_log_.path()) : "ERR BINLOG OPEN";
             } else if (cmd == "BINLOG OFF") {
                 set_bin_log_enabled(false);
+                return "OK BINLOG OFF";
             } else if (cmd == "DBGLOG ON") {
                 if (dbg_log_toggle_cb_) dbg_log_toggle_cb_(true);
                 if (ui_log_cb_) ui_log_cb_("[C2] Text debug log ENABLED");
+                return "OK DBGLOG ON";
             } else if (cmd == "DBGLOG OFF") {
                 if (ui_log_cb_) ui_log_cb_("[C2] Text debug log DISABLED");
                 if (dbg_log_toggle_cb_) dbg_log_toggle_cb_(false);
+                return "OK DBGLOG OFF";
+            } else if (cmd == "VERSION") {
+                auto fmt_rev = [](const char* s, size_t n) -> std::string {
+                    if (!s || !*s) return "unknown";
+                    std::string str(s);
+                    if (str == "unknown") return str;
+                    bool dirty = (str.find("-dirty") != std::string::npos);
+                    std::string out = str.substr(0, std::min(str.size(), n));
+                    if (dirty && out.find("-dirty") == std::string::npos) out += "-dirty";
+                    return out;
+                };
+                SWV ver = Version::get();
+                const char* trkd_ci = (shm_block_ && shm_block_->trkd_git_ci[0] != '\0')
+                                          ? shm_block_->trkd_git_ci : "unknown";
+                std::string rev_msg = "[+] Stack Revisions: NAVD:" + fmt_rev(ver.GitCI, 8) +
+                                      " | TRKD:" + fmt_rev(trkd_ci, 8) +
+                                      " | DRV:" + fmt_rev(ver.DrvGitCI, 8) +
+                                      " | GW:" + fmt_rev(ver.GwGitCI, 12);
+                emit_debug_msg(1, 0, rev_msg);
+                return "OK " + rev_msg;
             }
+            return "ERR UNKNOWN " + cmd;
         },
         ui_log_cb_);
 

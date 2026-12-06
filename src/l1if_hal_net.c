@@ -64,6 +64,42 @@ ssize_t hal_net_udp_recv(int fd, void *buf, size_t max_len) {
     return recvfrom(fd, buf, max_len, MSG_DONTWAIT, NULL, NULL);
 }
 
+int hal_net_tcp_open_listener(uint16_t port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+
+    int reuse = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
+    }
+    if (listen(fd, 8) < 0) {
+        close(fd);
+        return -1;
+    }
+
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    return fd;
+}
+
+int hal_net_tcp_accept(int listen_fd) {
+    if (listen_fd < 0) return -1;
+    int cfd = accept(listen_fd, NULL, NULL);
+    if (cfd < 0) return -1;
+    int flags = fcntl(cfd, F_GETFL, 0);
+    if (flags >= 0) fcntl(cfd, F_SETFL, flags | O_NONBLOCK);
+    return cfd;
+}
+
 int hal_net_tcp_connect(const char *host, uint16_t port, int timeout_sec) {
     if (!host) return -1;
     struct hostent *he = gethostbyname(host);
@@ -96,7 +132,7 @@ int hal_net_tcp_connect(const char *host, uint16_t port, int timeout_sec) {
 
 ssize_t hal_net_tcp_send(int fd, const void *buf, size_t len) {
     if (fd < 0 || !buf || len == 0) return -1;
-    return send(fd, buf, len, 0);
+    return send(fd, buf, len, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
 ssize_t hal_net_tcp_recv(int fd, void *buf, size_t max_len) {

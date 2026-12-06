@@ -143,6 +143,8 @@ int     hal_net_udp_open_broadcast(void);
 int     hal_net_udp_open_listener(uint16_t port);
 ssize_t hal_net_udp_broadcast(int fd, uint16_t port, const void *buf, size_t len);
 ssize_t hal_net_udp_recv(int fd, void *buf, size_t max_len);
+int     hal_net_tcp_open_listener(uint16_t port);
+int     hal_net_tcp_accept(int listen_fd);
 int     hal_net_tcp_connect(const char *host, uint16_t port, int timeout_sec);
 ssize_t hal_net_tcp_send(int fd, const void *buf, size_t len);
 ssize_t hal_net_tcp_recv(int fd, void *buf, size_t max_len);

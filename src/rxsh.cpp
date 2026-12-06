@@ -5,9 +5,12 @@
 #include <cstdio>
 #include <chrono>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <string>
@@ -67,13 +70,24 @@ int main(int argc, char* argv[]) {
     std::signal(SIGPIPE, SIG_IGN);
 
     bool explicit_host = false;
+    bool record_enabled = false;
+    std::string record_dir = "logs";
     std::string target_host = "127.0.0.1";
-    if (argc > 1 && argv[1][0] != '\0') {
-        target_host = argv[1];
-        explicit_host = true;
-    } else if (const char* env_host = std::getenv("L1IF_HOST")) {
+    if (const char* env_host = std::getenv("L1IF_HOST")) {
         if (env_host[0] != '\0') {
             target_host = env_host;
+            explicit_host = true;
+        }
+    }
+    for (int i = 1; i < argc; ++i) {
+        std::string arg(argv[i]);
+        if (arg == "--record" || arg == "-r") {
+            record_enabled = true;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                record_dir = argv[++i];
+            }
+        } else if (!arg.empty() && arg[0] != '-') {
+            target_host = arg;
             explicit_host = true;
         }
     }
@@ -107,7 +121,43 @@ int main(int argc, char* argv[]) {
     push_log("[+] Remote rxsh attached -> target " + target_host +
              (c2_resolved ? " (resolved)" : " (listening on UDP 16368/16370)"));
 
+    int c2_tcp_fd = -1;
+    std::string c2_tcp_rx;
+    bool version_requested = false;
+
+    auto ensure_c2_tcp = [&]() -> bool {
+        if (c2_tcp_fd >= 0) return true;
+        if (!c2_resolved) {
+            c2_resolved = resolve_ipv4_host(target_host, L1IF_PORT_C2_CMD, c2_addr);
+        }
+        if (!c2_resolved) return false;
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return false;
+        struct timeval tv{1, 0};
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        if (connect(fd, reinterpret_cast<const sockaddr*>(&c2_addr), sizeof(c2_addr)) < 0) {
+            close(fd);
+            return false;
+        }
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        c2_tcp_fd = fd;
+        c2_tcp_rx.clear();
+        return true;
+    };
+
     auto send_c2 = [&](const std::string& cmd) {
+        if (ensure_c2_tcp()) {
+            std::string line = cmd + "\n";
+            ssize_t sent = send(c2_tcp_fd, line.data(), line.size(), MSG_NOSIGNAL);
+            if (sent == (ssize_t)line.size()) {
+                push_log("[C2/TCP -> " + target_host + "] " + cmd);
+                return;
+            }
+            close(c2_tcp_fd);
+            c2_tcp_fd = -1;
+        }
         if (!c2_resolved) {
             c2_resolved = resolve_ipv4_host(target_host, L1IF_PORT_C2_CMD, c2_addr);
         }
@@ -117,14 +167,86 @@ int main(int argc, char* argv[]) {
         }
         ssize_t sent = sendto(tx_fd, cmd.data(), cmd.size(), 0,
                               reinterpret_cast<const sockaddr*>(&c2_addr), sizeof(c2_addr));
-        if (sent < 0 && resolve_ipv4_host(target_host, L1IF_PORT_C2_CMD, c2_addr)) {
-            sent = sendto(tx_fd, cmd.data(), cmd.size(), 0,
-                          reinterpret_cast<const sockaddr*>(&c2_addr), sizeof(c2_addr));
-        }
         if (sent > 0) {
-            push_log("[C2 -> " + target_host + "] " + cmd);
+            push_log("[C2/UDP -> " + target_host + "] " + cmd);
         }
     };
+
+    auto poll_c2_tcp = [&]() {
+        if (c2_tcp_fd < 0) return;
+        char rbuf[512];
+        ssize_t n = 0;
+        while ((n = recv(c2_tcp_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT)) > 0) {
+            c2_tcp_rx.append(rbuf, (size_t)n);
+        }
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+            close(c2_tcp_fd);
+            c2_tcp_fd = -1;
+            return;
+        }
+        size_t nl = std::string::npos;
+        while ((nl = c2_tcp_rx.find('\n')) != std::string::npos) {
+            std::string reply = c2_tcp_rx.substr(0, nl);
+            c2_tcp_rx.erase(0, nl + 1U);
+            if (!reply.empty() && reply.back() == '\r') reply.pop_back();
+            if (!reply.empty()) push_log("[C2 <-] " + reply);
+        }
+    };
+
+    // Revision-keyed .bin recorder (writes verbatim RFE_Header_t + Payload + CRC-32Q)
+    FILE* rec_fp = nullptr;
+    std::string rec_rev_tag;
+    std::string rec_path;
+    uint32_t rec_pkts = 0;
+
+    auto close_recorder = [&]() {
+        if (rec_fp) {
+            std::fclose(rec_fp);
+            rec_fp = nullptr;
+            push_log("[*] Stopped recording: " + rec_path + " (" + std::to_string(rec_pkts) + " pkts)");
+        }
+    };
+
+    auto open_recorder = [&](const std::string& rev_tag) {
+        if (rec_fp) {
+            std::fclose(rec_fp);
+            rec_fp = nullptr;
+        }
+        mkdir(record_dir.c_str(), 0775);
+        std::time_t now = std::time(nullptr);
+        std::tm tm_utc{};
+        gmtime_r(&now, &tm_utc);
+        char ts[32];
+        std::strftime(ts, sizeof(ts), "%Y%m%d_%H%M%S", &tm_utc);
+        std::string safe_rev = rev_tag.empty() ? "unknown" : rev_tag;
+        for (char& ch : safe_rev) {
+            if (!std::isalnum((unsigned char)ch) && ch != '-' && ch != '_') ch = '_';
+        }
+        rec_rev_tag = safe_rev;
+        rec_path = record_dir + "/nav_" + safe_rev + "_" + std::string(ts) + ".bin";
+        rec_fp = std::fopen(rec_path.c_str(), "wb");
+        rec_pkts = 0;
+        if (rec_fp) {
+            push_log("[+] Recording .bin -> " + rec_path);
+        } else {
+            push_log("[-] Failed to open record file: " + rec_path);
+            record_enabled = false;
+        }
+    };
+
+    auto record_packet = [&](const uint8_t* frame, size_t frame_len) {
+        if (!record_enabled) return;
+        if (!rec_fp) open_recorder(rec_rev_tag);
+        if (!rec_fp) return;
+        uint32_t crc = l1if_crc32q(frame, frame_len);
+        std::fwrite(frame, 1, frame_len, rec_fp);
+        std::fwrite(&crc, 1, sizeof(crc), rec_fp);
+        if ((++rec_pkts & 0x1FU) == 0U) std::fflush(rec_fp);
+    };
+
+    if (record_enabled) {
+        open_recorder("unknown");
+    }
 
     int current_page = 1;
     uint64_t epoch_ms = 0;
@@ -163,6 +285,7 @@ int main(int argc, char* argv[]) {
             const uint8_t* payload = buf + sizeof(RFE_Header_t);
             const size_t rem = (size_t)n - sizeof(RFE_Header_t);
             if (rem < hdr.payload_len) continue;
+            record_packet(buf, sizeof(RFE_Header_t) + hdr.payload_len);
 
             if (!explicit_host && src.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
                 char ip_buf[INET_ADDRSTRLEN]{};
@@ -218,6 +341,15 @@ int main(int argc, char* argv[]) {
                 std::snprintf(remote_ver.GitCI, sizeof(remote_ver.GitCI), "%.11s", st.sw_git_ci);
                 std::snprintf(remote_ver.DrvGitCI, sizeof(remote_ver.DrvGitCI), "%.11s", st.drv_git_ci);
                 std::snprintf(remote_ver.GwGitCI, sizeof(remote_ver.GwGitCI), "%.15s", st.gw_git_ci);
+                std::string new_rev(st.sw_git_ci, strnlen(st.sw_git_ci, sizeof(st.sw_git_ci)));
+                if (new_rev.size() > 8U) new_rev = new_rev.substr(0, 8U);
+                if (!new_rev.empty() && new_rev != rec_rev_tag) {
+                    rec_rev_tag = new_rev;
+                    if (record_enabled) {
+                        open_recorder(rec_rev_tag);
+                        send_c2("VERSION");
+                    }
+                }
                 got_telemetry = true;
             }
             else if (hdr.pkt_type == PKT_TYPE_UI_CHANNELS &&
@@ -294,6 +426,13 @@ int main(int argc, char* argv[]) {
     while (g_running) {
         poll_socket(ni_fd);
         poll_socket(mi_fd);
+        poll_c2_tcp();
+        if (!version_requested && c2_resolved) {
+            if (ensure_c2_tcp()) {
+                version_requested = true;
+                send_c2("VERSION");
+            }
+        }
 
         if (pvt.valid && last_pvt_rx_time.time_since_epoch().count() > 0) {
             auto pvt_age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -354,6 +493,14 @@ int main(int argc, char* argv[]) {
             send_c2("SCAN");
         } else if (key == 'm' || key == 'M') {
             send_c2("SEARCH_MS");
+        } else if (key == 'l' || key == 'L') {
+            record_enabled = !record_enabled;
+            if (record_enabled) {
+                open_recorder(rec_rev_tag);
+                send_c2("VERSION");
+            } else {
+                close_recorder();
+            }
         } else if (key == 'r' || key == 'R') {
             raw_stream_on = !raw_stream_on;
             send_c2(raw_stream_on ? "RAW ON" : "RAW OFF");
@@ -368,7 +515,9 @@ int main(int argc, char* argv[]) {
         usleep(20000); // 50 Hz UI/UDP poll
     }
 
+    close_recorder();
     display.shutdown();
+    if (c2_tcp_fd >= 0) close(c2_tcp_fd);
     close(ni_fd);
     close(mi_fd);
     close(tx_fd);

@@ -102,16 +102,73 @@ def load_pvt_log(filename):
     return times, np.array(lats), np.array(lons), np.array(alts), np.array(pdops), np.array(svs), np.array(waas_svs), np.array(clk_biases)
 
 
-def main():
-    show_plot = "--show" in sys.argv[1:]
-    pos_args = [a for a in sys.argv[1:] if a != "--show"]
-    in_path = pos_args[0] if len(pos_args) > 0 else find_default_input()
-    out_path = pos_args[1] if len(pos_args) > 1 else "position_error_analysis.png"
+def extract_bin_revision(path):
+    if proto is None:
+        return None
+    for pkt_type, _hdr, payload in proto.iter_bin_file(path):
+        if pkt_type == proto.PKT_TYPE_DEBUG_MSG:
+            msg = proto.parse_debug_msg(payload)["text"]
+            if "Stack Revisions:" in msg:
+                return msg.split("Stack Revisions:", 1)[1].strip()
+        elif pkt_type == proto.PKT_TYPE_SENSOR_STATUS:
+            st = proto.parse_sensor_status(payload)
+            return f"NAVD:{st['sw_git_ci'][:8]}"
+    return None
 
-    if in_path.endswith(".bin") and proto is not None:
-        times, lats, lons, alts, pdops, svs, waas_svs, clk = load_pvt_bin(in_path)
+
+def load_stitched_bins(paths):
+    revs = set()
+    chunks = []
+    for p in paths:
+        rev = extract_bin_revision(p)
+        if rev:
+            revs.add(rev)
+        t, la, lo, al, pd, sv, ws, ck = load_pvt_bin(p)
+        if len(t) > 0:
+            chunks.append((t, la, lo, al, pd, sv, ws, ck))
+    if len(revs) > 1:
+        print(f"[!] Warning: stitching .bin files from multiple revisions: {sorted(revs)}")
+    if not chunks:
+        empty = np.array([])
+        return [], empty, empty, empty, empty, empty, empty, empty
+    times = [x for c in chunks for x in c[0]]
+    order = np.argsort([dt.timestamp() for dt in times])
+    times = [times[i] for i in order]
+    lats     = np.concatenate([c[1] for c in chunks])[order]
+    lons     = np.concatenate([c[2] for c in chunks])[order]
+    alts     = np.concatenate([c[3] for c in chunks])[order]
+    pdops    = np.concatenate([c[4] for c in chunks])[order]
+    svs      = np.concatenate([c[5] for c in chunks])[order]
+    waas_svs = np.concatenate([c[6] for c in chunks])[order]
+    clk      = np.concatenate([c[7] for c in chunks])[order]
+    return times, lats, lons, alts, pdops, svs, waas_svs, clk
+
+
+def main():
+    show_plot = False
+    out_path = "position_error_analysis.png"
+    in_paths = []
+    args = sys.argv[1:]
+    i = 0
+    while i < len(args):
+        if args[i] == "--show":
+            show_plot = True
+        elif args[i] in ("-o", "--out") and i + 1 < len(args):
+            i += 1
+            out_path = args[i]
+        elif args[i].endswith((".png", ".jpg", ".pdf")) and len(in_paths) >= 1:
+            out_path = args[i]
+        else:
+            in_paths.append(args[i])
+        i += 1
+
+    if not in_paths:
+        in_paths = [find_default_input()]
+
+    if all(p.endswith(".bin") for p in in_paths) and proto is not None:
+        times, lats, lons, alts, pdops, svs, waas_svs, clk = load_stitched_bins(in_paths)
     else:
-        times, lats, lons, alts, pdops, svs, waas_svs, clk = load_pvt_log(in_path)
+        times, lats, lons, alts, pdops, svs, waas_svs, clk = load_pvt_log(in_paths[0])
 
     if len(times) == 0:
         print("[-] No valid 3D PVT epochs found.")

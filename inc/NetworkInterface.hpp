@@ -43,7 +43,7 @@ public:
 
     int poll_c2_commands(int spc_fd,
                          ipc_queue_t* cmd_queue,
-                         std::function<void(const std::string&)> ascii_cmd_cb,
+                         std::function<std::string(const std::string&)> ascii_cmd_cb,
                          std::function<void(const std::string&)> ui_log_cb);
 
     // NTRIP v1 TCP Client (implemented in src/NtripClient.cpp)
@@ -64,8 +64,15 @@ private:
                                  uint64_t epoch_ms, uint32_t& seq_counter,
                                  const void* payload, uint16_t payload_len);
 
-    int udp_fd_ = -1;
-    int c2_fd_  = -1;
+    struct C2TcpClient {
+        int fd = -1;
+        std::string rx_buf;
+    };
+
+    int udp_fd_     = -1;
+    int c2_fd_      = -1;
+    int c2_tcp_fd_  = -1;
+    std::vector<C2TcpClient> c2_clients_;
     uint16_t pvt_port_ = PORT_PVT_JSON;
     bool raw_stream_enabled_ = false;
     uint32_t raw_seq_num_ = 0;

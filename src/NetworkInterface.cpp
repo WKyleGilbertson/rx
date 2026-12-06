@@ -1,5 +1,6 @@
 #include "NetworkInterface.hpp"
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -12,6 +13,9 @@ NetworkInterface::NetworkInterface() {
 }
 
 NetworkInterface::~NetworkInterface() {
+    for (auto& c : c2_clients_) hal_net_close(c.fd);
+    c2_clients_.clear();
+    hal_net_close(c2_tcp_fd_);
     hal_net_close(udp_fd_);
     hal_net_close(c2_fd_);
     hal_net_close(ntrip_fd_);
@@ -24,8 +28,9 @@ bool NetworkInterface::init_udp_broadcast(int port) {
 }
 
 bool NetworkInterface::init_c2_listener(uint16_t port) {
-    c2_fd_ = hal_net_udp_open_listener(port);
-    return (c2_fd_ >= 0);
+    c2_tcp_fd_ = hal_net_tcp_open_listener(port);
+    c2_fd_     = hal_net_udp_open_listener(port);
+    return (c2_tcp_fd_ >= 0 || c2_fd_ >= 0);
 }
 
 void NetworkInterface::broadcast_framed_packet(uint16_t port, uint8_t pkt_type,
@@ -112,12 +117,62 @@ void NetworkInterface::broadcast_raw_nav_frame(const l1if_raw_nav_frame_t& frame
 
 int NetworkInterface::poll_c2_commands(int spc_fd,
                                        ipc_queue_t* cmd_queue,
-                                       std::function<void(const std::string&)> ascii_cmd_cb,
+                                       std::function<std::string(const std::string&)> ascii_cmd_cb,
                                        std::function<void(const std::string&)> ui_log_cb)
 {
-    if (c2_fd_ < 0) return 0;
-
     int processed = 0;
+
+    // 1. Accept & poll non-blocking TCP C2 clients (Port 16367)
+    if (c2_tcp_fd_ >= 0) {
+        int cfd = -1;
+        while ((cfd = hal_net_tcp_accept(c2_tcp_fd_)) >= 0) {
+            if (c2_clients_.size() >= 4U) {
+                hal_net_close(c2_clients_.front().fd);
+                c2_clients_.erase(c2_clients_.begin());
+            }
+            c2_clients_.push_back(C2TcpClient{cfd, {}});
+        }
+
+        for (auto it = c2_clients_.begin(); it != c2_clients_.end(); ) {
+            char tbuf[512];
+            bool dead = false;
+            ssize_t rn = 0;
+            while ((rn = hal_net_tcp_recv(it->fd, tbuf, sizeof(tbuf))) > 0) {
+                it->rx_buf.append(tbuf, (size_t)rn);
+                if (it->rx_buf.size() > 2048U) {
+                    dead = true;
+                    break;
+                }
+            }
+            if (rn == 0 || (rn < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+                dead = true;
+            }
+
+            size_t nl = std::string::npos;
+            while (!dead && (nl = it->rx_buf.find('\n')) != std::string::npos) {
+                std::string line = it->rx_buf.substr(0, nl);
+                it->rx_buf.erase(0, nl + 1U);
+                while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+                    line.pop_back();
+                }
+                if (line.empty()) continue;
+                std::string reply = ascii_cmd_cb ? ascii_cmd_cb(line) : std::string("ERR no handler");
+                reply.push_back('\n');
+                hal_net_tcp_send(it->fd, reply.data(), reply.size());
+                processed++;
+            }
+
+            if (dead) {
+                hal_net_close(it->fd);
+                it = c2_clients_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    if (c2_fd_ < 0) return processed;
+
     uint8_t buf[1024];
     ssize_t n = 0;
 

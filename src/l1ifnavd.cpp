@@ -54,10 +54,10 @@ static void write_debug_log(const std::string& message)
 
 int main(int argc, char* argv[])
 {
-    bool bin_log_en = true;
+    bool bin_log_en = false;
     bool dbg_log_en = true;
     const char* env_bin = std::getenv("L1IF_BIN_LOG");
-    if (env_bin && env_bin[0] == '0') bin_log_en = false;
+    if (env_bin && env_bin[0] == '1') bin_log_en = true;
     const char* env_dbg = std::getenv("L1IF_DEBUG_LOG");
     if (env_dbg && env_dbg[0] == '0') dbg_log_en = false;
 
