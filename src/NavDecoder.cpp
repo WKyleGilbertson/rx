@@ -16,7 +16,7 @@ NavDecoder::NavDecoder(int prn) : _prn(prn) {
     _d29Star = 0;
     _d30Star = 0;
     _tow = 0;
-    _currentSubframeStartTow = 0.0;
+    _currentSubframeStartTow = -1.0;
     _subframeID = 0;
     _hasSF1 = false;
     _hasSF2 = false;
@@ -83,7 +83,7 @@ void NavDecoder::process_bit(int8_t bit) {
             _subframeWords[0] = w1_data;
             _subframeWords[1] = w2_data;
             _tow = ((w2_data >> 7) & 0x1FFFFU) * 6;
-            _currentSubframeStartTow = (double)_tow - 6.0;
+            _currentSubframeStartTow = (_tow == 0U) ? 604794.0 : ((double)_tow - 6.0);
             _subframeID = sf_id;
             _d29Star = w2_d29;
             _d30Star = w2_d30;
@@ -110,6 +110,7 @@ void NavDecoder::process_bit(int8_t bit) {
             } else if (_wordCounter == 10) {
                 _wordCounter = 0;
                 _currentSubframeStartTow += 6.0;
+                if (_currentSubframeStartTow >= 604800.0) _currentSubframeStartTow -= 604800.0;
             }
         }
     }
@@ -156,7 +157,7 @@ bool NavDecoder::handle_word(int wordNum) {
     } else if (wordNum == 2) {
         uint32_t rawTOW = (dataBits >> 7) & 0x1FFFFU;
         _tow = rawTOW * 6;
-        _currentSubframeStartTow = (double)_tow - 6.0;
+        _currentSubframeStartTow = (_tow == 0U) ? 604794.0 : ((double)_tow - 6.0);
         _subframeID = (int)((dataBits >> 2) & 0x07U);
         if (_subframeID < 1 || _subframeID > 5) {
             _frameSync = false;

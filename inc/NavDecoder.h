@@ -19,9 +19,11 @@ public:
 
     // Computes bit transmit time anchored to the confirmed subframe start
     double get_current_bit_tx_time_sec() const {
-        if (!_frameSync || _currentSubframeStartTow <= 0.0) return 0.0;
+        if (!_frameSync || _currentSubframeStartTow < 0.0) return 0.0;
         int bits_elapsed = (_wordCounter * 30) + _subframeBitIdx;
-        return _currentSubframeStartTow + (bits_elapsed * 0.020);
+        double t = _currentSubframeStartTow + (bits_elapsed * 0.020);
+        if (t >= 604800.0) t -= 604800.0;
+        return t;
     }
 
     bool has_ephemeris() const { return _ephemeris.isValid; }
@@ -40,7 +42,7 @@ public:
         _wordCounter = 0;
         _shiftReg64 = 0;
         _shiftReg = 0;
-        _currentSubframeStartTow = 0.0;
+        _currentSubframeStartTow = -1.0;
     }
 
     void clear_ephemeris() {

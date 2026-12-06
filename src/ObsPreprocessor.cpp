@@ -36,13 +36,19 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
     if (tx_list.empty()) {
         for (const auto& o : obs) tx_list.push_back(o.tx_time_sec);
     }
-    std::sort(tx_list.begin(), tx_list.end());
-    double med_tx = tx_list[tx_list.size() / 2];
+    double tx_ref = tx_list[0];
+    std::vector<double> tx_off;
+    tx_off.reserve(tx_list.size());
+    for (double t : tx_list) tx_off.push_back(PvtSolver::wrap_week_crossover(t - tx_ref));
+    std::sort(tx_off.begin(), tx_off.end());
+    double med_tx = tx_ref + tx_off[tx_off.size() / 2];
+    if (med_tx >= 604800.0) med_tx -= 604800.0;
+    if (med_tx < 0.0)       med_tx += 604800.0;
 
     std::vector<SatObservation> coarse_obs;
     for (const auto& o : obs) {
         if (!o.is_sbas) {
-            if (std::fabs(o.tx_time_sec - med_tx) < 0.022) {
+            if (std::fabs(PvtSolver::wrap_week_crossover(o.tx_time_sec - med_tx)) < 0.022) {
                 coarse_obs.push_back(o);
             }
         } else {
@@ -75,8 +81,14 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
     }
 
     if (gps_rx_list.size() < 4) return prep;
-    std::sort(gps_rx_list.begin(), gps_rx_list.end());
-    double med_rx_gps = gps_rx_list[gps_rx_list.size() / 2];
+    double rx_ref = gps_rx_list[0];
+    std::vector<double> rx_off;
+    rx_off.reserve(gps_rx_list.size());
+    for (double t : gps_rx_list) rx_off.push_back(PvtSolver::wrap_week_crossover(t - rx_ref));
+    std::sort(rx_off.begin(), rx_off.end());
+    double med_rx_gps = rx_ref + rx_off[rx_off.size() / 2];
+    if (med_rx_gps >= 604800.0) med_rx_gps -= 604800.0;
+    if (med_rx_gps < 0.0)       med_rx_gps += 604800.0;
 
     for (size_t i = 0; i < M_coarse; ++i) {
         if (coarse_obs[i].is_sbas) {

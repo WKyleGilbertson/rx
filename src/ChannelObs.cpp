@@ -104,6 +104,8 @@ std::vector<SatObservation> ChannelManager::collect_pvt_observations(
 
             int eff_ms = ms_in_current_bit_[c] - 1;
             double tx_sec = bit_tx + ((double)eff_ms - sub_ms) * 0.001;
+            if (tx_sec >= 604800.0) tx_sec -= 604800.0;
+            if (tx_sec < 0.0)       tx_sec += 604800.0;
             const Ephemeris &eph = decoders_[c]->get_ephemeris();
 
             double dt_toe = tx_sec - (double)eph.toe;
