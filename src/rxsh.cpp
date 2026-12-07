@@ -236,17 +236,16 @@ int main(int argc, char* argv[]) {
         if (!record_enabled || frame_len < sizeof(RFE_Header_t)) return;
         uint8_t pt = frame[0];
         if (pt == PKT_TYPE_UI_CHANNELS || pt == PKT_TYPE_SKY_MAP || pt == PKT_TYPE_PVT_JSON) return;
-        if (!rec_fp) open_recorder(rec_rev_tag);
+        if (!rec_fp) {
+            if (rec_rev_tag.empty()) return;
+            open_recorder(rec_rev_tag);
+        }
         if (!rec_fp) return;
         uint32_t crc = l1if_crc32q(frame, frame_len);
         std::fwrite(frame, 1, frame_len, rec_fp);
         std::fwrite(&crc, 1, sizeof(crc), rec_fp);
         if ((++rec_pkts & 0x1FU) == 0U) std::fflush(rec_fp);
     };
-
-    if (record_enabled) {
-        open_recorder("unknown");
-    }
 
     int current_page = 1;
     uint64_t epoch_ms = 0;
@@ -549,7 +548,7 @@ int main(int argc, char* argv[]) {
         } else if (key == 'l' || key == 'L') {
             record_enabled = !record_enabled;
             if (record_enabled) {
-                open_recorder(rec_rev_tag);
+                if (!rec_rev_tag.empty()) open_recorder(rec_rev_tag);
                 send_c2("VERSION");
             } else {
                 close_recorder();
