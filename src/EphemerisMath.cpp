@@ -83,20 +83,42 @@ void compute_waas_pos_clock(const WaasEphemeris& e, double t_tx,
     sv_z = e.z + e.vz * dt + e.az * dt2;
 }
 
+void lla_to_ecef(double lat_deg, double lon_deg, double alt_m,
+                 double& x, double& y, double& z)
+{
+    double lat = lat_deg * (M_PI / 180.0);
+    double lon = lon_deg * (M_PI / 180.0);
+    double sin_lat = std::sin(lat);
+    double cos_lat = std::cos(lat);
+    double sin_lon = std::sin(lon);
+    double cos_lon = std::cos(lon);
+    double N = WGS84_A / std::sqrt(1.0 - WGS84_E2 * sin_lat * sin_lat);
+    x = (N + alt_m) * cos_lat * cos_lon;
+    y = (N + alt_m) * cos_lat * sin_lon;
+    z = (N * (1.0 - WGS84_E2) + alt_m) * sin_lat;
+}
+
 void ecef_to_lla(double x, double y, double z, double& lat_deg, double& lon_deg, double& alt_m) {
     double p = std::sqrt(x * x + y * y);
-    if (p < 1.0) {
+    if (p < 1e-12 && std::fabs(z) < 1.0) {
         lat_deg = 0.0; lon_deg = 0.0; alt_m = 0.0;
         return;
     }
-    lon_deg = std::atan2(y, x) * (180.0 / M_PI);
+    lon_deg = (p < 1e-12) ? 0.0 : (std::atan2(y, x) * (180.0 / M_PI));
     double lat = std::atan2(z, p * (1.0 - WGS84_E2));
     double N = WGS84_A;
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 10; ++i) {
         double sin_lat = std::sin(lat);
         N = WGS84_A / std::sqrt(1.0 - WGS84_E2 * sin_lat * sin_lat);
-        alt_m = (p / std::cos(lat)) - N;
-        lat = std::atan2(z, p * (1.0 - WGS84_E2 * (N / (N + alt_m))));
+        lat = std::atan2(z + WGS84_E2 * N * sin_lat, p);
+    }
+    double sin_lat = std::sin(lat);
+    double cos_lat = std::cos(lat);
+    N = WGS84_A / std::sqrt(1.0 - WGS84_E2 * sin_lat * sin_lat);
+    if (std::fabs(cos_lat) >= std::fabs(sin_lat)) {
+        alt_m = (p / cos_lat) - N;
+    } else {
+        alt_m = (z / sin_lat) - N * (1.0 - WGS84_E2);
     }
     lat_deg = lat * (180.0 / M_PI);
 }
@@ -121,7 +143,51 @@ void compute_az_el(double sv_x, double sv_y, double sv_z,
 
     az_deg = std::atan2(e, n) * 180.0 / M_PI;
     if (az_deg < 0.0) az_deg += 360.0;
-    el_deg = std::asin(u / std::sqrt(e*e + n*n + u*u)) * 180.0 / M_PI;
+    el_deg = std::atan2(u, std::sqrt(e * e + n * n)) * 180.0 / M_PI;
+}
+
+double saastamoinen_tropo_delay(double el_deg, double alt_m) {
+    if (el_deg < 2.0) return 0.0;
+    // DO-229E Appendix A (§A.4.2.4) Tropospheric Delay & Black-and-Eisner Mapping Function
+    double el_rad = el_deg * (M_PI / 180.0);
+    double sin_el = std::sin(el_rad);
+    double h_m    = std::clamp(alt_m, 0.0, 15000.0);
+    double d_hyd  = 2.312 * std::pow(1.0 - 2.26e-5 * h_m, 5.225);
+    double d_wet  = 0.110 * std::pow(1.0 - 2.26e-5 * h_m, 4.225);
+    double map_el = 1.001 / std::sqrt(0.002001 + sin_el * sin_el);
+    return (d_hyd + d_wet) * map_el;
+}
+
+double klobuchar_iono_delay(double lat_deg, double lon_deg,
+                            double az_deg, double el_deg,
+                            double t_gps_sec, const IonoParams& iono)
+{
+    if (!iono.isValid || el_deg < 2.0) return 0.0;
+
+    double el_sc  = el_deg / 180.0;
+    double az_rad = az_deg * (M_PI / 180.0);
+    double phi_u  = lat_deg / 180.0;
+    double lam_u  = lon_deg / 180.0;
+
+    double psi = (0.0137 / (el_sc + 0.11)) - 0.022;
+    double phi_i = std::clamp(phi_u + psi * std::cos(az_rad), -0.416, 0.416);
+    double lam_i = lam_u + (psi * std::sin(az_rad)) / std::cos(phi_i * M_PI);
+    double phi_m = phi_i + 0.064 * std::cos((lam_i - 1.616) * M_PI);
+
+    double t_local = std::fmod(43200.0 * lam_i + t_gps_sec, 86400.0);
+    if (t_local < 0.0) t_local += 86400.0;
+
+    double amp = iono.alpha[0] + phi_m * (iono.alpha[1] + phi_m * (iono.alpha[2] + phi_m * iono.alpha[3]));
+    if (amp < 0.0) amp = 0.0;
+    double per = iono.beta[0]  + phi_m * (iono.beta[1]  + phi_m * (iono.beta[2]  + phi_m * iono.beta[3]));
+    if (per < 72000.0) per = 72000.0;
+
+    double x_i = 2.0 * M_PI * (t_local - 50400.0) / per;
+    double F   = 1.0 + 16.0 * std::pow(0.53 - el_sc, 3.0);
+    double t_iono_sec = F * ((std::fabs(x_i) < 1.57)
+        ? (5.0e-9 + amp * (1.0 - (x_i * x_i) / 2.0 + std::pow(x_i, 4.0) / 24.0))
+        : 5.0e-9);
+    return t_iono_sec * C_MPS;
 }
 
 double compute_atmos_delay_m(double sv_x, double sv_y, double sv_z,
@@ -138,44 +204,9 @@ double compute_atmos_delay_m(double sv_x, double sv_y, double sv_z,
     compute_az_el(sv_x, sv_y, sv_z, rx_x, rx_y, rx_z, lat_deg, lon_deg, az_deg, el_deg);
     if (el_deg < 2.0) return 0.0;
 
-    // DO-229E Appendix A (§A.4.2.4) Tropospheric Delay & Black-and-Eisner Mapping Function
-    double el_rad = el_deg * (M_PI / 180.0);
-    double sin_el = std::sin(el_rad);
-    double h_m    = std::clamp(alt_m, 0.0, 15000.0);
-    double d_hyd  = 2.312 * std::pow(1.0 - 2.26e-5 * h_m, 5.225);
-    double d_wet  = 0.110 * std::pow(1.0 - 2.26e-5 * h_m, 4.225);
-    double map_el = 1.001 / std::sqrt(0.002001 + sin_el * sin_el);
-    double tropo_m = (d_hyd + d_wet) * map_el;
-
-    double iono_m = 0.0;
+    double tropo_m = saastamoinen_tropo_delay(el_deg, alt_m);
     IonoParams iono = ConstellationManager::getInstance().getIono();
-
-    if (iono.isValid) {
-        double el_sc  = el_deg / 180.0;
-        double az_rad = az_deg * (M_PI / 180.0);
-        double phi_u  = lat_deg / 180.0;
-        double lam_u  = lon_deg / 180.0;
-
-        double psi = (0.0137 / (el_sc + 0.11)) - 0.022;
-        double phi_i = std::clamp(phi_u + psi * std::cos(az_rad), -0.416, 0.416);
-        double lam_i = lam_u + (psi * std::sin(az_rad)) / std::cos(phi_i * M_PI);
-        double phi_m = phi_i + 0.064 * std::cos((lam_i - 1.616) * M_PI);
-
-        double t_local = std::fmod(43200.0 * lam_i + t_gps_sec, 86400.0);
-        if (t_local < 0.0) t_local += 86400.0;
-
-        double amp = iono.alpha[0] + phi_m * (iono.alpha[1] + phi_m * (iono.alpha[2] + phi_m * iono.alpha[3]));
-        if (amp < 0.0) amp = 0.0;
-        double per = iono.beta[0]  + phi_m * (iono.beta[1]  + phi_m * (iono.beta[2]  + phi_m * iono.beta[3]));
-        if (per < 72000.0) per = 72000.0;
-
-        double x_i = 2.0 * M_PI * (t_local - 50400.0) / per;
-        double F   = 1.0 + 16.0 * std::pow(0.53 - el_sc, 3.0);
-        double t_iono_sec = F * ((std::fabs(x_i) < 1.57)
-            ? (5.0e-9 + amp * (1.0 - (x_i * x_i) / 2.0 + std::pow(x_i, 4.0) / 24.0))
-            : 5.0e-9);
-        iono_m = t_iono_sec * C_MPS;
-    }
+    double iono_m = klobuchar_iono_delay(lat_deg, lon_deg, az_deg, el_deg, t_gps_sec, iono);
     return tropo_m + iono_m;
 }
 

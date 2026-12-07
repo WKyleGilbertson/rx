@@ -21,6 +21,9 @@ void compute_sat_pos_clock(const Ephemeris& e, double t_tx,
 void compute_waas_pos_clock(const WaasEphemeris& e, double t_tx,
                             double& sv_x, double& sv_y, double& sv_z, double& sv_clk_sec);
 
+void lla_to_ecef(double lat_deg, double lon_deg, double alt_m,
+                 double& x, double& y, double& z);
+
 void ecef_to_lla(double x, double y, double z,
                  double& lat_deg, double& lon_deg, double& alt_m);
 
@@ -28,6 +31,12 @@ void compute_az_el(double sv_x, double sv_y, double sv_z,
                    double rx_x, double rx_y, double rx_z,
                    double lat_deg, double lon_deg,
                    double& az_deg, double& el_deg);
+
+double saastamoinen_tropo_delay(double el_deg, double alt_m);
+
+double klobuchar_iono_delay(double lat_deg, double lon_deg,
+                            double az_deg, double el_deg,
+                            double t_gps_sec, const IonoParams& iono);
 
 double compute_atmos_delay_m(double sv_x, double sv_y, double sv_z,
                              double rx_x, double rx_y, double rx_z,
