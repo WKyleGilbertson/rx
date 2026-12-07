@@ -177,7 +177,7 @@ void NcursesDisplay::render(uint64_t epoch_ms,
     attroff(COLOR_PAIR(PAIR_HEADER_CYAN));
     clrtoeol();
 
-    mvprintw(16, 2, "=== SYS LOG ([1/2/3] Page | [d] Dump | [s] Scan | [m] %dms | [q] Quit) ===", search_ms);
+    mvprintw(16, 2, "= LOG ([1-3] Pg | [d] Dump | [s] Scan | [m] %dms | [w] WAAS | [q] Quit) =", search_ms);
     clrtoeol();
     for (size_t i = 0; i < 6; i++) {
         if (i < sys_log.size()) {
@@ -238,6 +238,6 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
     mvprintw(15, 30, "VFOM       : %6.2f m", 2.0f * pvt.pdop);
     attroff(COLOR_PAIR(is_current_fix ? PAIR_VALID_GREEN : PAIR_INVALID_RED) | A_BOLD);
 
-    mvprintw(20, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'q' Quit]");
+    mvprintw(20, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'w' WAAS | 'q' Quit]");
     refresh();
 }
