@@ -292,7 +292,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         }
     }
 
-    const size_t N = prep.clean_obs.size();
+    size_t N = prep.clean_obs.size();
     prep.num_sats = (int)N;
     prep.num_waas = 0;
     for (size_t i = 0; i < N; ++i) {
@@ -351,6 +351,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
             prep.pr_m           = std::move(kept_pr);
             udre_var            = std::move(kept_udre);
             N                   = prep.clean_obs.size();
+            prep.num_sats       = (int)N;
             prep.num_waas       = kept_waas;
             prep.clean_gps_sats = matched;
             applied_gps         = matched;
