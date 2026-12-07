@@ -301,31 +301,59 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
     prep.clean_gps_sats = (int)N - prep.num_waas;
     if (N < 4 || prep.clean_gps_sats < 4) return prep;
 
-    // DO-229E BETA1: apply matched fast+long-term corrections all-or-none across clean GPS SVs
+    // DO-229E BETA1: apply matched fast+long-term corrections when >= 4 GPS SVs match;
+    // prune uncorrected GPS SVs rather than mixing WNT/GPST or dropping the whole fleet.
     std::vector<double> udre_var(N, -1.0);
     int applied_gps = 0;
     if (wmode == WaasMode::BETA1 && prep.clean_gps_sats >= 4) {
         std::vector<double> tx_x = prep.sv_x, tx_y = prep.sv_y, tx_z = prep.sv_z;
         std::vector<double> tx_pr(N, 0.0), tx_var(N, -1.0);
+        std::vector<bool> tx_ok(N, false);
         int matched = 0;
         for (size_t i = 0; i < N; ++i) {
             if (prep.clean_obs[i].is_sbas) continue;
             if (WaasCorrections::instance().apply_gps_correction(
                     prep.clean_obs[i].prn, -1, prep.t_rx_nom,
                     tx_x[i], tx_y[i], tx_z[i], tx_pr[i], tx_var[i])) {
+                tx_ok[i] = true;
                 matched++;
             }
         }
-        if (matched == prep.clean_gps_sats) {
+        if (matched >= 4) {
+            std::vector<SatObservation> kept_obs;
+            std::vector<double> kept_x, kept_y, kept_z, kept_pr, kept_udre;
+            kept_obs.reserve(N);
+            kept_x.reserve(N); kept_y.reserve(N); kept_z.reserve(N);
+            kept_pr.reserve(N); kept_udre.reserve(N);
+            int kept_waas = 0;
             for (size_t i = 0; i < N; ++i) {
-                if (prep.clean_obs[i].is_sbas) continue;
-                prep.sv_x[i] = tx_x[i];
-                prep.sv_y[i] = tx_y[i];
-                prep.sv_z[i] = tx_z[i];
-                prep.pr_m[i] += tx_pr[i];
-                udre_var[i] = tx_var[i];
+                if (prep.clean_obs[i].is_sbas) {
+                    kept_obs.push_back(prep.clean_obs[i]);
+                    kept_x.push_back(prep.sv_x[i]);
+                    kept_y.push_back(prep.sv_y[i]);
+                    kept_z.push_back(prep.sv_z[i]);
+                    kept_pr.push_back(prep.pr_m[i]);
+                    kept_udre.push_back(-1.0);
+                    kept_waas++;
+                } else if (tx_ok[i]) {
+                    kept_obs.push_back(prep.clean_obs[i]);
+                    kept_x.push_back(tx_x[i]);
+                    kept_y.push_back(tx_y[i]);
+                    kept_z.push_back(tx_z[i]);
+                    kept_pr.push_back(prep.pr_m[i] + tx_pr[i]);
+                    kept_udre.push_back(tx_var[i]);
+                }
             }
-            applied_gps = matched;
+            prep.clean_obs      = std::move(kept_obs);
+            prep.sv_x           = std::move(kept_x);
+            prep.sv_y           = std::move(kept_y);
+            prep.sv_z           = std::move(kept_z);
+            prep.pr_m           = std::move(kept_pr);
+            udre_var            = std::move(kept_udre);
+            N                   = prep.clean_obs.size();
+            prep.num_waas       = kept_waas;
+            prep.clean_gps_sats = matched;
+            applied_gps         = matched;
         }
     }
     WaasCorrections::instance().record_epoch_applied(applied_gps);

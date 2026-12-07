@@ -124,6 +124,12 @@ int main(int argc, char* argv[]) {
     int c2_tcp_fd = -1;
     std::vector<uint8_t> c2_tcp_rx;
     bool tcp_streaming = false;
+    auto last_tcp_rx_time = std::chrono::steady_clock::now();
+#ifdef MSG_NOSIGNAL
+    constexpr int kTcpSendFlags = MSG_NOSIGNAL;
+#else
+    constexpr int kTcpSendFlags = 0;
+#endif
 
     auto ensure_c2_tcp = [&]() -> bool {
         if (c2_tcp_fd >= 0) return true;
@@ -133,6 +139,12 @@ int main(int argc, char* argv[]) {
         if (!c2_resolved) return false;
         int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) return false;
+        int keepalive = 1;
+        setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
+#ifdef SO_NOSIGPIPE
+        int nosigpipe = 1;
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, sizeof(nosigpipe));
+#endif
         struct timeval tv{1, 0};
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -144,8 +156,9 @@ int main(int argc, char* argv[]) {
         if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
         c2_tcp_fd = fd;
         c2_tcp_rx.clear();
+        last_tcp_rx_time = std::chrono::steady_clock::now();
         const char* init_cmds = "STREAM ON\nVERSION\n";
-        send(c2_tcp_fd, init_cmds, std::strlen(init_cmds), MSG_NOSIGNAL);
+        send(c2_tcp_fd, init_cmds, std::strlen(init_cmds), kTcpSendFlags);
         tcp_streaming = true;
         return true;
     };
@@ -153,7 +166,7 @@ int main(int argc, char* argv[]) {
     auto send_c2 = [&](const std::string& cmd) {
         if (ensure_c2_tcp()) {
             std::string line = cmd + "\n";
-            ssize_t sent = send(c2_tcp_fd, line.data(), line.size(), MSG_NOSIGNAL);
+            ssize_t sent = send(c2_tcp_fd, line.data(), line.size(), kTcpSendFlags);
             if (sent == (ssize_t)line.size()) {
                 push_log("[C2/TCP -> " + target_host + "] " + cmd);
                 return;
@@ -418,14 +431,29 @@ int main(int argc, char* argv[]) {
         if (c2_tcp_fd < 0) return;
         uint8_t rbuf[4096];
         ssize_t n = 0;
+        bool got_bytes = false;
         while ((n = recv(c2_tcp_fd, rbuf, sizeof(rbuf), MSG_DONTWAIT)) > 0) {
             c2_tcp_rx.insert(c2_tcp_rx.end(), rbuf, rbuf + n);
+            got_bytes = true;
         }
-        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        if (got_bytes) {
+            last_tcp_rx_time = std::chrono::steady_clock::now();
+        } else if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
             close(c2_tcp_fd);
             c2_tcp_fd = -1;
             tcp_streaming = false;
+            push_log("[-] TCP stream closed; reconnecting...");
             return;
+        } else {
+            auto idle_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - last_tcp_rx_time).count();
+            if (idle_ms > 5000) {
+                close(c2_tcp_fd);
+                c2_tcp_fd = -1;
+                tcp_streaming = false;
+                push_log("[-] TCP stream stalled (>5s); reconnecting...");
+                return;
+            }
         }
         while (c2_tcp_rx.size() >= sizeof(RFE_Header_t) + 4U) {
             RFE_Header_t hdr{};
