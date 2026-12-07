@@ -80,6 +80,7 @@ NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
 NAVD_OBJ  = $(BUILD_DIR)/l1ifnavd.o $(NAV_CORE_OBJ)
 
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
+            $(BUILD_DIR)/RxshLink.o \
             $(BUILD_DIR)/NcursesDisplay.o \
             $(BUILD_DIR)/NcursesSkyMap.o \
             $(NAV_CORE_OBJ)
@@ -193,7 +194,7 @@ rxsh-host: | $(BIN_DIR)
 	$(RXSH_HOST_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -pthread $(RXSH_HOST_GC) \
 		-DL1IF_STATIC_VERSION -DCURRENT_HASH=\"$(GIT_HASH)\" \
 		-DCURRENT_DATE=\"$(shell date +%Y-%m-%d)\" -DAPP_NAME=\"rxsh\" \
-		src/rxsh.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
+		src/rxsh.cpp src/RxshLink.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
 		build/host_rxsh/l1if_hal_net.o build/host_rxsh/l1ifutil.o \
 		$(RXSH_HOST_LIBS) -o $(BIN_DIR)/rxsh-host
 
