@@ -47,10 +47,13 @@ bool reconnect_link(RxshGuiState& st, RxshLink& link) {
 
 void render_toolbar(RxshGuiState& st, RxshLink& link) {
     const GuiPalette pal = gui_get_palette(st.theme);
+    char lbl[36];
+
+    // Row 1: Connection, Theme, and Scale (never clips off right edge)
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Host:");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(150.0f);
+    ImGui::SetNextItemWidth(160.0f);
     const bool enter = ImGui::InputText("##host", st.host_input, sizeof(st.host_input),
                                         ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
@@ -59,9 +62,19 @@ void render_toolbar(RxshGuiState& st, RxshLink& link) {
         st.explicit_host = true;
         reconnect_link(st, link);
     }
+    ImGui::SameLine(0.0f, 14.0f);
+    std::snprintf(lbl, sizeof(lbl), "Theme: %s###theme_btn", gui_theme_name(st.theme));
+    if (ImGui::Button(lbl)) {
+        st.theme = gui_next_theme(st.theme);
+        gui_apply_theme(st.theme);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cycle Theme: Dark -> Classic -> Light");
+    ImGui::SameLine();
+    std::snprintf(lbl, sizeof(lbl), "Scale: %s###scale_btn", gui_scale_label(st.scale));
+    if (ImGui::Button(lbl)) gui_cycle_scale(st.scale);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cycle UI Scale (Ctrl+- / Ctrl+= / Ctrl+0)");
 
-    ImGui::SameLine(0.0f, 10.0f);
-    char lbl[36];
+    // Row 2: Receiver C2 controls
     std::snprintf(lbl, sizeof(lbl), "WAAS: %s###waas_btn", gui_waas_mode_str(st.active_waas_mode));
     if (ImGui::Button(lbl)) {
         st.active_waas_mode = (st.active_waas_mode == 0U) ? 1U : (st.active_waas_mode == 1U ? 2U : 0U);
@@ -104,17 +117,6 @@ void render_toolbar(RxshGuiState& st, RxshLink& link) {
     ImGui::SameLine();
     if (ImGui::Button("Purge 3")) st.send_c2_logged(link, "PURGE 3");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Level 3: Full Cold Purge (NVRAM + EEPROM)");
-    ImGui::SameLine(0.0f, 10.0f);
-    std::snprintf(lbl, sizeof(lbl), "%s###theme_btn", gui_theme_name(st.theme));
-    if (ImGui::Button(lbl)) {
-        st.theme = gui_next_theme(st.theme);
-        gui_apply_theme(st.theme);
-    }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cycle Theme: Dark -> Classic -> Light");
-    ImGui::SameLine();
-    std::snprintf(lbl, sizeof(lbl), "%s###scale_btn", gui_scale_label(st.scale));
-    if (ImGui::Button(lbl)) gui_cycle_scale(st.scale);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cycle UI Scale: 1.0x / 1.25x / 1.5x");
 }
 
 void render_status_bar(const RxshGuiState& st, const RxshLink& link) {
@@ -241,6 +243,17 @@ int main(int argc, char* argv[]) {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
+
+        if (!io.WantTextInput && (io.KeyCtrl || io.KeySuper)) {
+            if (ImGui::IsKeyPressed(ImGuiKey_Q, false))
+                g_running = false;
+            else if (ImGui::IsKeyPressed(ImGuiKey_0, false) || ImGui::IsKeyPressed(ImGuiKey_Keypad0, false))
+                gui_reset_scale(st.scale);
+            else if (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false))
+                gui_step_scale(st.scale, -1);
+            else if (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false))
+                gui_step_scale(st.scale, 1);
+        }
 
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->Pos);

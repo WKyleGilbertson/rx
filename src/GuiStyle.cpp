@@ -6,8 +6,8 @@
 
 namespace {
 
-constexpr float kUiScales[GuiScaleState::kNumScales] = {1.0f, 1.25f, 1.5f};
-constexpr const char* kUiScaleLabels[GuiScaleState::kNumScales] = {"1.0x", "1.25x", "1.5x"};
+constexpr float kUiScales[GuiScaleState::kNumScales] = {0.90f, 1.00f, 1.15f, 1.25f};
+constexpr const char* kUiScaleLabels[GuiScaleState::kNumScales] = {"0.90x", "1.00x", "1.15x", "1.25x"};
 
 constexpr const char* kFontCandidates[] = {
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -190,15 +190,15 @@ void gui_init_font_and_scale(GuiScaleState& scale) {
     }
     if (!scale.ttf_loaded) {
         io.Fonts->AddFontDefault();
-        scale.scale_idx = 1; // 1.25x fallback for default bitmap font
+        scale.scale_idx = 2; // 1.15x fallback for default bitmap font
     } else {
-        scale.scale_idx = 0; // 1.0x for 17 px TTF
+        scale.scale_idx = 1; // 1.00x for 17 px TTF
     }
     gui_apply_scale(scale);
 }
 
 void gui_apply_scale(const GuiScaleState& scale) {
-    const int idx = (scale.scale_idx >= 0 && scale.scale_idx < GuiScaleState::kNumScales) ? scale.scale_idx : 0;
+    const int idx = (scale.scale_idx >= 0 && scale.scale_idx < GuiScaleState::kNumScales) ? scale.scale_idx : 1;
     ImGui::GetIO().FontGlobalScale = kUiScales[idx];
 }
 
@@ -207,7 +207,20 @@ void gui_cycle_scale(GuiScaleState& scale) {
     gui_apply_scale(scale);
 }
 
+void gui_step_scale(GuiScaleState& scale, int delta) {
+    int next = scale.scale_idx + delta;
+    if (next < 0) next = 0;
+    if (next >= GuiScaleState::kNumScales) next = GuiScaleState::kNumScales - 1;
+    scale.scale_idx = next;
+    gui_apply_scale(scale);
+}
+
+void gui_reset_scale(GuiScaleState& scale) {
+    scale.scale_idx = 1; // 1.00x
+    gui_apply_scale(scale);
+}
+
 const char* gui_scale_label(const GuiScaleState& scale) {
-    const int idx = (scale.scale_idx >= 0 && scale.scale_idx < GuiScaleState::kNumScales) ? scale.scale_idx : 0;
+    const int idx = (scale.scale_idx >= 0 && scale.scale_idx < GuiScaleState::kNumScales) ? scale.scale_idx : 1;
     return kUiScaleLabels[idx];
 }

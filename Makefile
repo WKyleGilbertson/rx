@@ -169,8 +169,11 @@ install-service: $(BIN_DIR)/l1iftrkd $(BIN_DIR)/l1ifnavd
 
 clean:
 	rm -rf build $(BIN_DIR)
+HOST_TAG      := $(shell uname -s)_$(shell uname -m)
+HOST_BIN_DIR  := $(BIN_DIR)/$(HOST_TAG)
 HOST_TEST_CXX ?= g++
-HOST_TEST_DIR  := build/host_test
+HOST_TEST_DIR := build/host_test_$(HOST_TAG)
+HOST_RXSH_DIR := build/host_rxsh_$(HOST_TAG)
 HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_decoder \
                   $(HOST_TEST_DIR)/test_waas_corrections \
@@ -199,7 +202,7 @@ GUI_SDL_LIBS       = $(shell sdl2-config --libs 2>/dev/null || pkg-config --libs
 GUI_SYS_LIBS       = -lrt -lm -lpthread
 endif
 
-GUI_BUILD_DIR := build/host_gui
+GUI_BUILD_DIR := build/host_gui_$(HOST_TAG)
 IMGUI_DIR     := third_party/imgui
 GUI_IMGUI_OBJ := $(GUI_BUILD_DIR)/imgui.o \
                  $(GUI_BUILD_DIR)/imgui_draw.o \
@@ -214,7 +217,7 @@ GUI_APP_OBJ   := $(GUI_BUILD_DIR)/rxsh_gui.o \
                  $(GUI_BUILD_DIR)/GuiMaintTabs.o
 GUI_LINK_OBJ  := $(GUI_BUILD_DIR)/RxshLink.o
 
-$(GUI_BUILD_DIR):
+$(GUI_BUILD_DIR) $(HOST_BIN_DIR):
 	mkdir -p $@
 
 $(GUI_BUILD_DIR)/%.o: $(IMGUI_DIR)/%.cpp | $(GUI_BUILD_DIR)
@@ -229,21 +232,23 @@ $(GUI_LINK_OBJ): src/RxshLink.cpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUIL
 $(GUI_APP_OBJ): $(GUI_BUILD_DIR)/%.o: src/%.cpp inc/GuiStyle.hpp inc/RxshGuiState.hpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
 	$(GUI_CXX) -std=c++17 -Wall -Wextra -Werror -O2 $(INC_FLAGS) -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends $(GUI_SDL_CFLAGS) -c $< -o $@
 
-rxsh-gui: $(BIN_DIR)/rxsh-gui
+rxsh-gui: $(HOST_BIN_DIR)/rxsh-gui
+	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-gui"
 
-$(BIN_DIR)/rxsh-gui: $(GUI_IMGUI_OBJ) $(GUI_LINK_OBJ) $(GUI_APP_OBJ) | $(BIN_DIR)
+$(HOST_BIN_DIR)/rxsh-gui: $(GUI_IMGUI_OBJ) $(GUI_LINK_OBJ) $(GUI_APP_OBJ) | $(HOST_BIN_DIR)
 	$(GUI_CXX) -std=c++17 -O2 -o $@ $^ $(GUI_SDL_LIBS) $(GUI_SYS_LIBS)
 
-rxsh-host: | $(BIN_DIR)
-	mkdir -p build/host_rxsh
-	$(RXSH_HOST_CC) -std=c11 -Wall -O2 $(INC_FLAGS) -c src/l1if_hal_net.c -o build/host_rxsh/l1if_hal_net.o
-	$(RXSH_HOST_CC) -std=c11 -Wall -O2 -ffunction-sections -fdata-sections $(INC_FLAGS) -c src/l1ifutil.c -o build/host_rxsh/l1ifutil.o
+rxsh-host: | $(HOST_BIN_DIR)
+	mkdir -p $(HOST_RXSH_DIR)
+	$(RXSH_HOST_CC) -std=c11 -Wall -O2 $(INC_FLAGS) -c src/l1if_hal_net.c -o $(HOST_RXSH_DIR)/l1if_hal_net.o
+	$(RXSH_HOST_CC) -std=c11 -Wall -O2 -ffunction-sections -fdata-sections $(INC_FLAGS) -c src/l1ifutil.c -o $(HOST_RXSH_DIR)/l1ifutil.o
 	$(RXSH_HOST_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -pthread $(RXSH_HOST_GC) \
 		-DL1IF_STATIC_VERSION -DCURRENT_HASH=\"$(GIT_HASH)\" \
 		-DCURRENT_DATE=\"$(shell date +%Y-%m-%d)\" -DAPP_NAME=\"rxsh\" \
 		src/rxsh.cpp src/RxshLink.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
-		build/host_rxsh/l1if_hal_net.o build/host_rxsh/l1ifutil.o \
-		$(RXSH_HOST_LIBS) -o $(BIN_DIR)/rxsh-host
+		$(HOST_RXSH_DIR)/l1if_hal_net.o $(HOST_RXSH_DIR)/l1ifutil.o \
+		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
+	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
 
 test: $(HOST_TEST_BINS)
 	@for t in $(HOST_TEST_BINS); do ./$$t || exit 1; done

@@ -24,8 +24,8 @@ struct GuiPalette {
 };
 
 struct GuiScaleState {
-    static constexpr int kNumScales = 3;
-    int scale_idx = 0; // 0=1.0x, 1=1.25x, 2=1.5x
+    static constexpr int kNumScales = 4;
+    int scale_idx = 1; // 0=0.90x, 1=1.00x, 2=1.15x, 3=1.25x
     bool ttf_loaded = false;
 };
 
@@ -40,4 +40,6 @@ void gui_draw_led(float radius, uint32_t fill_col, GuiTheme theme);
 void gui_init_font_and_scale(GuiScaleState& scale);
 void gui_apply_scale(const GuiScaleState& scale);
 void gui_cycle_scale(GuiScaleState& scale);
+void gui_step_scale(GuiScaleState& scale, int delta);
+void gui_reset_scale(GuiScaleState& scale);
 const char* gui_scale_label(const GuiScaleState& scale);
