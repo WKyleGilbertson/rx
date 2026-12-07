@@ -4,6 +4,7 @@
 #include "PvtSolver.hpp"
 #include "EphemerisMath.hpp"
 #include "NavEkf.hpp"
+#include "NavTypes.hpp"
 
 inline std::string g_obs_drop_diag;
 
@@ -32,8 +33,6 @@ struct PreparedEpoch {
     std::vector<double> sigma_sat;
 };
 
-#include "NavTypes.hpp"
-
 class ObsPreprocessor {
 public:
     static void set_waas_mode(WaasMode mode);
@@ -43,4 +42,7 @@ public:
                                  NavEkf& ekf,
                                  double last_nom_tow,
                                  double last_clk_bias_m);
+
+private:
+    static void apply_waas_and_weights(PreparedEpoch& prep, double ref_lat, double ref_lon);
 };

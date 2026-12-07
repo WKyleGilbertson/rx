@@ -1,0 +1,143 @@
+#include "ObsPreprocessor.hpp"
+#include "WaasCorrections.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+
+static std::atomic<WaasMode> g_waas_mode{WaasMode::BETA0};
+
+void ObsPreprocessor::set_waas_mode(WaasMode mode) { g_waas_mode.store(mode); }
+WaasMode ObsPreprocessor::get_waas_mode() { return g_waas_mode.load(); }
+
+void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat, double ref_lon) {
+    // WAAS mode policy: OFF strips all SBAS; BETA0 uses GEOs only if < 5 GPS; BETA1 keeps GEOs
+    int gps_clean_cnt = 0;
+    for (const auto& co : prep.clean_obs) {
+        if (!co.is_sbas) gps_clean_cnt++;
+    }
+    WaasMode wmode = g_waas_mode.load();
+    bool strip_sbas = (wmode == WaasMode::OFF) ||
+                      (wmode == WaasMode::BETA0 && gps_clean_cnt >= 5);
+    if (strip_sbas) {
+        for (int i = (int)prep.clean_obs.size() - 1; i >= 0; --i) {
+            if (prep.clean_obs[i].is_sbas) {
+                prep.clean_obs.erase(prep.clean_obs.begin() + i);
+                prep.sv_x.erase(prep.sv_x.begin() + i);
+                prep.sv_y.erase(prep.sv_y.begin() + i);
+                prep.sv_z.erase(prep.sv_z.begin() + i);
+                prep.pr_m.erase(prep.pr_m.begin() + i);
+            }
+        }
+    }
+
+    size_t N = prep.clean_obs.size();
+    prep.num_sats = (int)N;
+    prep.num_waas = 0;
+    for (size_t i = 0; i < N; ++i) {
+        if (prep.clean_obs[i].is_sbas) prep.num_waas++;
+    }
+    prep.clean_gps_sats = (int)N - prep.num_waas;
+    if (N < 4 || prep.clean_gps_sats < 4) return;
+
+    // DO-229E BETA1: apply matched fast+long-term corrections when >= 4 GPS SVs match;
+    // prune uncorrected GPS SVs rather than mixing WNT/GPST or dropping the whole fleet.
+    std::vector<double> udre_var(N, -1.0);
+    int applied_gps = 0;
+    if (wmode == WaasMode::BETA1 && prep.clean_gps_sats >= 4) {
+        std::vector<double> tx_x = prep.sv_x, tx_y = prep.sv_y, tx_z = prep.sv_z;
+        std::vector<double> tx_pr(N, 0.0), tx_var(N, -1.0);
+        std::vector<bool> tx_ok(N, false);
+        int matched = 0;
+        for (size_t i = 0; i < N; ++i) {
+            if (prep.clean_obs[i].is_sbas) continue;
+            if (WaasCorrections::instance().apply_gps_correction(
+                    prep.clean_obs[i].prn, -1, prep.t_rx_nom,
+                    tx_x[i], tx_y[i], tx_z[i], tx_pr[i], tx_var[i])) {
+                tx_ok[i] = true;
+                matched++;
+            }
+        }
+        if (matched >= 4) {
+            std::vector<SatObservation> kept_obs;
+            std::vector<double> kept_x, kept_y, kept_z, kept_pr, kept_udre;
+            kept_obs.reserve(N);
+            kept_x.reserve(N); kept_y.reserve(N); kept_z.reserve(N);
+            kept_pr.reserve(N); kept_udre.reserve(N);
+            int kept_waas = 0;
+            for (size_t i = 0; i < N; ++i) {
+                if (prep.clean_obs[i].is_sbas) {
+                    kept_obs.push_back(prep.clean_obs[i]);
+                    kept_x.push_back(prep.sv_x[i]);
+                    kept_y.push_back(prep.sv_y[i]);
+                    kept_z.push_back(prep.sv_z[i]);
+                    kept_pr.push_back(prep.pr_m[i]);
+                    kept_udre.push_back(-1.0);
+                    kept_waas++;
+                } else if (tx_ok[i]) {
+                    kept_obs.push_back(prep.clean_obs[i]);
+                    kept_x.push_back(tx_x[i]);
+                    kept_y.push_back(tx_y[i]);
+                    kept_z.push_back(tx_z[i]);
+                    kept_pr.push_back(prep.pr_m[i] + tx_pr[i]);
+                    kept_udre.push_back(tx_var[i]);
+                }
+            }
+            prep.clean_obs      = std::move(kept_obs);
+            prep.sv_x           = std::move(kept_x);
+            prep.sv_y           = std::move(kept_y);
+            prep.sv_z           = std::move(kept_z);
+            prep.pr_m           = std::move(kept_pr);
+            udre_var            = std::move(kept_udre);
+            N                   = prep.clean_obs.size();
+            prep.num_sats       = (int)N;
+            prep.num_waas       = kept_waas;
+            prep.clean_gps_sats = matched;
+            applied_gps         = matched;
+        }
+    }
+    WaasCorrections::instance().record_epoch_applied(applied_gps);
+
+    // DO-229E §2.1.2.2.2.2 & Appendix J: Total Measurement Variance (w_i = 1 / sigma_i^2)
+    prep.w_sat.assign(N, 1.0);
+    prep.sigma_sat.assign(N, 3.0);
+    for (size_t i = 0; i < N; ++i) {
+        double az_d = 0.0, el_d = 45.0;
+        PvtSolver::compute_az_el(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
+                                 prep.xu, prep.yu, prep.zu, ref_lat, ref_lon, az_d, el_d);
+        double el_clamped = std::max(el_d, 5.0);
+        double el_rad     = el_clamped * (M_PI / 180.0);
+        double sin_el     = std::sin(el_rad);
+        double cos_el     = std::cos(el_rad);
+
+        double sigma_mp = 0.13 + 0.53 * std::exp(-el_clamped / 10.0);
+        if (el_clamped < 15.0) {
+            sigma_mp += 0.60 * (15.0 - el_clamped);
+        }
+
+        double cn0 = std::clamp(prep.clean_obs[i].cn0_dbhz, 30.0, 55.0);
+        double var_noise = 0.0625 * std::pow(10.0, (45.0 - cn0) / 10.0);
+        if (cn0 < 41.0) {
+            var_noise *= std::pow(10.0, (41.0 - cn0) / 5.0);
+        }
+        double var_warmup = 0.0;
+        if (prep.clean_obs[i].adr_valid && prep.clean_obs[i].lock_time_ms < 30000U) {
+            double lock_sec = std::max(1.0, (double)prep.clean_obs[i].lock_time_ms * 0.001);
+            var_warmup = 1.5 * ((30.0 / lock_sec) - 1.0);
+        }
+        double var_air = (sigma_mp * sigma_mp) + var_noise + var_warmup;
+
+        double var_tropo = (0.12 * 1.001) * (0.12 * 1.001) / (0.002001 + sin_el * sin_el);
+
+        double sin_z_prime = 0.9479801 * cos_el;
+        double f_pp_sq     = 1.0 / std::max(0.1, 1.0 - sin_z_prime * sin_z_prime);
+        double var_uire    = 2.25 * f_pp_sq;
+
+        double var_flt = (udre_var[i] > 0.0) ? udre_var[i] : (prep.clean_obs[i].is_sbas ? 12.0 : 4.0);
+
+        double var_total  = var_flt + var_uire + var_tropo + var_air;
+        prep.sigma_sat[i] = std::sqrt(var_total);
+        prep.w_sat[i]     = 1.0 / std::max(0.5, var_total);
+    }
+
+    prep.valid = true;
+}

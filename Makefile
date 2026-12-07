@@ -64,6 +64,7 @@ NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
                $(BUILD_DIR)/EphemerisMath.o \
                $(BUILD_DIR)/PvtSolver.o \
                $(BUILD_DIR)/ObsPreprocessor.o \
+               $(BUILD_DIR)/ObsWaasWeighting.o \
                $(BUILD_DIR)/NavEkf.o \
                $(BUILD_DIR)/VelocitySolver.o \
                $(BUILD_DIR)/EepromStorage.o \
@@ -174,7 +175,8 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_decoder \
                   $(HOST_TEST_DIR)/test_waas_corrections \
                   $(HOST_TEST_DIR)/test_l1if_proto \
-                  $(HOST_TEST_DIR)/test_ephemeris_math
+                  $(HOST_TEST_DIR)/test_ephemeris_math \
+                  $(HOST_TEST_DIR)/test_obs_preprocessor
 
 ifeq ($(shell uname -s),Darwin)
 RXSH_HOST_CC      := clang
@@ -221,6 +223,10 @@ $(HOST_TEST_DIR)/test_waas_corrections: tests/test_waas_corrections.cpp src/Waas
 $(HOST_TEST_DIR)/test_ephemeris_math: tests/test_ephemeris_math.cpp src/EphemerisMath.cpp inc/EphemerisMath.hpp inc/Ephemeris.h inc/ConstellationManager.hpp inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_ephemeris_math.cpp src/EphemerisMath.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_obs_preprocessor: tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp inc/ObsPreprocessor.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/PvtSolver.hpp inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d
