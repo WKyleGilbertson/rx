@@ -28,10 +28,10 @@ std::string NavEngine::format_stack_revisions() const {
     const char* trkd_ci = (shm_block_ && shm_block_->trkd_git_ci[0] != '\0')
                               ? shm_block_->trkd_git_ci
                               : "unknown";
-    return "[+] Stack Revisions: NAVD:" + fmt_rev(ver.GitCI, 8) +
+    return "[+] Stack Revs: NAVD:" + fmt_rev(ver.GitCI, 8) +
            " | TRKD:" + fmt_rev(trkd_ci, 8) +
            " | DRV:" + fmt_rev(ver.DrvGitCI, 8) +
-           " | GW:" + fmt_rev(ver.GwGitCI, 12);
+           " | GW:" + fmt_rev(ver.GwGitCI, 8);
 }
 
 std::string NavEngine::handle_c2_command(const std::string& cmd) {

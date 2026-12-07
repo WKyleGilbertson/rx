@@ -125,8 +125,8 @@ void NcursesDisplay::render(uint64_t epoch_ms,
     clrtoeol();
 
     move(4, 2);
-    std::string used_str = "In Fix: [";
-    std::string stby_str = "] | Tracked/Wait: [";
+    std::string used_str = "InFix: [";
+    std::string stby_str = "] | Trkd/Wait: [";
     for (int c = 0; c < NUM_CHANNELS; c++) {
         if (chans[c].state_str == "IDLE  " || chans[c].prn == 0) continue;
         bool in_fix = is_current_fix &&
