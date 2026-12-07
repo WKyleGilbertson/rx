@@ -92,7 +92,7 @@ TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-.PHONY: all rxsh rxsh-host l1iftrkd l1ifnavd seed_nvram clean test \
+.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd seed_nvram clean test \
         install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-seed_nvram install-service
 
 all: rxsh l1iftrkd l1ifnavd seed_nvram
@@ -183,12 +183,56 @@ RXSH_HOST_CC      := clang
 RXSH_HOST_CXX     := clang++
 RXSH_HOST_GC      := -Wl,-dead_strip
 RXSH_HOST_LIBS    := -lncurses -lm -lpthread
+GUI_CXX            = clang++
+GUI_SDL_PREFIX     = $(shell brew --prefix sdl2 2>/dev/null)
+GUI_SDL_CFLAGS     = $(shell sdl2-config --cflags 2>/dev/null || pkg-config --cflags sdl2 2>/dev/null || echo "-I$(GUI_SDL_PREFIX)/include/SDL2 -I$(GUI_SDL_PREFIX)/include")
+GUI_SDL_LIBS       = $(shell sdl2-config --libs 2>/dev/null || pkg-config --libs sdl2 2>/dev/null || echo "-L$(GUI_SDL_PREFIX)/lib -lSDL2")
+GUI_SYS_LIBS       = -lm -lpthread
 else
 RXSH_HOST_CC      := gcc
 RXSH_HOST_CXX     := $(HOST_TEST_CXX)
 RXSH_HOST_GC      := -Wl,--gc-sections
 RXSH_HOST_LIBS    := -lncurses -lrt -lm -lpthread
+GUI_CXX            = $(HOST_TEST_CXX)
+GUI_SDL_CFLAGS     = $(shell sdl2-config --cflags 2>/dev/null || pkg-config --cflags sdl2 2>/dev/null)
+GUI_SDL_LIBS       = $(shell sdl2-config --libs 2>/dev/null || pkg-config --libs sdl2 2>/dev/null)
+GUI_SYS_LIBS       = -lrt -lm -lpthread
 endif
+
+GUI_BUILD_DIR := build/host_gui
+IMGUI_DIR     := third_party/imgui
+GUI_IMGUI_OBJ := $(GUI_BUILD_DIR)/imgui.o \
+                 $(GUI_BUILD_DIR)/imgui_draw.o \
+                 $(GUI_BUILD_DIR)/imgui_tables.o \
+                 $(GUI_BUILD_DIR)/imgui_widgets.o \
+                 $(GUI_BUILD_DIR)/imgui_impl_sdl2.o \
+                 $(GUI_BUILD_DIR)/imgui_impl_sdlrenderer2.o
+GUI_APP_OBJ   := $(GUI_BUILD_DIR)/rxsh_gui.o \
+                 $(GUI_BUILD_DIR)/GuiStyle.o \
+                 $(GUI_BUILD_DIR)/GuiState.o \
+                 $(GUI_BUILD_DIR)/GuiMonitorTab.o \
+                 $(GUI_BUILD_DIR)/GuiMaintTabs.o
+GUI_LINK_OBJ  := $(GUI_BUILD_DIR)/RxshLink.o
+
+$(GUI_BUILD_DIR):
+	mkdir -p $@
+
+$(GUI_BUILD_DIR)/%.o: $(IMGUI_DIR)/%.cpp | $(GUI_BUILD_DIR)
+	$(GUI_CXX) -std=c++17 -O2 -I$(IMGUI_DIR) -I$(IMGUI_DIR)/backends $(GUI_SDL_CFLAGS) -c $< -o $@
+
+$(GUI_BUILD_DIR)/%.o: $(IMGUI_DIR)/backends/%.cpp | $(GUI_BUILD_DIR)
+	$(GUI_CXX) -std=c++17 -O2 -I$(IMGUI_DIR) -I$(IMGUI_DIR)/backends $(GUI_SDL_CFLAGS) -c $< -o $@
+
+$(GUI_LINK_OBJ): src/RxshLink.cpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
+	$(GUI_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -c $< -o $@
+
+$(GUI_APP_OBJ): $(GUI_BUILD_DIR)/%.o: src/%.cpp inc/GuiStyle.hpp inc/RxshGuiState.hpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
+	$(GUI_CXX) -std=c++17 -Wall -Wextra -Werror -O2 $(INC_FLAGS) -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends $(GUI_SDL_CFLAGS) -c $< -o $@
+
+rxsh-gui: $(BIN_DIR)/rxsh-gui
+
+$(BIN_DIR)/rxsh-gui: $(GUI_IMGUI_OBJ) $(GUI_LINK_OBJ) $(GUI_APP_OBJ) | $(BIN_DIR)
+	$(GUI_CXX) -std=c++17 -O2 -o $@ $^ $(GUI_SDL_LIBS) $(GUI_SYS_LIBS)
 
 rxsh-host: | $(BIN_DIR)
 	mkdir -p build/host_rxsh
