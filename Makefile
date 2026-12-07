@@ -72,6 +72,7 @@ NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
                $(BUILD_DIR)/ChannelUi.o \
                $(BUILD_DIR)/ChannelObs.o \
                $(BUILD_DIR)/NavEngine.o \
+               $(BUILD_DIR)/NavEngineC2.o \
                $(BUILD_DIR)/NavPvtLoop.o \
                $(BUILD_DIR)/NetworkInterface.o \
                $(BUILD_DIR)/NtripClient.o \

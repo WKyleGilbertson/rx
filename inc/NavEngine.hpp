@@ -51,7 +51,11 @@ private:
     void process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
                          uint64_t latched_epoch_ms,
                          int active_channels);
+    std::string format_stack_revisions() const;
+    std::string handle_c2_command(const std::string& cmd);
+    void publish_sensor_status(int active_channels);
     void emit_debug_msg(uint8_t level, uint8_t subsys, const std::string& msg);
+    void broadcast_sky_map();
 
     int spc_fd_ = -1;
     int shm_fd_ = -1;
@@ -65,7 +69,6 @@ private:
     BinaryLogger bin_log_;
     uint32_t ui_bcast_div_ = 0;
     uint64_t last_status_sec_ = 0;
-    void broadcast_sky_map();
 
     TrackingEpochSnapshot snap_{};
     std::array<ChannelUiSnapshot, NUM_CHANNELS> ui_chans_{};
