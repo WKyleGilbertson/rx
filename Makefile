@@ -170,6 +170,7 @@ HOST_TEST_CXX ?= g++
 HOST_TEST_DIR  := build/host_test
 HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_decoder \
+                  $(HOST_TEST_DIR)/test_waas_corrections \
                   $(HOST_TEST_DIR)/test_l1if_proto
 
 ifeq ($(shell uname -s),Darwin)
@@ -209,6 +210,10 @@ $(HOST_TEST_DIR)/test_l1if_proto: tests/test_l1if_proto.cpp inc/l1if_proto.h inc
 $(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_waas_corrections: tests/test_waas_corrections.cpp src/WaasCorrections.cpp inc/WaasCorrections.hpp
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_waas_corrections.cpp src/WaasCorrections.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d
