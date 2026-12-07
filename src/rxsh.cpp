@@ -233,7 +233,9 @@ int main(int argc, char* argv[]) {
     };
 
     auto record_packet = [&](const uint8_t* frame, size_t frame_len) {
-        if (!record_enabled) return;
+        if (!record_enabled || frame_len < sizeof(RFE_Header_t)) return;
+        uint8_t pt = frame[0];
+        if (pt == PKT_TYPE_UI_CHANNELS || pt == PKT_TYPE_SKY_MAP || pt == PKT_TYPE_PVT_JSON) return;
         if (!rec_fp) open_recorder(rec_rev_tag);
         if (!rec_fp) return;
         uint32_t crc = l1if_crc32q(frame, frame_len);
