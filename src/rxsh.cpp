@@ -562,6 +562,14 @@ int main(int argc, char* argv[]) {
             send_c2("PURGE 2");
         } else if (key == '9') {
             send_c2("PURGE 3");
+        } else if (key == 'w' || key == 'W') {
+            if (waas_mode == WaasMode::OFF) {
+                send_c2("WAAS BETA0");
+            } else if (waas_mode == WaasMode::BETA0) {
+                send_c2("WAAS BETA1");
+            } else {
+                send_c2("WAAS OFF");
+            }
         }
 
         usleep(20000); // 50 Hz UI/UDP poll
