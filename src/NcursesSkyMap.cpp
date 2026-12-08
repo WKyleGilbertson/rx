@@ -15,7 +15,7 @@ void NcursesDisplay::render_page3(const std::vector<SeedTarget>& targets,
     attroff(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
 
     bool is_current_fix = (pvt.valid && pvt.rx_tow_sec > 0.0 && pvt.num_sats >= 4);
-    mvprintw(3, 2, "Tracking: %d GPS | %d WAAS | In PVT Solution: %d SVs (Green=In Fix, Yellow=Tracked)",
+    mvprintw(3, 2, "Tracking: %d GPS | %d WAAS | In PVT Solution: %d SVs (Green=InFix, Yellow=Trkd)",
              active_gps, active_waas, is_current_fix ? (int)pvt.used_prns.size() : 0);
 
     mvprintw(5, 2, "PRN | Type     | SNR   | Dop (Hz)|  Az  |  El  | A | E | Status");
