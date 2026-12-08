@@ -44,12 +44,12 @@ double WaasIntegrity::ai_to_accel_mps2(uint8_t ai) {
 
 double WaasIntegrity::fast_corr_timeout_s(uint8_t ai, uint8_t iodf, bool has_mt7, bool pa_mode) {
     static constexpr double kPa[16] = {
-        12.0, 120.0, 100.0, 80.0, 60.0, 60.0, 40.0, 40.0,
-        30.0,  30.0,  20.0, 20.0, 16.0, 16.0, 12.0, 12.0
+        120.0, 120.0, 102.0,  90.0, 90.0, 78.0, 66.0, 54.0,
+         42.0,  30.0,  30.0,  18.0, 18.0, 18.0, 12.0, 12.0
     };
     static constexpr double kNpa[16] = {
-        18.0, 180.0, 150.0, 120.0, 90.0, 90.0, 60.0, 60.0,
-        45.0,  45.0,  30.0,  30.0, 24.0, 24.0, 18.0, 18.0
+        180.0, 180.0, 153.0, 135.0, 135.0, 117.0, 99.0, 81.0,
+         63.0,  45.0,  45.0,  27.0,  27.0,  27.0, 18.0, 18.0
     };
     if (!has_mt7 || iodf == 3U) return pa_mode ? 12.0 : 18.0;
     uint8_t idx = (ai < 16U) ? ai : 15U;
@@ -93,6 +93,19 @@ WaasDegradationParams WaasIntegrity::decode_mt10(const uint8_t* bits250, uint8_t
     d.t_rec        = rx_tow_sec;
     d.valid        = true;
     return d;
+}
+
+WaasIonoBandMask WaasIntegrity::decode_mt18(const uint8_t* bits250, uint8_t inv, double rx_tow_sec) {
+    WaasIonoBandMask bm{};
+    bm.num_bands = static_cast<uint8_t>(get_bits(bits250, inv, 14, 4));
+    bm.band      = static_cast<uint8_t>(get_bits(bits250, inv, 18, 4));
+    bm.iodi      = static_cast<uint8_t>(get_bits(bits250, inv, 22, 2));
+    for (int i = 0; i < 201; ++i) {
+        bm.mask[i] = static_cast<uint8_t>((bits250[24 + i] ^ inv) & 1U);
+    }
+    bm.t_rec = rx_tow_sec;
+    bm.valid = (bm.band <= 10U);
+    return bm;
 }
 
 WaasIonoBlock WaasIntegrity::decode_mt26(const uint8_t* bits250, uint8_t inv, double rx_tow_sec) {
@@ -162,18 +175,18 @@ int WaasIntegrity::decode_mt28_block(const uint8_t* bits250, uint8_t inv,
 }
 
 double WaasIntegrity::compute_mt28_delta_udre(const WaasCovMatrix& cov,
-                                              double los_e, double los_n, double los_u,
+                                              double los_x, double los_y, double los_z,
                                               double c_cov) {
     if (!cov.valid) return 1.0;
     const double scale = std::ldexp(1.0, static_cast<int>(cov.scale_exp) - 5);
-    const double l[4]  = {los_e, los_n, los_u, 1.0};
+    const double l[4]  = {los_x, los_y, los_z, 1.0};
     double norm_sq = 0.0;
     for (int r = 0; r < 4; ++r) {
         double vr = 0.0;
         for (int c = r; c < 4; ++c) vr += (cov.e[r][c] * scale) * l[c];
         norm_sq += vr * vr;
     }
-    return std::sqrt(std::max(0.0, norm_sq)) + std::max(0.0, c_cov);
+    return std::sqrt(std::max(0.0, norm_sq)) + std::max(0.0, c_cov) * scale;
 }
 
 bool WaasIntegrity::point_in_region(const WaasServiceRegion& reg, double lat_deg, double lon_deg) {
@@ -227,6 +240,12 @@ bool WaasIntegrity::ingest_integrity_msg(WaasGeoState& geo, uint8_t msg_type,
                                          double rx_tow_sec) {
     if (msg_type == 10U) {
         geo.mt10 = decode_mt10(bits250, inv, rx_tow_sec);
+        return true;
+    }
+    if (msg_type == 18U) {
+        WaasIonoBandMask bm = decode_mt18(bits250, inv, rx_tow_sec);
+        if (!bm.valid) return false;
+        geo.mt18[bm.band] = bm;
         return true;
     }
     if (msg_type == 26U) {

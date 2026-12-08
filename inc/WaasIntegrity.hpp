@@ -81,6 +81,15 @@ struct WaasServiceMsg {
     double  t_rec              = 0.0;
 };
 
+struct WaasIonoBandMask {
+    bool    valid     = false;
+    uint8_t num_bands = 0;
+    uint8_t band      = 0;
+    uint8_t iodi      = 0;
+    std::array<uint8_t, 201> mask{};
+    double  t_rec     = 0.0;
+};
+
 struct WaasIonoBlock {
     bool    valid = false;
     uint8_t band  = 0;
@@ -103,6 +112,7 @@ struct WaasGeoState {
     WaasDegradationParams        mt10{};
     std::array<WaasCovMatrix, 52> mt28{};
     std::vector<WaasServiceMsg>  mt27;
+    std::array<WaasIonoBandMask, 11> mt18{};
     std::unordered_map<uint16_t, WaasIonoBlock> mt26;
 };
 
@@ -112,6 +122,7 @@ struct WaasBeta2Eval {
     double dx_m              = 0.0;
     double dy_m              = 0.0;
     double dz_m              = 0.0;
+    double iono_delay_m      = 0.0;
     double delta_udre        = 1.0;
     double sigma_flt_var_m2  = 0.0;
     double sigma_uire_var_m2 = 0.0;
@@ -141,8 +152,9 @@ public:
     static constexpr double  KH_PA             = 6.0;   // DO-229E §J.1 PA/VNAV K_H
     static constexpr double  KV_PA             = 5.33;  // DO-229E §J.2 PA/VNAV K_V
     static constexpr double  TTA_SEC           = 6.2;   // DO-229E PA Time-to-Alert
-    static constexpr double PA_LTC_TIMEOUT_S  = 120.0;
-    static constexpr double PA_MT26_TIMEOUT_S = 300.0;
+    static constexpr double PA_LTC_TIMEOUT_S  = 240.0;
+    static constexpr double PA_MT18_TIMEOUT_S = 1200.0;
+    static constexpr double PA_MT26_TIMEOUT_S = 600.0;
     static constexpr double PA_MT10_TIMEOUT_S = 240.0;
     static constexpr double PA_MT28_TIMEOUT_S = 240.0;
     static constexpr double PA_MT7_TIMEOUT_S  = 240.0;
@@ -159,6 +171,7 @@ public:
     static double givei_to_var_m2(uint8_t givei);
 
     static WaasDegradationParams decode_mt10(const uint8_t* bits250, uint8_t inv, double rx_tow_sec);
+    static WaasIonoBandMask      decode_mt18(const uint8_t* bits250, uint8_t inv, double rx_tow_sec);
     static WaasIonoBlock         decode_mt26(const uint8_t* bits250, uint8_t inv, double rx_tow_sec);
     static WaasServiceMsg        decode_mt27(const uint8_t* bits250, uint8_t inv, double rx_tow_sec);
     static int                   decode_mt28_block(const uint8_t* bits250, uint8_t inv,
@@ -169,8 +182,16 @@ public:
                                                       double rx_tow_sec);
 
     static double compute_mt28_delta_udre(const WaasCovMatrix& cov,
-                                          double los_e, double los_n, double los_u,
+                                          double los_x, double los_y, double los_z,
                                           double c_cov = 0.0);
+    static void   compute_ipp(double rx_lat_deg, double rx_lon_deg,
+                              double az_deg, double el_deg,
+                              double& ipp_lat_deg, double& ipp_lon_deg);
+    static bool   interpolate_iono_ipp(const WaasGeoState& geo, double rx_tow_sec,
+                                       double rx_lat_deg, double rx_lon_deg,
+                                       double az_deg, double el_deg,
+                                       double& out_vert_delay_m, double& out_uive_var_m2,
+                                       double& out_age_s);
     static bool   point_in_region(const WaasServiceRegion& reg, double lat_deg, double lon_deg);
     static double resolve_mt27_delta_udre(const std::vector<WaasServiceMsg>& msgs,
                                           double lat_deg, double lon_deg,

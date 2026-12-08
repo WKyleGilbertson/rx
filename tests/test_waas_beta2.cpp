@@ -62,12 +62,28 @@ void send_mt25_zero(int geo, size_t n_slots, uint8_t iodp, double t) {
     }
 }
 
+void send_mt18_conus(int geo, double t) {
+    // Band 1: 115W (bits 145..149), 110W (bits 170..174), 105W (bits 195..199) for 30N..50N (15 IGPs -> block 0)
+    uint8_t f1[250]; init_frame(f1, 18);
+    set_bits(f1, 14, 4, 2U); set_bits(f1, 18, 4, 1U); set_bits(f1, 22, 2, 1U);
+    for (int k = 0; k < 5; ++k) { f1[24 + 145 + k] = 1; f1[24 + 170 + k] = 1; f1[24 + 195 + k] = 1; }
+    WaasCorrections::instance().ingest_message(geo, 18, f1, 0, t);
+    // Band 2: 100W (bits 19..23), 95W (bits 44..48), 90W (bits 69..73) for 30N..50N (15 IGPs -> block 0)
+    uint8_t f2[250]; init_frame(f2, 18);
+    set_bits(f2, 14, 4, 2U); set_bits(f2, 18, 4, 2U); set_bits(f2, 22, 2, 1U);
+    for (int k = 0; k < 5; ++k) { f2[24 + 19 + k] = 1; f2[24 + 44 + k] = 1; f2[24 + 69 + k] = 1; }
+    WaasCorrections::instance().ingest_message(geo, 18, f2, 0, t);
+}
+
 void send_mt26(int geo, uint8_t givei, double t) {
-    uint8_t f[250]; init_frame(f, 26);
-    set_bits(f, 14, 4, 2U); set_bits(f, 18, 4, 0U);
-    for (int k = 0; k < 15; ++k) { set_bits(f, 22 + k * 13, 9, 24U); set_bits(f, 22 + k * 13 + 9, 4, givei); }
-    set_bits(f, 217, 2, 1U);
-    WaasCorrections::instance().ingest_message(geo, 26, f, 0, t);
+    send_mt18_conus(geo, t);
+    for (uint32_t band : {1U, 2U}) {
+        uint8_t f[250]; init_frame(f, 26);
+        set_bits(f, 14, 4, band); set_bits(f, 18, 4, 0U);
+        for (int k = 0; k < 15; ++k) { set_bits(f, 22 + k * 13, 9, 24U); set_bits(f, 22 + k * 13 + 9, 4, givei); }
+        set_bits(f, 217, 2, 1U);
+        WaasCorrections::instance().ingest_message(geo, 26, f, 0, t);
+    }
 }
 
 void send_mt28_diag(int geo, uint8_t iodp, int s0, int s1, uint8_t exp, uint32_t diag, double t) {
@@ -193,27 +209,29 @@ void test_pa_timeouts_and_tta() {
     send_mt26(135, 4, T0); send_mt28_diag(135, 1, 1, 2, 5, 1, T0);
 
     WaasBeta2Eval ev{};
-    // Fast correction PA timeouts by MT 7 ai & IODF (excluded on next 0.2 s epoch << 6.2 s TTA)
-    assert(wc.evaluate_gps_beta2(1, 10, T0 + 11.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
-    assert(!wc.evaluate_gps_beta2(1, 10, T0 + 12.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
-    assert(wc.evaluate_gps_beta2(2, 10, T0 + 29.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
-    assert(!wc.evaluate_gps_beta2(2, 10, T0 + 30.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
-    send_mt2(135, 2, 3, 1, 2, T0 + 30.0); // IODF=3 enforces 12 s PA limit
+    // Fast correction PA timeouts by MT 7 ai & IODF (DO-229E Table 2-2: ai=0 -> 120 s, ai=8 -> 42 s)
+    assert(wc.evaluate_gps_beta2(1, 10, T0 + 119.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
+    assert(!wc.evaluate_gps_beta2(1, 10, T0 + 120.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
     assert(wc.evaluate_gps_beta2(2, 10, T0 + 41.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
     assert(!wc.evaluate_gps_beta2(2, 10, T0 + 42.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
+    send_mt2(135, 2, 3, 1, 2, T0 + 42.0); // IODF=3 enforces 12 s PA limit
+    assert(wc.evaluate_gps_beta2(2, 10, T0 + 53.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
+    assert(!wc.evaluate_gps_beta2(2, 10, T0 + 54.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
 
-    // 120 s PA long-term timeout
-    send_mt2(135, 2, 1, 1, 2, T0 + 115.0);
-    assert(wc.evaluate_gps_beta2(1, 10, T0 + 119.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
-    send_mt2(135, 2, 1, 1, 2, T0 + 120.0);
-    assert(!wc.evaluate_gps_beta2(1, 10, T0 + 120.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
+    // 240 s PA long-term timeout (DO-229E Table A-21)
+    send_mt10(135, T0 + 230.0); send_mt7(135, 2, 1, {0, 8}, T0 + 230.0);
+    send_mt28_diag(135, 1, 1, 2, 5, 1, T0 + 230.0);
+    send_mt2(135, 2, 1, 1, 2, T0 + 235.0);
+    assert(wc.evaluate_gps_beta2(1, 10, T0 + 239.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
+    send_mt2(135, 2, 1, 1, 2, T0 + 240.0);
+    assert(!wc.evaluate_gps_beta2(1, 10, T0 + 240.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
 
-    // 300 s MT 26 iono timeout
-    send_mt25_zero(135, 2, 1, T0 + 290.0); send_mt10(135, T0 + 290.0);
-    send_mt7(135, 2, 1, {0, 8}, T0 + 290.0); send_mt28_diag(135, 1, 1, 2, 5, 1, T0 + 290.0);
-    send_mt2(135, 2, 1, 1, 2, T0 + 298.0);
-    assert(wc.evaluate_gps_beta2(1, 10, T0 + 299.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
-    assert(!wc.evaluate_gps_beta2(1, 10, T0 + 300.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
+    // 600 s MT 26 iono timeout (DO-229E Table A-21)
+    send_mt25_zero(135, 2, 1, T0 + 590.0); send_mt10(135, T0 + 590.0);
+    send_mt7(135, 2, 1, {0, 8}, T0 + 590.0); send_mt28_diag(135, 1, 1, 2, 5, 1, T0 + 590.0);
+    send_mt2(135, 2, 1, 1, 2, T0 + 598.0);
+    assert(wc.evaluate_gps_beta2(1, 10, T0 + 599.0, RX_LAT, RX_LON, 45.0, 45.0, ev));
+    assert(!wc.evaluate_gps_beta2(1, 10, T0 + 600.2, RX_LAT, RX_LON, 45.0, 45.0, ev));
 }
 
 void seed_full_beta2(double t, uint8_t udrei, uint8_t cov_exp, uint32_t cov_diag) {
@@ -245,16 +263,34 @@ void test_beta2_protection_levels_and_gating() {
         };
     };
 
+    // 0. IPP bilinear isolation: distant Band 0 GIVEI=14 must NOT inflate local Colorado UIVE
+    {
+        PvtSolver::reset_ekf(); ObsPreprocessor::set_waas_mode(WaasMode::BETA2);
+        seed_full_beta2(T0, 2, 2, 8);
+        uint8_t f18_b0[250]; init_frame(f18_b0, 18);
+        set_bits(f18_b0, 14, 4, 3U); set_bits(f18_b0, 18, 4, 0U); set_bits(f18_b0, 22, 2, 1U);
+        for (int k = 0; k < 15; ++k) f18_b0[24 + k] = 1;
+        WaasCorrections::instance().ingest_message(135, 18, f18_b0, 0, T0);
+        uint8_t f26_b0[250]; init_frame(f26_b0, 26);
+        set_bits(f26_b0, 14, 4, 0U); set_bits(f26_b0, 18, 4, 0U);
+        for (int k = 0; k < 15; ++k) { set_bits(f26_b0, 22 + k * 13, 9, 24U); set_bits(f26_b0, 22 + k * 13 + 9, 4, 14U); }
+        set_bits(f26_b0, 217, 2, 1U);
+        WaasCorrections::instance().ingest_message(135, 26, f26_b0, 0, T0);
+        WaasBeta2Eval ev_iso{};
+        assert(WaasCorrections::instance().evaluate_gps_beta2(1, 10, T0, RX_LAT, RX_LON, 45.0, 45.0, ev_iso));
+        assert(ev_iso.sigma_uire_var_m2 < 1.0); // Local GIVEI=3 (~0.21 m^2), NOT Band 0 GIVEI=14 (187 m^2)
+    }
+
     // 1. Nominal Beta-2 (LNAV/VNAV): HAL <= 556 m, VAL <= 50 m
     PvtSolver::reset_ekf(); ObsPreprocessor::set_waas_mode(WaasMode::BETA2);
-    seed_full_beta2(T0, 2, 5, 1);
+    seed_full_beta2(T0, 2, 2, 8);
     PvtSolution sol = PvtSolver::solve(make_obs6(T0), guess);
     assert(sol.valid && sol.hpl_sbas_valid && sol.vpl_sbas_valid && sol.beta2_valid);
     assert(sol.hpl_sbas_m > 1.0 && sol.hpl_sbas_m <= WaasIntegrity::HAL_BETA2_M);
     assert(sol.vpl_sbas_m > 1.0 && sol.vpl_sbas_m <= WaasIntegrity::VAL_BETA2_M);
 
     // 2. VAL exceeded (> 50 m) while HAL <= 556 m -> fails down cleanly to Beta-1 horizontal
-    PvtSolver::reset_ekf(); seed_full_beta2(T0, 12, 5, 1);
+    PvtSolver::reset_ekf(); seed_full_beta2(T0, 12, 2, 8);
     PvtSolution sol_val = PvtSolver::solve(make_obs6(T0), guess);
     assert(sol_val.valid && sol_val.vpl_sbas_m > WaasIntegrity::VAL_BETA2_M);
     assert(sol_val.hpl_sbas_m <= WaasIntegrity::HAL_BETA2_M);
@@ -267,7 +303,7 @@ void test_beta2_protection_levels_and_gating() {
     assert(!sol_hal.hpl_sbas_valid && !sol_hal.vpl_sbas_valid && !sol_hal.beta2_valid);
 
     // 4. GEO MT 0 alert fails down to intrinsic GPS/FDE within 0.2 s (<= 6.2 s TTA)
-    PvtSolver::reset_ekf(); seed_full_beta2(T0, 2, 5, 1);
+    PvtSolver::reset_ekf(); seed_full_beta2(T0, 2, 2, 8);
     PvtSolution sol_ok = PvtSolver::solve(make_obs6(T0), guess);
     assert(sol_ok.valid && sol_ok.beta2_valid);
     uint8_t mt0[250]; init_frame(mt0, 0);

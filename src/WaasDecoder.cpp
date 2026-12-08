@@ -248,7 +248,7 @@ void WaasDecoder::handle_valid_frame(const uint8_t* bits, uint8_t inv, bool firs
                prn_, eph_.toa, eph_.x, eph_.y, eph_.z);
     } else {
         if (msg_type == 0 || msg_type == 1 || (msg_type >= 2 && msg_type <= 7) ||
-            msg_type == 10 || msg_type == 24 || msg_type == 25 ||
+            msg_type == 10 || msg_type == 18 || msg_type == 24 || msg_type == 25 ||
             msg_type == 26 || msg_type == 27 || msg_type == 28) {
             WaasCorrections::instance().ingest_message(prn_, msg_type, bits, inv, current_msg_start_tow_);
         }

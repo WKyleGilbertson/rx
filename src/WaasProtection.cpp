@@ -4,7 +4,225 @@
 
 namespace {
 constexpr double C_MPS   = 299792458.0;
-constexpr double DEG2RAD = 3.14159265358979323846 / 180.0;
+constexpr double PI_VAL  = 3.14159265358979323846;
+constexpr double DEG2RAD = PI_VAL / 180.0;
+constexpr double RE_IONO = 6378136.3;
+constexpr double HI_IONO = 350000.0;
+
+int wrap_lon_int(int lon_deg) {
+    while (lon_deg >= 180) lon_deg -= 360;
+    while (lon_deg < -180) lon_deg += 360;
+    return lon_deg;
+}
+
+int igp_index_in_band(int band, int lat_deg, int lon_deg) {
+    lon_deg = wrap_lon_int(lon_deg);
+    if (band >= 0 && band <= 8) {
+        int lon_start = -180 + band * 40;
+        if (lon_deg < lon_start || lon_deg > lon_start + 35) return -1;
+        if ((lon_deg - lon_start) % 5 != 0) return -1;
+        int idx = 0;
+        for (int c = 0; c < 8; ++c) {
+            int clon = lon_start + c * 5;
+            bool has_s85    = (((clon + 140) % 90 + 90) % 90 == 0);
+            bool has_mid_hi = ((c & 1) == 0);
+            bool has_n85    = (((clon + 180) % 90 + 90) % 90 == 0);
+            if (clon != lon_deg) {
+                idx += 23 + (has_mid_hi ? 4 : 0) + (has_s85 ? 1 : 0) + (has_n85 ? 1 : 0);
+                continue;
+            }
+            if (has_s85) {
+                if (lat_deg == -85) return idx;
+                idx++;
+            }
+            if (has_mid_hi) {
+                if (lat_deg == -75) return idx;
+                if (lat_deg == -65) return idx + 1;
+                idx += 2;
+            }
+            if (lat_deg >= -55 && lat_deg <= 55 && (lat_deg + 55) % 5 == 0) {
+                return idx + (lat_deg + 55) / 5;
+            }
+            idx += 23;
+            if (has_mid_hi) {
+                if (lat_deg == 65) return idx;
+                if (lat_deg == 75) return idx + 1;
+                idx += 2;
+            }
+            if (has_n85 && lat_deg == 85) return idx;
+            return -1;
+        }
+        return -1;
+    }
+    if (band == 9) {
+        if (lat_deg == 60 && (lon_deg + 180) % 5 == 0)  return (lon_deg + 180) / 5;
+        if (lat_deg == 65 && (lon_deg + 180) % 10 == 0) return 72  + (lon_deg + 180) / 10;
+        if (lat_deg == 70 && (lon_deg + 180) % 10 == 0) return 108 + (lon_deg + 180) / 10;
+        if (lat_deg == 75 && (lon_deg + 180) % 10 == 0) return 144 + (lon_deg + 180) / 10;
+        if (lat_deg == 85 && (lon_deg + 180) % 30 == 0) return 180 + (lon_deg + 180) / 30;
+        return -1;
+    }
+    if (band == 10) {
+        if (lat_deg == -60 && (lon_deg + 180) % 5 == 0)  return (lon_deg + 180) / 5;
+        if (lat_deg == -65 && (lon_deg + 180) % 10 == 0) return 72  + (lon_deg + 180) / 10;
+        if (lat_deg == -70 && (lon_deg + 180) % 10 == 0) return 108 + (lon_deg + 180) / 10;
+        if (lat_deg == -75 && (lon_deg + 180) % 10 == 0) return 144 + (lon_deg + 180) / 10;
+        if (lat_deg == -85 && lon_deg >= -170 && lon_deg <= 160 && (lon_deg + 170) % 30 == 0) {
+            return 180 + (lon_deg + 170) / 30;
+        }
+        return -1;
+    }
+    return -1;
+}
+
+struct IgpSample {
+    bool    in_mask    = false;
+    bool    monitored  = false;
+    bool    do_not_use = false;
+    double  delay_m    = 0.0;
+    uint8_t givei      = 15;
+    double  age_s      = 0.0;
+};
+
+IgpSample lookup_igp(const WaasGeoState& geo, int lat_deg, int lon_deg, double rx_tow_sec) {
+    IgpSample out{};
+    lon_deg = wrap_lon_int(lon_deg);
+    int cand_bands[2] = {(lon_deg + 180) / 40, -1};
+    if (cand_bands[0] < 0) cand_bands[0] = 0;
+    if (cand_bands[0] > 8) cand_bands[0] = 8;
+    if (lat_deg >= 60) cand_bands[1] = 9;
+    else if (lat_deg <= -60) cand_bands[1] = 10;
+
+    for (int ci = 0; ci < 2; ++ci) {
+        int b = cand_bands[ci];
+        if (b < 0 || b > 10) continue;
+        const WaasIonoBandMask& bm = geo.mt18[b];
+        if (!bm.valid) continue;
+        double dt_m18 = WaasIntegrity::wrap_week(rx_tow_sec - bm.t_rec);
+        if (dt_m18 < -2.0 || dt_m18 > WaasIntegrity::PA_MT18_TIMEOUT_S) continue;
+
+        int bit_idx = igp_index_in_band(b, lat_deg, lon_deg);
+        if (bit_idx < 0 || bit_idx >= 201 || bm.mask[bit_idx] == 0U) continue;
+
+        out.in_mask = true;
+        int ones = 0;
+        for (int i = 0; i < bit_idx; ++i) ones += (bm.mask[i] != 0U) ? 1 : 0;
+        int blk_id = ones / 15;
+        int slot_k = ones % 15;
+        auto it = geo.mt26.find(static_cast<uint16_t>((b << 4) | blk_id));
+        if (it == geo.mt26.end() || !it->second.valid || it->second.iodi != bm.iodi) continue;
+        const WaasIonoBlock& blk = it->second;
+        double dt_i = WaasIntegrity::wrap_week(rx_tow_sec - blk.t_rec);
+        if (dt_i < -2.0 || dt_i > WaasIntegrity::PA_MT26_TIMEOUT_S) continue;
+
+        if (blk.delay_m[slot_k] < 0.0) {
+            out.do_not_use = true;
+            out.monitored  = false;
+            return out;
+        }
+        if (blk.givei[slot_k] < 15U) {
+            out.monitored = true;
+            out.delay_m   = blk.delay_m[slot_k];
+            out.givei     = blk.givei[slot_k];
+            out.age_s     = std::max(0.0, dt_i);
+            return out;
+        }
+    }
+    return out;
+}
+
+bool eval_igp_cell(const WaasGeoState& geo, double rx_tow_sec,
+                   double ipp_lat, double ipp_lon,
+                   int lat1, int lat2, int lon1, int lon2,
+                   double& out_vert_delay_m, double& out_uive_var_m2, double& out_age_s,
+                   bool& cell_selected) {
+    cell_selected = false;
+    double dlat = static_cast<double>(lat2 - lat1);
+    double dlon = static_cast<double>(lon2 - lon1);
+    if (dlat <= 0.0 || dlon <= 0.0) return false;
+
+    double lon_rel = ipp_lon - static_cast<double>(lon1);
+    while (lon_rel < -180.0) lon_rel += 360.0;
+    while (lon_rel >= 180.0) lon_rel -= 360.0;
+    double x_pp = std::clamp(lon_rel / dlon, 0.0, 1.0);
+    double y_pp = std::clamp((ipp_lat - static_cast<double>(lat1)) / dlat, 0.0, 1.0);
+
+    // DO-229E Fig. A-19/A-20 corner numbering: v1=SE, v2=NE, v3=NW, v4=SW
+    IgpSample c[4] = {
+        lookup_igp(geo, lat1, lon2, rx_tow_sec),
+        lookup_igp(geo, lat2, lon2, rx_tow_sec),
+        lookup_igp(geo, lat2, lon1, rx_tow_sec),
+        lookup_igp(geo, lat1, lon1, rx_tow_sec)
+    };
+
+    int n_mask = 0;
+    for (int k = 0; k < 4; ++k) n_mask += c[k].in_mask ? 1 : 0;
+    if (n_mask < 3) return false;
+
+    auto tri_contains = [&](int miss) -> bool {
+        if (miss == 3) return (x_pp + y_pp >= 1.0 - 1e-9);
+        if (miss == 0) return (y_pp >= x_pp - 1e-9);
+        if (miss == 1) return (x_pp + y_pp <= 1.0 + 1e-9);
+        return (x_pp >= y_pp - 1e-9);
+    };
+
+    if (n_mask == 3) {
+        int miss_mask = -1;
+        for (int k = 0; k < 4; ++k) if (!c[k].in_mask) miss_mask = k;
+        if (!tri_contains(miss_mask)) return false;
+    }
+
+    cell_selected = true;
+    for (int k = 0; k < 4; ++k) {
+        if (c[k].in_mask && c[k].do_not_use) return false;
+    }
+
+    int n_mon = 0;
+    int miss_mon = -1;
+    for (int k = 0; k < 4; ++k) {
+        if (c[k].in_mask && c[k].monitored) n_mon++;
+        else miss_mon = k;
+    }
+    if (n_mon < 3) return false;
+
+    double w[4] = {0.0, 0.0, 0.0, 0.0};
+    if (n_mon == 4) {
+        w[0] = x_pp * (1.0 - y_pp);
+        w[1] = x_pp * y_pp;
+        w[2] = (1.0 - x_pp) * y_pp;
+        w[3] = (1.0 - x_pp) * (1.0 - y_pp);
+    } else {
+        if (!tri_contains(miss_mon)) return false;
+        if (miss_mon == 3) {
+            w[0] = 1.0 - y_pp; w[1] = x_pp + y_pp - 1.0; w[2] = 1.0 - x_pp;
+        } else if (miss_mon == 0) {
+            w[1] = x_pp; w[2] = y_pp - x_pp; w[3] = 1.0 - y_pp;
+        } else if (miss_mon == 1) {
+            w[0] = x_pp; w[2] = y_pp; w[3] = 1.0 - x_pp - y_pp;
+        } else {
+            w[0] = x_pp - y_pp; w[1] = y_pp; w[3] = 1.0 - x_pp;
+        }
+    }
+
+    double v_delay = 0.0, uive_var = 0.0, max_age = 0.0;
+    const WaasDegradationParams& deg = geo.mt10;
+    for (int k = 0; k < 4; ++k) {
+        if (w[k] <= 0.0) continue;
+        double gv    = WaasIntegrity::givei_to_var_m2(c[k].givei);
+        double dt_k  = c[k].age_s;
+        double eps_i = deg.c_iono_ramp * dt_k +
+                       ((deg.i_iono > 0.0) ? (deg.c_iono_step * std::floor(dt_k / deg.i_iono)) : 0.0);
+        double igp_v = deg.rss_iono ? (gv + eps_i * eps_i)
+                                    : std::pow(std::sqrt(std::max(0.0, gv)) + eps_i, 2.0);
+        v_delay  += w[k] * c[k].delay_m;
+        uive_var += w[k] * igp_v;
+        if (dt_k > max_age) max_age = dt_k;
+    }
+    out_vert_delay_m = v_delay;
+    out_uive_var_m2  = uive_var;
+    out_age_s        = max_age;
+    return true;
+}
 
 double wrap_day(double dt) {
     if (dt >  43200.0) dt -= 86400.0;
@@ -85,6 +303,75 @@ double WaasIntegrity::compute_sigma_uire_var(double uive_var_m2, double el_deg,
     return f_pp_sq * s_uive * s_uive;
 }
 
+void WaasIntegrity::compute_ipp(double rx_lat_deg, double rx_lon_deg,
+                                double az_deg, double el_deg,
+                                double& ipp_lat_deg, double& ipp_lon_deg) {
+    double phi_u  = rx_lat_deg * DEG2RAD;
+    double lam_u  = rx_lon_deg * DEG2RAD;
+    double az_r   = az_deg * DEG2RAD;
+    double el_r   = std::max(el_deg, 5.0) * DEG2RAD;
+    double ratio  = RE_IONO / (RE_IONO + HI_IONO);
+    double psi_pp = (0.5 * PI_VAL) - el_r - std::asin(std::clamp(ratio * std::cos(el_r), -1.0, 1.0));
+    double sp_pp  = std::clamp(std::sin(phi_u) * std::cos(psi_pp) +
+                               std::cos(phi_u) * std::sin(psi_pp) * std::cos(az_r), -1.0, 1.0);
+    double phi_pp = std::asin(sp_pp);
+    double cp_pp  = std::max(1e-9, std::cos(phi_pp));
+    double dlam   = std::asin(std::clamp(std::sin(psi_pp) * std::sin(az_r) / cp_pp, -1.0, 1.0));
+
+    bool polar_flip = false;
+    if (rx_lat_deg > 70.0 && std::tan(psi_pp) * std::cos(az_r) > std::tan(0.5 * PI_VAL - phi_u)) {
+        polar_flip = true;
+    } else if (rx_lat_deg < -70.0 && std::tan(psi_pp) * std::cos(az_r + PI_VAL) > std::tan(0.5 * PI_VAL + phi_u)) {
+        polar_flip = true;
+    }
+    double lam_pp = polar_flip ? (lam_u + PI_VAL - dlam) : (lam_u + dlam);
+    ipp_lat_deg = phi_pp / DEG2RAD;
+    ipp_lon_deg = lam_pp / DEG2RAD;
+    while (ipp_lon_deg >= 180.0) ipp_lon_deg -= 360.0;
+    while (ipp_lon_deg < -180.0) ipp_lon_deg += 360.0;
+}
+
+bool WaasIntegrity::interpolate_iono_ipp(const WaasGeoState& geo, double rx_tow_sec,
+                                         double rx_lat_deg, double rx_lon_deg,
+                                         double az_deg, double el_deg,
+                                         double& out_vert_delay_m, double& out_uive_var_m2,
+                                         double& out_age_s) {
+    double ipp_lat = 0.0, ipp_lon = 0.0;
+    compute_ipp(rx_lat_deg, rx_lon_deg, az_deg, el_deg, ipp_lat, ipp_lon);
+    if (std::fabs(ipp_lat) > 75.0) return false;
+
+    struct Cell { int lat1, lat2, lon1, lon2; };
+    Cell cells[4];
+    int n_cells = 0;
+
+    int lat5  = static_cast<int>(std::floor(ipp_lat / 5.0)) * 5;
+    int lon5  = static_cast<int>(std::floor(ipp_lon / 5.0)) * 5;
+    int lon10 = static_cast<int>(std::floor(ipp_lon / 10.0)) * 10;
+
+    if (std::fabs(ipp_lat) < 60.0) {
+        cells[n_cells++] = {lat5, lat5 + 5, lon5, lon5 + 5};
+        int lat10 = static_cast<int>(std::floor(ipp_lat / 10.0)) * 10;
+        cells[n_cells++] = {lat10, lat10 + 10, lon10, lon10 + 10};
+        int lat10_odd = static_cast<int>(std::floor((ipp_lat - 5.0) / 10.0)) * 10 + 5;
+        cells[n_cells++] = {lat10_odd, lat10_odd + 10, lon10, lon10 + 10};
+    } else {
+        cells[n_cells++] = {lat5, lat5 + 5, lon10, lon10 + 10};
+        int lat10_odd = static_cast<int>(std::floor((ipp_lat - 5.0) / 10.0)) * 10 + 5;
+        cells[n_cells++] = {lat10_odd, lat10_odd + 10, lon10, lon10 + 10};
+    }
+
+    for (int i = 0; i < n_cells; ++i) {
+        bool selected = false;
+        if (eval_igp_cell(geo, rx_tow_sec, ipp_lat, ipp_lon,
+                          cells[i].lat1, cells[i].lat2, cells[i].lon1, cells[i].lon2,
+                          out_vert_delay_m, out_uive_var_m2, out_age_s, selected)) {
+            return true;
+        }
+        if (selected) return false;
+    }
+    return false;
+}
+
 bool WaasIntegrity::evaluate_geo_beta2(const WaasGeoState& geo, uint8_t prn, int iode,
                                        double rx_tow_sec, double rx_lat_deg, double rx_lon_deg,
                                        double az_deg, double el_deg, WaasBeta2Eval& out) {
@@ -113,10 +400,16 @@ bool WaasIntegrity::evaluate_geo_beta2(const WaasGeoState& geo, uint8_t prn, int
     bool   iode_ok = (iode < 0) || (ltc.iode == static_cast<uint8_t>(iode));
     if (!iode_ok || ltc_age < -2.0 || ltc_age > PA_LTC_TIMEOUT_S) return false;
 
+    // DO-229E §A.4.4.16 Eq. A-48: 4-D user-to-satellite LOS unit vector in WGS-84 ECEF
     double az_r  = az_deg * DEG2RAD, el_r = el_deg * DEG2RAD;
     double los_e = std::cos(el_r) * std::sin(az_r);
     double los_n = std::cos(el_r) * std::cos(az_r);
     double los_u = std::sin(el_r);
+    double phi_u = rx_lat_deg * DEG2RAD, lam_u = rx_lon_deg * DEG2RAD;
+    double sp = std::sin(phi_u), cp = std::cos(phi_u), sl = std::sin(lam_u), cl = std::cos(lam_u);
+    double los_x = -sl * los_e - sp * cl * los_n + cp * cl * los_u;
+    double los_y =  cl * los_e - sp * sl * los_n + cp * sl * los_u;
+    double los_z =               cp      * los_n + sp      * los_u;
 
     const WaasCovMatrix& cov = geo.mt28[slot];
     double dt_cov = cov.valid ? wrap_week(rx_tow_sec - cov.t_rec) : 1e9;
@@ -124,23 +417,16 @@ bool WaasIntegrity::evaluate_geo_beta2(const WaasGeoState& geo, uint8_t prn, int
     bool   has_mt27 = false;
     double reg_dudre = resolve_mt27_delta_udre(geo.mt27, rx_lat_deg, rx_lon_deg, rx_tow_sec, has_mt27);
     if (!cov_ok && !has_mt27) return false;
-    double delta_udre = cov_ok ? compute_mt28_delta_udre(cov, los_e, los_n, los_u, 0.0) : reg_dudre;
+    double delta_udre = cov_ok
+        ? compute_mt28_delta_udre(cov, los_x, los_y, los_z, geo.mt10.c_covariance)
+        : reg_dudre;
 
-    bool   has_iono = false;
-    double uive_var = 0.0, dt_iono_sel = 0.0;
-    for (const auto& kv : geo.mt26) {
-        const WaasIonoBlock& blk = kv.second;
-        if (!blk.valid) continue;
-        double dt_i = wrap_week(rx_tow_sec - blk.t_rec);
-        if (dt_i < -2.0 || dt_i > PA_MT26_TIMEOUT_S) continue;
-        for (int k = 0; k < 15; ++k) {
-            if (blk.givei[k] < 15U && blk.delay_m[k] >= 0.0) {
-                double v = givei_to_var_m2(blk.givei[k]);
-                if (!has_iono || v > uive_var) { uive_var = v; dt_iono_sel = dt_i; has_iono = true; }
-            }
-        }
+    // DO-229E §A.4.4.10: IPP-based MT 18 / MT 26 bilinear (or 3-point) ionospheric interpolation
+    double vert_iono_m = 0.0, uive_var = 0.0, dt_iono_sel = 0.0;
+    if (!interpolate_iono_ipp(geo, rx_tow_sec, rx_lat_deg, rx_lon_deg,
+                              az_deg, el_deg, vert_iono_m, uive_var, dt_iono_sel)) {
+        return false;
     }
-    if (!has_iono) return false;
 
     double tod = std::fmod(rx_tow_sec, 86400.0);
     if (tod < 0.0) tod += 86400.0;
@@ -150,12 +436,15 @@ bool WaasIntegrity::evaluate_geo_beta2(const WaasGeoState& geo, uint8_t prn, int
     out.dz_m = ltc.dz_m + ltc.dvz_mps * dt_lt;
     out.pr_corr_m = fc.prc_m + fc.rrc_mps * std::max(0.0, dt_fc) +
                     (ltc.daf0_s + ltc.daf1_sps * dt_lt) * C_MPS;
-    out.delta_udre = delta_udre;
+    double sin_zp = 0.9479801 * std::cos(std::max(el_deg, 5.0) * DEG2RAD);
+    double f_pp   = 1.0 / std::sqrt(std::max(0.1, 1.0 - sin_zp * sin_zp));
+    out.iono_delay_m = vert_iono_m * f_pp;
+    out.delta_udre   = delta_udre;
     out.sigma_flt_var_m2 = compute_sigma_flt_var(
         udrei_to_var_m2(fc.udrei), delta_udre, geo.mt10, ai_eff, fc.iodf,
         has_mt7 ? static_cast<double>(geo.t_lat) : 0.0,
         dt_fc, fc.dt_rrc, ltc.vel_code, ltc_age, tod, ltc.t0_tod);
-    out.sigma_uire_var_m2 = compute_sigma_uire_var(uive_var, el_deg, geo.mt10, dt_iono_sel);
+    out.sigma_uire_var_m2 = compute_sigma_uire_var(uive_var, el_deg, geo.mt10, 0.0);
     out.valid = true;
     return true;
 }

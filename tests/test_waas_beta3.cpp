@@ -75,15 +75,29 @@ void send_mt25_zero(int geo, size_t n_slots, uint8_t iodp, double t) {
     }
 }
 
+void send_mt18_conus(int geo, double t) {
+    uint8_t f1[250]; init_frame(f1, 18);
+    set_bits(f1, 14, 4, 2U); set_bits(f1, 18, 4, 1U); set_bits(f1, 22, 2, 1U);
+    for (int k = 0; k < 5; ++k) { f1[24 + 145 + k] = 1; f1[24 + 170 + k] = 1; f1[24 + 195 + k] = 1; }
+    WaasCorrections::instance().ingest_message(geo, 18, f1, 0, t);
+    uint8_t f2[250]; init_frame(f2, 18);
+    set_bits(f2, 14, 4, 2U); set_bits(f2, 18, 4, 2U); set_bits(f2, 22, 2, 1U);
+    for (int k = 0; k < 5; ++k) { f2[24 + 19 + k] = 1; f2[24 + 44 + k] = 1; f2[24 + 69 + k] = 1; }
+    WaasCorrections::instance().ingest_message(geo, 18, f2, 0, t);
+}
+
 void send_mt26(int geo, uint8_t givei, double t) {
-    uint8_t f[250]; init_frame(f, 26);
-    set_bits(f, 14, 4, 2U); set_bits(f, 18, 4, 0U);
-    for (int k = 0; k < 15; ++k) {
-        set_bits(f, 22 + k * 13, 9, 24U);
-        set_bits(f, 22 + k * 13 + 9, 4, givei);
+    send_mt18_conus(geo, t);
+    for (uint32_t band : {1U, 2U}) {
+        uint8_t f[250]; init_frame(f, 26);
+        set_bits(f, 14, 4, band); set_bits(f, 18, 4, 0U);
+        for (int k = 0; k < 15; ++k) {
+            set_bits(f, 22 + k * 13, 9, 24U);
+            set_bits(f, 22 + k * 13 + 9, 4, givei);
+        }
+        set_bits(f, 217, 2, 1U);
+        WaasCorrections::instance().ingest_message(geo, 26, f, 0, t);
     }
-    set_bits(f, 217, 2, 1U);
-    WaasCorrections::instance().ingest_message(geo, 26, f, 0, t);
 }
 
 void send_mt28_diag(int geo, uint8_t iodp, int s0, int s1, uint8_t exp, uint32_t diag, double t) {
@@ -203,7 +217,7 @@ void test_beta3_end_to_end_and_tta() {
 
     // 1. Nominal Class Beta-3 LPV-200 pass (HPL < 40 m, VPL < 35 m -> phase_of_flight = 4)
     PvtSolver::reset_ekf(); ObsPreprocessor::set_waas_mode(WaasMode::BETA3);
-    seed_full_beta3(T0, 2, 3, 5, 1);
+    seed_full_beta3(T0, 2, 3, 2, 8);
     PvtSolution sol = PvtSolver::solve(make_obs6(T0), guess);
     assert(sol.valid && sol.hpl_sbas_valid && sol.vpl_sbas_valid && sol.beta2_valid && sol.beta3_valid);
     assert(sol.hpl_sbas_m > 1.0 && sol.hpl_sbas_m < WaasIntegrity::HAL_BETA3_M);
@@ -211,29 +225,29 @@ void test_beta3_end_to_end_and_tta() {
     assert(sol.phase_of_flight == WaasIntegrity::PHASE_LPV);
 
     // 2. VPL_SBAS ~ 42 m (in (35 m, 50 m]) while HPL <= 556 m -> clean fail-down to LNAV/VNAV (3)
-    PvtSolver::reset_ekf(); seed_full_beta3(T0, 7, 3, 5, 1);
+    PvtSolver::reset_ekf(); seed_full_beta3(T0, 7, 3, 2, 8);
     PvtSolution sol_vnav = PvtSolver::solve(make_obs6(T0), guess);
     assert(sol_vnav.valid && sol_vnav.hpl_sbas_m <= WaasIntegrity::HAL_BETA2_M);
     assert(sol_vnav.vpl_sbas_m > WaasIntegrity::VAL_BETA3_M && sol_vnav.vpl_sbas_m <= WaasIntegrity::VAL_BETA2_M);
     assert(sol_vnav.hpl_sbas_valid && sol_vnav.vpl_sbas_valid && sol_vnav.beta2_valid && !sol_vnav.beta3_valid);
     assert(sol_vnav.phase_of_flight == WaasIntegrity::PHASE_LNAV_VNAV);
 
-    // 3. PA vertical iono (MT 26) timeout (> 300 s) -> clean fail-down to LNAV (2) without dropping 3D fix
-    PvtSolver::reset_ekf(); seed_full_beta3(T0, 2, 3, 5, 1);
-    const double t_to = T0 + 301.0;
+    // 3. PA vertical iono (MT 26) timeout (> 600 s) -> clean fail-down to LNAV (2) without dropping 3D fix
+    PvtSolver::reset_ekf(); seed_full_beta3(T0, 2, 3, 2, 8);
+    const double t_to = T0 + 601.0;
     send_mt7(135, 2, 1, {0, 0, 0, 0, 0, 0}, t_to - 2.0);
     send_mt2(135, 6, 1, 1, 2, t_to - 1.0);
     send_mt10(135, t_to - 2.0); send_mt25_zero(135, 6, 1, t_to - 2.0);
-    send_mt28_diag(135, 1, 1, 2, 5, 1, t_to - 2.0);
-    send_mt28_diag(135, 1, 3, 4, 5, 1, t_to - 2.0);
-    send_mt28_diag(135, 1, 5, 6, 5, 1, t_to - 2.0);
+    send_mt28_diag(135, 1, 1, 2, 2, 8, t_to - 2.0);
+    send_mt28_diag(135, 1, 3, 4, 2, 8, t_to - 2.0);
+    send_mt28_diag(135, 1, 5, 6, 2, 8, t_to - 2.0);
     PvtSolution sol_lnav = PvtSolver::solve(make_obs6(t_to), guess);
     assert(sol_lnav.valid && sol_lnav.hpl_sbas_m <= WaasIntegrity::HAL_BETA2_M);
     assert(sol_lnav.hpl_sbas_valid && !sol_lnav.vpl_sbas_valid && !sol_lnav.beta2_valid && !sol_lnav.beta3_valid);
     assert(sol_lnav.phase_of_flight == WaasIntegrity::PHASE_LNAV);
 
     // 4. 6.2 s TTA alert on UDREI = 15 (single SV excluded immediately within 0.2 s <= 6.2 s)
-    PvtSolver::reset_ekf(); seed_full_beta3(T0, 2, 3, 5, 1);
+    PvtSolver::reset_ekf(); seed_full_beta3(T0, 2, 3, 2, 8);
     PvtSolution sol_ok = PvtSolver::solve(make_obs6(T0), guess);
     assert(sol_ok.valid && sol_ok.beta3_valid && sol_ok.phase_of_flight == WaasIntegrity::PHASE_LPV);
     send_mt6(135, 1, {15, 2, 2, 2, 2, 2}, T0 + 0.1);
@@ -251,7 +265,7 @@ void test_beta3_end_to_end_and_tta() {
     assert(sol_u14.phase_of_flight == WaasIntegrity::PHASE_ENROUTE);
 
     // 6. 6.2 s TTA alert on MT 0 (GEO Do Not Use) -> immediate En-Route (0), 3D fix preserved
-    PvtSolver::reset_ekf(); seed_full_beta3(T0, 2, 3, 5, 1);
+    PvtSolver::reset_ekf(); seed_full_beta3(T0, 2, 3, 2, 8);
     PvtSolution sol_ok2 = PvtSolver::solve(make_obs6(T0), guess);
     assert(sol_ok2.valid && sol_ok2.beta3_valid && sol_ok2.phase_of_flight == WaasIntegrity::PHASE_LPV);
     uint8_t mt0[250]; init_frame(mt0, 0);

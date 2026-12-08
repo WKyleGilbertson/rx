@@ -27,15 +27,18 @@ void WaasCorrections::record_epoch_applied(int n_applied) {
 
 std::string WaasCorrections::status_summary() const {
     std::lock_guard<std::mutex> lk(mtx_);
-    size_t max_ltc = 0;
+    size_t max_ltc = 0, max_mt18 = 0;
     for (const auto& kv : geos_) {
         if (kv.second.ltc.size() > max_ltc) max_ltc = kv.second.ltc.size();
+        size_t bcnt = 0;
+        for (const auto& bm : kv.second.mt18) { if (bm.valid) bcnt++; }
+        if (bcnt > max_mt18) max_mt18 = bcnt;
     }
-    char buf[160];
+    char buf[192];
     std::snprintf(buf, sizeof(buf),
-                  "geos=%zu mt1=%u fast=%u ltc=%u ltc_svs=%zu mt10=%u mt26=%u mt27=%u mt28=%u applied=%d",
+                  "geos=%zu mt1=%u fast=%u ltc=%u ltc_svs=%zu mt10=%u mt18_b=%zu mt26=%u mt27=%u mt28=%u applied=%d",
                   geos_.size(), mt1_cnt_, fast_cnt_, ltc_cnt_, max_ltc,
-                  mt10_cnt_, mt26_cnt_, mt27_cnt_, mt28_cnt_, last_applied_);
+                  mt10_cnt_, max_mt18, mt26_cnt_, mt27_cnt_, mt28_cnt_, last_applied_);
     return std::string(buf);
 }
 
@@ -117,12 +120,12 @@ void WaasCorrections::ingest_message(int geo_prn, uint8_t msg_type,
     WaasGeoState& geo = geos_[geo_prn];
 
     if (msg_type == 0U) { geo.mt0_tow = rx_tow_sec; return; }
-    if (msg_type == 10U || msg_type == 26U || msg_type == 27U || msg_type == 28U) {
+    if (msg_type == 10U || msg_type == 18U || msg_type == 26U || msg_type == 27U || msg_type == 28U) {
         if (WaasIntegrity::ingest_integrity_msg(geo, msg_type, bits250, inv, rx_tow_sec)) {
             if (msg_type == 10U) mt10_cnt_++;
             else if (msg_type == 26U) mt26_cnt_++;
             else if (msg_type == 27U) mt27_cnt_++;
-            else mt28_cnt_++;
+            else if (msg_type == 28U) mt28_cnt_++;
         }
         return;
     }
