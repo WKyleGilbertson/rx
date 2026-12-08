@@ -1,4 +1,5 @@
 #include "ObsPreprocessor.hpp"
+#include "EphemerisMath.hpp"
 #include "WaasCorrections.hpp"
 #include <algorithm>
 #include <atomic>
@@ -76,14 +77,30 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
                     kept_flt.push_back(-1.0); kept_uire.push_back(-1.0);
                     kept_waas++;
                 } else if (evals[i].valid) {
-                    double waas_iono_corr = (wmode == WaasMode::BETA2 || wmode == WaasMode::BETA3)
-                                                ? evals[i].iono_delay_m
-                                                : 0.0;
+                    double iono_swap_m = 0.0;
+                    if (wmode == WaasMode::BETA2 || wmode == WaasMode::BETA3) {
+                        double klob_m = 0.0;
+                        double r_rx = std::sqrt(prep.xu * prep.xu + prep.yu * prep.yu + prep.zu * prep.zu);
+                        if (r_rx >= 6000000.0) {
+                            double lat_p = 0.0, lon_p = 0.0, alt_p = 0.0;
+                            EphemerisMath::ecef_to_lla(prep.xu, prep.yu, prep.zu, lat_p, lon_p, alt_p);
+                            double az_p = 0.0, el_p = 0.0;
+                            EphemerisMath::compute_az_el(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
+                                                         prep.xu, prep.yu, prep.zu, lat_p, lon_p, az_p, el_p);
+                            if (el_p >= 2.0) {
+                                klob_m = EphemerisMath::klobuchar_iono_delay(
+                                    lat_p, lon_p, az_p, el_p, prep.clean_obs[i].tx_time_sec,
+                                    ConstellationManager::getInstance().getIono());
+                            }
+                        }
+                        // Remove Klobuchar applied in ObsPreprocessor::prepare() and subtract WAAS slant iono
+                        iono_swap_m = klob_m - evals[i].iono_delay_m;
+                    }
                     kept_obs.push_back(prep.clean_obs[i]);
                     kept_x.push_back(prep.sv_x[i] + evals[i].dx_m);
                     kept_y.push_back(prep.sv_y[i] + evals[i].dy_m);
                     kept_z.push_back(prep.sv_z[i] + evals[i].dz_m);
-                    kept_pr.push_back(prep.pr_m[i] + evals[i].pr_corr_m + waas_iono_corr);
+                    kept_pr.push_back(prep.pr_m[i] + evals[i].pr_corr_m + iono_swap_m);
                     kept_flt.push_back(evals[i].sigma_flt_var_m2);
                     kept_uire.push_back(evals[i].sigma_uire_var_m2);
                 }
