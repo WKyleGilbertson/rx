@@ -206,8 +206,13 @@ int main(int argc, char* argv[]) {
             record_enabled = true;
             if (i + 1 < argc && argv[i + 1][0] != '-') record_dir = argv[++i];
         } else if (!arg.empty() && arg[0] != '-') {
-            target_host = arg;
-            explicit_host = true;
+            if (!explicit_host) {
+                target_host = arg;
+                explicit_host = true;
+            } else {
+                record_enabled = true;
+                record_dir = arg;
+            }
         }
     }
 
