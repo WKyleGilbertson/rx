@@ -3,30 +3,41 @@
 Real-time GPS/SBAS baseband tracking and navigation software for the **L1IFCape** and **BeagleV-Fire** PolarFire SoC platform.
 
 ### Architecture
-The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigation/logging, and thin terminal/network clients across four layers backed by a shared pure-C Hardware Abstraction Layer (`libl1if_hal.a`):
+The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigation/logging, and thin terminal/GUI/network clients across four layers backed by a shared pure-C Hardware Abstraction Layer (`libl1if_hal.a`):
 * **`l1iftrkd` (Layer 1 — Pure C11 Hard-RT Daemon, `systemd`):** Runs at `SCHED_FIFO` priority 90, closing 8 parallel carrier/code tracking loops (PLL/FLL/DLL) on every 1 ms FPGA interrupt (`MS_IRQ`) via `/dev/spc` and publishing coherent `I/Q` correlator epochs over a lockless SPSC shared-memory ring buffer (`/dev/shm/l1if_telemetry`).
 * **`l1ifnavd` (Layers 2–3 — Headless C++17 Navigation Daemon, `systemd`):**
   * **Acquisition (`AcqEng` / `SearchManager`):** Hardware-accelerated UIO 16K FFT parallel code-phase search, Almanac-targeted single-bin channel mining, and automatic 20 s open-sky fallback when channels are idle.
-  * **Navigation & Integrity (`NavDecoder` / `WaasDecoder` / `ObsPreprocessor`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 9 GEO ephemeris + raw `0x16` frames), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
+  * **Navigation & WAAS Beta-1 (`NavDecoder` / `WaasDecoder` / `WaasCorrections` / `ObsPreprocessor` / `ObsWaasWeighting`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 9 GEO ephemeris + MT 0/1/2–5/7/24/25 fast & long-term differential corrections with UDRE variance weighting), runtime-selectable `WAAS OFF|BETA0|BETA1` modes (8-hr soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
   * **PVT & Time Discipline (`PvtSolver` / `NavEkf` / `l1if_hal_spc`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM FDE, SiT5155 I2C DCTCXO frequency + phase discipline, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
-  * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), unified `CRC-32Q` binary wire & `.bin` disk logging (`inc/l1if_proto.h`, UDP `16367`–`16370`), and optional NTRIP RTCMv3 ingest.
-* **`rxsh` & Off-Board Tools (Layer 4 — Stateless UDP/mDNS Clients):** Thin 3-page `ncurses` dashboard (`rxsh [host.local|ip]`), cross-platform Python monitor (`tools/l1if_monitor.py`), and `.bin`-native soak/accuracy scripts (`audit_soak.py`, `plot_pvt_error.py`) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
+  * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `NavEngineC2` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), unified `CRC-32Q` binary wire & on-demand `.bin` disk logging (`inc/l1if_proto.h`, UDP `16368`–`16370`, TCP/UDP `16367` C2 with `OK`/`ERR` replies and optional TCP `STREAM ON` binary push), and optional NTRIP RTCMv3 ingest.
+* **`rxsh`, `rxsh-gui` & Off-Board Tools (Layer 4 — Stateless Clients via `RxshLink`):** Shared UDP/TCP C2 + revision-keyed `.bin` recorder powering both the 3-page `ncurses` dashboard (`rxsh` / `rxsh-host`) and the cross-platform Dear ImGui + SDL2 desktop GUI (`rxsh-gui`), plus Python monitor/analysis scripts (`tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
 
 ### Build, Test & Run
-Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present):
+Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present). Host client targets isolate outputs per platform under `bin/<OS>_<ARCH>/` (e.g., `bin/Linux_x86_64/`, `bin/Darwin_arm64/`).
+
 ```bash
-# Host unit tests (x86_64) & full build
+# Host unit tests (6 suites, zero /dev/* deps) & RISC-V cross-compile
 make test
-make -j$(nproc)
+make -j16
+
+# Native host TUI -> bin/<OS>_<ARCH>/rxsh-host
+make rxsh-host
+./bin/$(uname -s)_$(uname -m)/rxsh-host beaglev.local [--record logs]
+
+# Cross-platform desktop GUI -> bin/<OS>_<ARCH>/rxsh-gui
+# Requires SDL2: sudo apt install libsdl2-dev (Linux) or brew install sdl2 (macOS)
+make rxsh-gui
+./bin/$(uname -s)_$(uname -m)/rxsh-gui beaglev.local
 
 # Install systemd services & binaries on BeagleV-Fire
 sudo make install-service install-rxsh install-seed_nvram
 systemctl status l1iftrkd.service l1ifnavd.service
 
-# Attach local or remote TUI (zero impact on running daemons)
-rxsh                  # local on BeagleV
-./bin/rxsh beaglev.local   # remote via mDNS / IP (built via: make rxsh-host)
+# Local TUI on BeagleV-Fire (zero impact on running daemons)
+rxsh
 ```
+
+Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `16367` (`WAAS OFF`, `WAAS BETA0`, `WAAS BETA1`, `WAAS STATUS`). Local on-board `.bin` logging in `l1ifnavd` is off by default and can be toggled with `--bin-log` or C2 `BINLOG ON|OFF` (or recorded remotely from `rxsh` / `rxsh-gui`).
 
 ### Documentation
 * **Binary Wire & `.bin` Disk Log ICD:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`inc/l1if_proto.h`, `tools/l1if_proto.py`)
@@ -38,24 +49,28 @@ rxsh                  # local on BeagleV
                       rx — Software Layer & File Map
 ===========================================================================
 
- [Layer 4: Thin Clients & Analysis Tools — rxsh (C++17) & Python]
-   src/rxsh.cpp                  Stateless UDP/mDNS TUI & C2 client
-   ├── NcursesDisplay.hpp/.cpp   Pages 1–2 (Channels, PVT & Integrity)
-   ├── NcursesSkyMap.cpp         Page 3 (On-demand 0x17 Sky Map)
+ [Layer 4: Thin Clients & Analysis Tools — rxsh / rxsh-gui (C++17) & Python]
+   src/RxshLink.cpp              Shared UDP/TCP 16367 C2 & .bin recorder
+   ├── src/rxsh.cpp              Stateless UDP/TCP/mDNS ncurses TUI
+   │    ├── NcursesDisplay       Pages 1–2 (Channels, PVT & Integrity)
+   │    └── NcursesSkyMap        Page 3 (On-demand 0x17 Sky Map)
+   ├── src/rxsh_gui.cpp          Cross-platform Dear ImGui + SDL2 GUI
+   │    └── Gui{Style,State,MonitorTab,MaintTabs} (+ third_party/imgui/)
    └── tools/l1if_proto.py       CRC-32Q parser, l1if_monitor.py, audit_soak.py
                                ▲
                                │ UDP 16368 (Nav), 16369 (1kHz), 16370 (Obs/UI)
-                               ▼ UDP 16367 (C2) | /tmp/l1if/nav_*.bin
+                               ▼ TCP/UDP 16367 (C2 / STREAM) | logs/*.bin
  [Layer 3: Headless Navigation, PVT & Networking — l1ifnavd (C++17, 5 Hz)]
    src/l1ifnavd.cpp              Headless systemd daemon (--no-debug-log)
-   ├── NavEngine.hpp/.cpp        50 Hz executive, C2 dispatch & 1 Hz status
+   ├── NavEngine / NavEngineC2   50 Hz executive, C2 dispatch & 1 Hz status
    ├── NavPvtLoop.cpp            5 Hz PVT, 1PPS/RTC/SiT5155 steer & 0x12/0x14
    ├── PvtSolver.hpp/.cpp        WLS + 4-sigma RAIM FDE + EKF orchestrator
-   │    ├── ObsPreprocessor      Coarse median, WAAS 1-ms snap, DO-229E wts
+   │    ├── ObsPreprocessor      Coarse median, WAAS 1-ms snap & Hatch filter
+   │    ├── ObsWaasWeighting     WAAS OFF/BETA0/BETA1 selection & UDRE weights
    │    ├── EphemerisMath        Keplerian orbits, Klobuchar, Saastamoinen
    │    ├── VelocitySolver       3D Doppler WLS & ENU velocity
    │    └── NavEkf               8-state EKF (pos, vel, clk bias/drift)
-   ├── NetworkInterface / NtripClient   UDP broadcasters, C2 & RTCMv3 ingest
+   ├── NetworkInterface / NtripClient   UDP broadcasters, TCP/UDP C2 & RTCMv3
    └── BinaryLogger.hpp/.cpp     Buffered CRC-32Q .bin session recorder
                                ▲
                                │ Observations & Decoded Ephemeris
@@ -64,7 +79,8 @@ rxsh                  # local on BeagleV
    │    └── AcqEng.h/.cpp        16K Hardware FFT parallel code-phase search
    ├── ChannelManager / ChannelSync / ChannelUi / ChannelObs
    │    ├── NavDecoder / NavAlmanac   IS-GPS-200 SF 1–5 + DO-229E verify
-   │    └── WaasDecoder.hpp/.cpp 500-sps Viterbi, CRC-24Q, MT 9 + 0x16 frames
+   │    ├── WaasDecoder.hpp/.cpp 500-sps Viterbi, CRC-24Q, MT 9 + 0x16 frames
+   │    └── WaasCorrections      DO-229E MT 0/1/2–5/7/24/25 fast & LTC store
    ├── ConstellationManager.hpp  Thread-safe GPS/WAAS ephemeris & almanac DB
    └── StartupManager / EepromStorage / NvramStorage (COLD..HOT boot)
                                ▲
