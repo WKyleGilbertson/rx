@@ -14,3 +14,10 @@ seed_nvram
 *.png
 ntrip.conf
 logs/
+bin/
+imgui.ini
+__pycache__/
+.antigravity/
+.antigravityignore
+ptp/
+update_context.sh
