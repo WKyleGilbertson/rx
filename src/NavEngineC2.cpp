@@ -82,7 +82,9 @@ std::string NavEngine::handle_c2_command(const std::string& cmd) {
         return "OK DBGLOG OFF";
     } else if (cmd == "WAAS" || cmd == "WAAS STATUS") {
         WaasMode wm = search_mgr_.get_waas_mode();
-        const char* s = (wm == WaasMode::OFF) ? "OFF" : (wm == WaasMode::BETA0 ? "BETA0" : "BETA1");
+        const char* s = (wm == WaasMode::OFF) ? "OFF" :
+                        (wm == WaasMode::BETA0 ? "BETA0" :
+                        (wm == WaasMode::BETA1 ? "BETA1" : "BETA2"));
         return std::string("OK WAAS ") + s + " | " + WaasCorrections::instance().status_summary();
     } else if (cmd == "WAAS OFF") {
         search_mgr_.set_waas_mode(WaasMode::OFF);
@@ -99,6 +101,11 @@ std::string NavEngine::handle_c2_command(const std::string& cmd) {
         ObsPreprocessor::set_waas_mode(WaasMode::BETA1);
         if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> BETA1 (6 GPS / 2 WAAS)");
         return "OK WAAS BETA1";
+    } else if (cmd == "WAAS BETA2") {
+        search_mgr_.set_waas_mode(WaasMode::BETA2);
+        ObsPreprocessor::set_waas_mode(WaasMode::BETA2);
+        if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> BETA2 (6 GPS / 2 WAAS, LNAV/VNAV)");
+        return "OK WAAS BETA2";
     } else if (cmd == "VERSION") {
         std::string rev_msg = format_stack_revisions();
         emit_debug_msg(1, 0, rev_msg);

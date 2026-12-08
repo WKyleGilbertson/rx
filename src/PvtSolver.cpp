@@ -3,6 +3,7 @@
 #include "NavEkf.hpp"
 #include "ObsPreprocessor.hpp"
 #include "VelocitySolver.hpp"
+#include "WaasIntegrity.hpp"
 
 namespace {
 static NavEkf g_ekf;
@@ -90,12 +91,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
             double scale = 1000000.0 / step_len;
             delta[0] *= scale; delta[1] *= scale; delta[2] *= scale; delta[3] *= scale;
         }
-
-        xu  += delta[0];
-        yu  += delta[1];
-        zu  += delta[2];
-        cdt += delta[3];
-
+        xu += delta[0]; yu += delta[1]; zu += delta[2]; cdt += delta[3];
         if (step_len < 1e-4) break;
     }
 
@@ -106,30 +102,21 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         double r = std::sqrt(dx*dx + dy*dy + dz*dz);
         double h[4] = { -dx/r, -dy/r, -dz/r, 1.0 };
         for (int row = 0; row < 4; ++row)
-            for (int col = 0; col < 4; ++col)
-                HT_H[row][col] += h[row] * h[col];
+            for (int col = 0; col < 4; ++col) HT_H[row][col] += h[row] * h[col];
     }
     double q_xyz[3][3] = {{0}};
     bool q_ok = true;
     for (int axis = 0; axis < 3; ++axis) {
-        double e_vec[4] = {0, 0, 0, 0};
+        double e_vec[4] = {0, 0, 0, 0}, col_inv[4] = {0};
         e_vec[axis] = 1.0;
-        double col_inv[4] = {0};
         if (solve_4x4(HT_H, e_vec, col_inv)) {
             for (int r = 0; r < 3; ++r) q_xyz[r][axis] = col_inv[r];
-        } else {
-            q_ok = false;
-        }
+        } else { q_ok = false; }
     }
     double tr_xyz = q_xyz[0][0] + q_xyz[1][1] + q_xyz[2][2];
-    if (q_ok && tr_xyz > 0.0 && tr_xyz < 10000.0) {
-        sol.pdop = std::sqrt(tr_xyz);
-    }
+    if (q_ok && tr_xyz > 0.0 && tr_xyz < 10000.0) sol.pdop = std::sqrt(tr_xyz);
 
-    sol.x_ecef = xu;
-    sol.y_ecef = yu;
-    sol.z_ecef = zu;
-    sol.clock_bias_m = cdt;
+    sol.x_ecef = xu; sol.y_ecef = yu; sol.z_ecef = zu; sol.clock_bias_m = cdt;
     ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
 
     if (q_ok && tr_xyz > 0.0 && tr_xyz < 10000.0) {
@@ -268,32 +255,35 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
             VelocitySolver::update_ekf_range_rates(prep, vst, g_ekf);
 
-            sol.x_ecef = g_ekf.x[0];
-            sol.y_ecef = g_ekf.x[1];
-            sol.z_ecef = g_ekf.x[2];
+            sol.x_ecef = g_ekf.x[0]; sol.y_ecef = g_ekf.x[1]; sol.z_ecef = g_ekf.x[2];
             sol.clock_bias_m = g_ekf.x[3];
             ecef_to_lla(sol.x_ecef, sol.y_ecef, sol.z_ecef, sol.lat_deg, sol.lon_deg, sol.alt_m);
-
-            sol.vx_ecef = g_ekf.x[4];
-            sol.vy_ecef = g_ekf.x[5];
-            sol.vz_ecef = g_ekf.x[6];
+            sol.vx_ecef = g_ekf.x[4]; sol.vy_ecef = g_ekf.x[5]; sol.vz_ecef = g_ekf.x[6];
             sol.clock_drift_ppb = (g_ekf.x[7] / C_MPS) * 1e9;
             sol.vel_valid = true;
-
             VelocitySolver::update_enu_velocity(sol);
         }
         g_last_clk_bias_m = sol.clock_bias_m;
+
+        // 6. DO-229E Protection Levels (HPL_SBAS K_H=6.0, VPL_SBAS K_V=5.33) & Beta-2 Gating
+        WaasProtectionLevels pl = WaasIntegrity::compute_protection_levels(
+            prep.sv_x, prep.sv_y, prep.sv_z, prep.sigma_sat,
+            sol.x_ecef, sol.y_ecef, sol.z_ecef, sol.lat_deg, sol.lon_deg,
+            prep.waas_beta2_active, prep.waas_beta1_active);
+        sol.hpl_sbas_m     = pl.hpl_sbas_m;
+        sol.vpl_sbas_m     = pl.vpl_sbas_m;
+        sol.hpl_sbas_valid = pl.hpl_sbas_valid;
+        sol.vpl_sbas_valid = pl.vpl_sbas_valid;
+        sol.beta2_valid    = pl.beta2_valid;
 
         // Compute exact bias-corrected Time of Fix (TOF) and 200ms grid offset
         double true_rx_gps = prep.t_rx_nom - (sol.clock_bias_m / C_MPS);
         if (true_rx_gps >= 604800.0) true_rx_gps -= 604800.0;
         if (true_rx_gps < 0.0)       true_rx_gps += 604800.0;
-
         double t_rx_grid = std::round(true_rx_gps * 5.0) * 0.200;
         sol.latch_offset_ms = wrap_week_crossover(t_rx_grid - true_rx_gps) * 1000.0;
         if (t_rx_grid >= 604800.0) t_rx_grid -= 604800.0;
         if (t_rx_grid < 0.0)       t_rx_grid += 604800.0;
-
         sol.rx_tow_sec = (std::fabs(sol.latch_offset_ms) < 1.5) ? t_rx_grid : true_rx_gps;
     }
 

@@ -70,6 +70,10 @@ struct RxshUiState {
             pvt.speed_mps = p.speed_mps; pvt.heading_deg = p.heading_deg;
             pvt.clock_bias_m = p.clock_bias_m; pvt.clock_drift_ppb = p.clock_drift_ppb;
             pvt.pdop = p.pdop; pvt.rx_tow_sec = p.rx_tow_sec;
+            pvt.hpl_sbas_m = p.hpl_m; pvt.vpl_sbas_m = p.vpl_m;
+            pvt.hpl_sbas_valid = ((p.valid_mask & L1IF_PVT_VALID_HPL_SBAS) != 0);
+            pvt.vpl_sbas_valid = ((p.valid_mask & L1IF_PVT_VALID_VPL_SBAS) != 0);
+            pvt.beta2_valid    = pvt.vpl_sbas_valid;
             if (p.gps_week > 0) gps_week = p.gps_week;
             if (pvt.valid) last_pvt_rx_time = std::chrono::steady_clock::now();
             got_telemetry = true;
@@ -171,6 +175,7 @@ void handle_key(int key, RxshUiState& st, RxshLink& link) {
         case 'w': case 'W':
             if (st.waas_mode == WaasMode::OFF)        link.send_c2("WAAS BETA0");
             else if (st.waas_mode == WaasMode::BETA0) link.send_c2("WAAS BETA1");
+            else if (st.waas_mode == WaasMode::BETA1) link.send_c2("WAAS BETA2");
             else                                      link.send_c2("WAAS OFF");
             break;
         default: break;

@@ -1,35 +1,9 @@
 #pragma once
-#include <array>
 #include <cstdint>
 #include <mutex>
 #include <string>
 #include <unordered_map>
-
-struct WaasFastCorr {
-    bool    valid   = false;
-    double  prc_m   = 0.0;
-    double  rrc_mps = 0.0;
-    double  t_of    = 0.0;
-    uint8_t udrei   = 15;
-    uint8_t iodf    = 0;
-    uint8_t ai      = 0;
-};
-
-struct WaasLongTermCorr {
-    bool    valid    = false;
-    uint8_t iode     = 0;
-    uint8_t vel_code = 0;
-    double  dx_m     = 0.0;
-    double  dy_m     = 0.0;
-    double  dz_m     = 0.0;
-    double  daf0_s   = 0.0;
-    double  dvx_mps  = 0.0;
-    double  dvy_mps  = 0.0;
-    double  dvz_mps  = 0.0;
-    double  daf1_sps = 0.0;
-    double  t0_tod   = 0.0;
-    double  t_rec    = 0.0;
-};
+#include "WaasIntegrity.hpp"
 
 class WaasCorrections {
 public:
@@ -49,23 +23,22 @@ public:
                               double& sv_x, double& sv_y, double& sv_z,
                               double& pr_corr_m, double& udre_var_m2) const;
 
-    static double udrei_to_var_m2(uint8_t udrei);
+    bool evaluate_gps_beta2(uint8_t prn, int iode, double rx_tow_sec,
+                            double rx_lat_deg, double rx_lon_deg,
+                            double az_deg, double el_deg,
+                            WaasBeta2Eval& out) const;
+
+    bool get_degradation_params(int geo_prn, WaasDegradationParams& out) const;
+    bool get_cov_matrix(int geo_prn, uint8_t prn, WaasCovMatrix& out) const;
+    double get_region_delta_udre(int geo_prn, double lat_deg, double lon_deg,
+                                 double rx_tow_sec, bool& has_active) const;
+
+    static double udrei_to_var_m2(uint8_t udrei) { return WaasIntegrity::udrei_to_var_m2(udrei); }
 
 private:
-    struct GeoState {
-        double mt0_tow = -1e9;
-        uint8_t iodp = 0;
-        bool has_mask = false;
-        std::array<uint8_t, 52> slot_to_prn{};
-        std::array<WaasFastCorr, 52> fast{};
-        std::unordered_map<uint8_t, WaasLongTermCorr> ltc;
-    };
-
-    static uint32_t get_bits(const uint8_t* bits, uint8_t inv, int start, int len);
-    static int32_t get_signed(const uint8_t* bits, uint8_t inv, int start, int len);
-    static void parse_ltc_half(GeoState& geo, const uint8_t* bits, uint8_t inv,
+    static void parse_ltc_half(WaasGeoState& geo, const uint8_t* bits, uint8_t inv,
                                int start_bit, double rx_tow_sec);
-    static void update_fast_slot(GeoState& geo, int slot, double prc_m,
+    static void update_fast_slot(WaasGeoState& geo, int slot, double prc_m,
                                  uint8_t udrei, uint8_t iodf, double rx_tow_sec);
 
     mutable std::mutex mtx_;
@@ -73,6 +46,10 @@ private:
     uint32_t mt1_cnt_ = 0;
     uint32_t fast_cnt_ = 0;
     uint32_t ltc_cnt_ = 0;
+    uint32_t mt10_cnt_ = 0;
+    uint32_t mt26_cnt_ = 0;
+    uint32_t mt27_cnt_ = 0;
+    uint32_t mt28_cnt_ = 0;
     int last_applied_ = 0;
-    std::unordered_map<int, GeoState> geos_;
+    std::unordered_map<int, WaasGeoState> geos_;
 };

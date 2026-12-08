@@ -31,17 +31,18 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ## Active Next Priorities
 
-### Priority 1: DO-178B Level B Test & Verification Expansion [NEXT]
-- Expand the host unit test suite (`make test`) with deterministic coverage of `NavEkf`, `PvtSolver`, `NavDecoder`, and `ChannelSync`.
-- Add `make lint` static-analysis gate, GCC `--coverage` MC/DC branch/condition reporting, and an on-target `test-riscv` equivalence test binary to verify `x86_64` vs. `riscv64` floating-point parity.
+### Priority 1: WAAS Class Beta-2 Vertical Integrity (LNAV/VNAV: HAL = 556 m, VAL = 50 m) [IN PROGRESS]
+- Decode DO-229E **MT 10** (degradation parameters), **MT 26** (ionospheric grid GIVEI/timeout), **MT 27** (SBAS service region polygons/priorities), and **MT 28** (clock-ephemeris covariance matrix with exact LOS $\delta\text{UDRE}$ projection) in `WaasDecoder` / `WaasCorrections` / `WaasIntegrity`.
+- Enforce DO-229E Table A-21 PA/VNAV timeouts (fast corrections by `IODF`/MT 7, 120 s long-term, 300 s MT 26 iono) within the 6.2 s Time-to-Alert and compute full observation variance $\sigma_i^2 = \sigma_{\text{flt}}^2 + \sigma_{\text{UIRE}}^2 + \sigma_{\text{air}}^2 + \sigma_{\text{tropo}}^2$ in `ObsWaasWeighting`.
+- Compute `HPL_SBAS` ($K_H = 6.0$) and `VPL_SBAS` ($K_V = 5.33 \cdot \sigma_U$) at $\ge 1\text{ Hz}$ ($\le 0.7\text{ s}$ latency), gate Beta-2 (LNAV/VNAV) validity against `HAL = 556.0 m` (0.3 NM) and `VAL = 50.0 m` with automatic fail-down to Beta-1 / FDE, populate `hpl_m` / `vpl_m` and `L1IF_PVT_VALID_HPL_SBAS` / `L1IF_PVT_VALID_VPL_SBAS` in `0x12 NAV_PVT_BIN`, and expose `WAAS BETA2` via C2 and `rxsh-gui`.
 
-### Priority 2: WAAS Class Beta-3 Integrity & Precision Approach
-- Decode DO-229E **MT 10** (degradation parameters), **MT 27** (SBAS service messages), and **MT 28** (clock-ephemeris covariance matrix) inside `WaasCorrections` (alongside ionospheric grid corrections as needed for LPV).
-- Implement full DO-229E LPV `HPL`/`VPL` computation and alert-limit gating in `PvtSolver`/`ObsWaasWeighting`, populating `L1IF_PVT_VALID_HPL_SBAS` / `L1IF_PVT_VALID_VPL_SBAS` in `0x12 NAV_PVT_BIN`.
+### Priority 2: WAAS Class Beta-3 Precision Approach (LPV: HAL = 40 m, VAL = 35 m)
+- Decode DO-229E **MT 18** ionospheric grid point (IGP) masks and implement full 4-point bilinear IPP vertical-to-slant delay/GIVEI interpolation for MT 26 ionospheric grid corrections.
+- Tighten alert-limit gating and airborne multipath/noise qualification to DO-229E Class Beta-3 LPV (`HAL = 40 m`, `VAL = 35 m`), exposing `WAAS BETA3` across C2 and client UIs.
 
-### Priority 3: Phase 4 — Isolated RTK Sidecar Partition (`l1ifrtkd`) & Replay Gate
-- Keep the primary DO-229E `PvtSolver`/`NavEkf` and 1PPS steering strictly isolated from external differential corrections.
-- Run an isolated sidecar process (`l1ifrtkd` or off-board client) consuming `SYNC_OBS` (`0x14`) + `RAW_NAV_FRAME` (`0x16`) alongside RTCMv3 corrections from `ntrip.conf` to compute a parallel cm-level `rtk_pvt` solution.
+### Priority 3: DO-178B Level B Verification & Phase 4 Isolated RTK Sidecar (`l1ifrtkd`)
+- Add `make lint` static-analysis gate, GCC `--coverage` MC/DC branch/condition reporting, and an on-target `test-riscv` equivalence binary to verify `x86_64` vs. `riscv64` floating-point parity.
+- Keep the primary DO-229E `PvtSolver`/`NavEkf` and 1PPS steering strictly isolated from external differential corrections; run an isolated sidecar (`l1ifrtkd` or off-board client) consuming `SYNC_OBS` (`0x14`) + `RAW_NAV_FRAME` (`0x16`) alongside RTCMv3 corrections from `ntrip.conf`.
 - Add `l1ifnavd --replay soak.bin` to `make test` as a golden deterministic regression gate.
 
 ---

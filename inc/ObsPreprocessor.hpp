@@ -24,6 +24,8 @@ struct PreparedEpoch {
     int num_sats = 0;
     int num_waas = 0;
     int clean_gps_sats = 0;
+    bool waas_beta1_active = false;
+    bool waas_beta2_active = false;
     std::vector<SatObservation> clean_obs;
     std::vector<double> sv_x;
     std::vector<double> sv_y;

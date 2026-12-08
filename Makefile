@@ -57,6 +57,8 @@ NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
                $(BUILD_DIR)/NavAlmanac.o \
                $(BUILD_DIR)/WaasDecoder.o \
                $(BUILD_DIR)/WaasCorrections.o \
+               $(BUILD_DIR)/WaasIntegrity.o \
+               $(BUILD_DIR)/WaasProtection.o \
                $(BUILD_DIR)/SearchManager.o \
                $(BUILD_DIR)/SearchScanner.o \
                $(BUILD_DIR)/SearchEviction.o \
@@ -179,6 +181,7 @@ HOST_TEST_CXXFLAGS := -std=c++17 -Wall -Wextra -Werror $(HOST_TEST_EXTRA_FLAGS) 
 HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_decoder \
                   $(HOST_TEST_DIR)/test_waas_corrections \
+                  $(HOST_TEST_DIR)/test_waas_beta2 \
                   $(HOST_TEST_DIR)/test_l1if_proto \
                   $(HOST_TEST_DIR)/test_ephemeris_math \
                   $(HOST_TEST_DIR)/test_obs_preprocessor \
@@ -349,37 +352,41 @@ $(HOST_TEST_DIR)/test_l1if_proto: tests/test_l1if_proto.cpp inc/l1if_proto.h inc
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_l1if_proto.cpp -o $@
 
-$(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h
+$(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_waas_corrections: tests/test_waas_corrections.cpp src/WaasCorrections.cpp inc/WaasCorrections.hpp
+$(HOST_TEST_DIR)/test_waas_corrections: tests/test_waas_corrections.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_corrections.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_corrections.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_waas_beta2: tests/test_waas_beta2.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_beta2.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_ephemeris_math: tests/test_ephemeris_math.cpp src/EphemerisMath.cpp inc/EphemerisMath.hpp inc/Ephemeris.h inc/ConstellationManager.hpp inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_ephemeris_math.cpp src/EphemerisMath.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_obs_preprocessor: tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp inc/ObsPreprocessor.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/PvtSolver.hpp inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_obs_preprocessor: tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/ObsPreprocessor.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/PvtSolver.hpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_nav_ekf: tests/test_nav_ekf.cpp src/NavEkf.cpp src/EphemerisMath.cpp inc/NavEkf.hpp inc/EphemerisMath.hpp inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_nav_ekf.cpp src/NavEkf.cpp src/EphemerisMath.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_pvt_solver: tests/test_pvt_solver.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_pvt_solver: tests/test_pvt_solver.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_pvt_solver.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_pvt_solver.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/NavDecoder.h inc/ChannelManager.hpp inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/NavDecoder.h inc/ChannelManager.hpp inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/ChannelManager.hpp inc/NavDecoder.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/ChannelManager.hpp inc/NavDecoder.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d

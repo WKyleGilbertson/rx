@@ -133,11 +133,15 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
 
     // 0x12: NAV_PVT_BIN (5 Hz UDP + .bin)
     l1if_nav_pvt_bin_t pvt_bin{};
-    pvt_bin.nav_state       = (last_pvt_.num_waas > 0) ? L1IF_NAV_STATE_SBAS :
-                              (!last_pvt_.provisional ? L1IF_NAV_STATE_RAIM : L1IF_NAV_STATE_3D_NOINT);
+    pvt_bin.nav_state       = (last_pvt_.beta2_valid || last_pvt_.hpl_sbas_valid || last_pvt_.num_waas > 0)
+                                  ? L1IF_NAV_STATE_SBAS
+                                  : (!last_pvt_.provisional ? L1IF_NAV_STATE_RAIM : L1IF_NAV_STATE_3D_NOINT);
+    pvt_bin.phase_of_flight = last_pvt_.beta2_valid ? 3U : 0U;
     pvt_bin.valid_mask      = L1IF_PVT_VALID_TOF | L1IF_PVT_VALID_LLA | L1IF_PVT_VALID_ALT |
                               (last_pvt_.vel_valid ? (L1IF_PVT_VALID_HVEL | L1IF_PVT_VALID_VVEL) : 0U) |
-                              (latest_gps_week_ > 0 ? L1IF_PVT_VALID_UTC : 0U);
+                              (latest_gps_week_ > 0 ? L1IF_PVT_VALID_UTC : 0U) |
+                              (last_pvt_.hpl_sbas_valid ? L1IF_PVT_VALID_HPL_SBAS : 0U) |
+                              (last_pvt_.vpl_sbas_valid ? L1IF_PVT_VALID_VPL_SBAS : 0U);
     pvt_bin.gps_week        = latest_gps_week_;
     pvt_bin.rx_tow_sec      = last_pvt_.rx_tow_sec;
     pvt_bin.x_ecef          = last_pvt_.x_ecef;
@@ -157,6 +161,8 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
     pvt_bin.vdop            = (float)last_pvt_.vdop;
     pvt_bin.pdop            = (float)last_pvt_.pdop;
     pvt_bin.wsse            = (float)last_pvt_.wsse;
+    pvt_bin.hpl_m           = (float)last_pvt_.hpl_sbas_m;
+    pvt_bin.vpl_m           = (float)last_pvt_.vpl_sbas_m;
     pvt_bin.num_sats        = (uint8_t)last_pvt_.num_sats;
     pvt_bin.num_waas        = (uint8_t)last_pvt_.num_waas;
     net_if_.broadcast_pvt_bin(pvt_bin, latched_epoch_ms);

@@ -49,6 +49,11 @@ struct PvtSolution {
     double vdop = 99.9;
     double pdop = 99.9;
     double wsse = 0.0;
+    double hpl_sbas_m = 0.0;
+    double vpl_sbas_m = 0.0;
+    bool   hpl_sbas_valid = false;
+    bool   vpl_sbas_valid = false;
+    bool   beta2_valid = false;
     double rx_tow_sec = 0.0;
     double latch_offset_ms = 0.0;
 };

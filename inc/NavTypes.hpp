@@ -30,7 +30,8 @@ enum class StartMode : uint8_t {
 enum class WaasMode : uint8_t {
     OFF   = 0, // 8 GPS / 0 WAAS; intrinsic GPS only
     BETA0 = 1, // 7 GPS / 1 WAAS (CH 7); intrinsic GPS + opportunistic GEO ranging
-    BETA1 = 2  // 6 GPS / 2 WAAS (CH 6-7); DO-229E Class Beta-1
+    BETA1 = 2, // 6 GPS / 2 WAAS (CH 6-7); DO-229E Class Beta-1
+    BETA2 = 3  // 6 GPS / 2 WAAS (CH 6-7); DO-229E Class Beta-2 (LNAV/VNAV)
 };
 
 class SystemUtils {

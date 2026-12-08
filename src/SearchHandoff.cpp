@@ -137,7 +137,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                     assigned_ch = 7;
                     eligible = true;
                     break;
-                } else if (wmode == WaasMode::BETA1 && ch_is_free(6) && active_waas < 2 && active_gps >= 5) {
+                } else if (wmode >= WaasMode::BETA1 && ch_is_free(6) && active_waas < 2 && active_gps >= 5) {
                     assigned_ch = 6;
                     eligible = true;
                     break;
@@ -146,7 +146,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 int max_gps_ch = NUM_CHANNELS;
                 if (wmode == WaasMode::BETA0) {
                     max_gps_ch = 7; // CH 0..6 GPS, CH 7 WAAS
-                } else if (wmode == WaasMode::BETA1) {
+                } else if (wmode >= WaasMode::BETA1) {
                     max_gps_ch = (active_gps < 5 || active_waas == 0) ? 7 : 6;
                 }
                 for (int c = 0; c < max_gps_ch; c++) {

@@ -203,7 +203,7 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
 
     const char* waas_lbl = (waas_mode == WaasMode::OFF)   ? "OFF" :
                            (waas_mode == WaasMode::BETA0) ? "BETA0" :
-                           (waas_mode == WaasMode::BETA1) ? "BETA1" : "BETA2+";
+                           (waas_mode == WaasMode::BETA1) ? "BETA1" : "BETA2";
     char waas_buf[32];
     if (waas_mode >= WaasMode::BETA1) {
         if (waas_applied > 0) std::snprintf(waas_buf, sizeof(waas_buf), "%s (Active: %u SVs)", waas_lbl, (unsigned)waas_applied);
@@ -232,8 +232,13 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
     mvprintw(11, 24, "Lat/Lon Valid? [ %c ]", is_current_fix ? 'Y' : 'N');
     mvprintw(11, 50, "Velocity Valid? [ %c ]", (is_current_fix && pvt.vel_valid) ? 'Y' : 'N');
 
-    mvprintw(13, 4, "HPL (RAIM) : %6.2f m", 1.5f * pvt.pdop);
-    mvprintw(13, 30, "VPL (RAIM) : %6.2f m", 2.5f * pvt.pdop);
+    if (pvt.hpl_sbas_m > 0.0) {
+        mvprintw(13, 4,  "HPL (SBAS) : %6.2f m [%c]", pvt.hpl_sbas_m, pvt.hpl_sbas_valid ? 'Y' : 'N');
+        mvprintw(13, 34, "VPL (SBAS) : %6.2f m [%c]", pvt.vpl_sbas_m, pvt.vpl_sbas_valid ? 'Y' : 'N');
+    } else {
+        mvprintw(13, 4, "HPL (RAIM) : %6.2f m", 1.5f * pvt.pdop);
+        mvprintw(13, 30, "VPL (RAIM) : %6.2f m", 2.5f * pvt.pdop);
+    }
     mvprintw(15, 4, "HFOM       : %6.2f m", 1.2f * pvt.pdop);
     mvprintw(15, 30, "VFOM       : %6.2f m", 2.0f * pvt.pdop);
     attroff(COLOR_PAIR(is_current_fix ? PAIR_VALID_GREEN : PAIR_INVALID_RED) | A_BOLD);

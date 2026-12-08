@@ -247,8 +247,9 @@ void WaasDecoder::handle_valid_frame(const uint8_t* bits, uint8_t inv, bool firs
         printf("[WAAS] PRN %3d | Decoded MT 9 GEO Ephemeris! t0:%u X:%.1f Y:%.1f Z:%.1f\n",
                prn_, eph_.toa, eph_.x, eph_.y, eph_.z);
     } else {
-        if (msg_type == 0 || msg_type == 1 || (msg_type >= 2 && msg_type <= 5) ||
-            msg_type == 7 || msg_type == 24 || msg_type == 25) {
+        if (msg_type == 0 || msg_type == 1 || (msg_type >= 2 && msg_type <= 7) ||
+            msg_type == 10 || msg_type == 24 || msg_type == 25 ||
+            msg_type == 26 || msg_type == 27 || msg_type == 28) {
             WaasCorrections::instance().ingest_message(prn_, msg_type, bits, inv, current_msg_start_tow_);
         }
         printf("[WAAS] PRN %3d | Valid Message MT %02u (CRC Pass: %d)\n",
