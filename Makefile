@@ -92,7 +92,7 @@ TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd seed_nvram clean test \
+.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd seed_nvram clean test coverage \
         install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-seed_nvram install-service
 
 all: rxsh l1iftrkd l1ifnavd seed_nvram
@@ -173,13 +173,19 @@ HOST_TAG      := $(shell uname -s)_$(shell uname -m)
 HOST_BIN_DIR  := $(BIN_DIR)/$(HOST_TAG)
 HOST_TEST_CXX ?= g++
 HOST_TEST_DIR := build/host_test_$(HOST_TAG)
+HOST_COV_DIR  := build/host_cov_$(HOST_TAG)
 HOST_RXSH_DIR := build/host_rxsh_$(HOST_TAG)
+HOST_TEST_CXXFLAGS := -std=c++17 -Wall -Wextra -Werror $(HOST_TEST_EXTRA_FLAGS) $(INC_FLAGS)
 HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_decoder \
                   $(HOST_TEST_DIR)/test_waas_corrections \
                   $(HOST_TEST_DIR)/test_l1if_proto \
                   $(HOST_TEST_DIR)/test_ephemeris_math \
-                  $(HOST_TEST_DIR)/test_obs_preprocessor
+                  $(HOST_TEST_DIR)/test_obs_preprocessor \
+                  $(HOST_TEST_DIR)/test_nav_ekf \
+                  $(HOST_TEST_DIR)/test_pvt_solver \
+                  $(HOST_TEST_DIR)/test_nav_decoder \
+                  $(HOST_TEST_DIR)/test_channel_sync
 
 ifeq ($(shell uname -s),Darwin)
 RXSH_HOST_CC      := clang
@@ -253,29 +259,127 @@ rxsh-host: | $(HOST_BIN_DIR)
 test: $(HOST_TEST_BINS)
 	@for t in $(HOST_TEST_BINS); do ./$$t || exit 1; done
 
+define COV_SUMMARY_PY
+import glob, gzip, json, os, subprocess, sys
+
+cov_dir = sys.argv[1]
+gcdas = sorted(glob.glob(os.path.join(cov_dir, "*.gcda")))
+lines_cov, branches_cov, cond_cov = {}, {}, {}
+
+for g in gcdas:
+    bn = os.path.basename(g)
+    subprocess.run(["gcov", "-b", "-j", bn], cwd=cov_dir, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    jf = os.path.join(cov_dir, bn[:-5] + ".gcov.json.gz")
+    if not os.path.exists(jf):
+        continue
+    with gzip.open(jf, "rt") as fp:
+        data = json.load(fp)
+    for fobj in data.get("files", []):
+        fn = fobj.get("file", "")
+        idx = fn.find("src/")
+        if idx < 0:
+            continue
+        rel = fn[idx:]
+        lm = lines_cov.setdefault(rel, {})
+        bm = branches_cov.setdefault(rel, {})
+        cm = cond_cov.setdefault(rel, {})
+        for ln in fobj.get("lines", []):
+            lno = ln["line_number"]
+            lm[lno] = max(lm.get(lno, 0), ln.get("count", 0))
+            for bi, br in enumerate(ln.get("branches", [])):
+                if br.get("throw", False):
+                    continue
+                bm[(lno, bi)] = max(bm.get((lno, bi), 0), br.get("count", 0))
+            for ci, cd in enumerate(ln.get("conditions", [])):
+                key = (lno, ci)
+                prev_hit, prev_tot = cm.get(key, (0, 0))
+                cm[key] = (max(prev_hit, cd.get("covered", 0)),
+                           max(prev_tot, cd.get("count", 0)))
+
+has_cond = any(bool(v) for v in cond_cov.values())
+hdr = f"{'File':<30} {'Lines':>11} {'Line%':>8} {'Branches':>11} {'Branch%':>9}"
+if has_cond:
+    hdr += f" {'Conds':>11} {'Cond%':>8}"
+print("\n" + hdr)
+print("-" * len(hdr))
+
+tl_h = tl_t = tb_h = tb_t = tc_h = tc_t = 0
+for rel in sorted(lines_cov):
+    lm, bm, cm = lines_cov[rel], branches_cov[rel], cond_cov[rel]
+    lh, lt = sum(1 for v in lm.values() if v > 0), len(lm)
+    bh, bt = sum(1 for v in bm.values() if v > 0), len(bm)
+    ch = sum(h for h, _ in cm.values())
+    ct = sum(t for _, t in cm.values())
+    tl_h += lh; tl_t += lt; tb_h += bh; tb_t += bt; tc_h += ch; tc_t += ct
+    lp = (100.0 * lh / lt) if lt else 0.0
+    bp = (100.0 * bh / bt) if bt else 0.0
+    row = f"{rel:<30} {lh:>5}/{lt:<5} {lp:>7.1f}% {bh:>5}/{bt:<5} {bp:>8.1f}%"
+    if has_cond:
+        cp = (100.0 * ch / ct) if ct else 0.0
+        row += f" {ch:>5}/{ct:<5} {cp:>7.1f}%"
+    print(row)
+
+print("-" * len(hdr))
+tlp = (100.0 * tl_h / tl_t) if tl_t else 0.0
+tbp = (100.0 * tb_h / tb_t) if tb_t else 0.0
+tot = f"{'TOTAL (src/)':<30} {tl_h:>5}/{tl_t:<5} {tlp:>7.1f}% {tb_h:>5}/{tb_t:<5} {tbp:>8.1f}%"
+if has_cond:
+    tcp = (100.0 * tc_h / tc_t) if tc_t else 0.0
+    tot += f" {tc_h:>5}/{tc_t:<5} {tcp:>7.1f}%"
+print(tot + "\n")
+endef
+export COV_SUMMARY_PY
+
+coverage:
+	rm -rf $(HOST_COV_DIR)
+	@cond_flag=""; \
+	if echo 'int main(){return 0;}' | $(HOST_TEST_CXX) -x c++ -fcondition-coverage -c -o /dev/null - 2>/dev/null; then \
+		cond_flag="-fcondition-coverage"; \
+	fi; \
+	echo "[*] Coverage build flags: -O0 --coverage $$cond_flag"; \
+	$(MAKE) HOST_TEST_DIR=$(HOST_COV_DIR) HOST_TEST_EXTRA_FLAGS="-O0 --coverage $$cond_flag" test
+	@python3 -c "$$COV_SUMMARY_PY" "$(HOST_COV_DIR)"
+
 $(HOST_TEST_DIR)/test_clock_math: tests/test_clock_math.cpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) $< -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) $< -lm -o $@
 
 $(HOST_TEST_DIR)/test_l1if_proto: tests/test_l1if_proto.cpp inc/l1if_proto.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_l1if_proto.cpp -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_l1if_proto.cpp -o $@
 
 $(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_waas_corrections: tests/test_waas_corrections.cpp src/WaasCorrections.cpp inc/WaasCorrections.hpp
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_waas_corrections.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_corrections.cpp src/WaasCorrections.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_ephemeris_math: tests/test_ephemeris_math.cpp src/EphemerisMath.cpp inc/EphemerisMath.hpp inc/Ephemeris.h inc/ConstellationManager.hpp inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_ephemeris_math.cpp src/EphemerisMath.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_ephemeris_math.cpp src/EphemerisMath.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_obs_preprocessor: tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp inc/ObsPreprocessor.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/PvtSolver.hpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) -std=c++17 -Wall -Wextra -Werror $(INC_FLAGS) tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_nav_ekf: tests/test_nav_ekf.cpp src/NavEkf.cpp src/EphemerisMath.cpp inc/NavEkf.hpp inc/EphemerisMath.hpp inc/PvtSolver.hpp
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_nav_ekf.cpp src/NavEkf.cpp src/EphemerisMath.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_pvt_solver: tests/test_pvt_solver.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_pvt_solver.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp src/WaasCorrections.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/NavDecoder.h inc/ChannelManager.hpp inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp inc/ChannelManager.hpp inc/NavDecoder.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d
