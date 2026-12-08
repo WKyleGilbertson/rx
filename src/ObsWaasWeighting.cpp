@@ -76,11 +76,14 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
                     kept_flt.push_back(-1.0); kept_uire.push_back(-1.0);
                     kept_waas++;
                 } else if (evals[i].valid) {
+                    double waas_iono_corr = (wmode == WaasMode::BETA2 || wmode == WaasMode::BETA3)
+                                                ? evals[i].iono_delay_m
+                                                : 0.0;
                     kept_obs.push_back(prep.clean_obs[i]);
                     kept_x.push_back(prep.sv_x[i] + evals[i].dx_m);
                     kept_y.push_back(prep.sv_y[i] + evals[i].dy_m);
                     kept_z.push_back(prep.sv_z[i] + evals[i].dz_m);
-                    kept_pr.push_back(prep.pr_m[i] + evals[i].pr_corr_m);
+                    kept_pr.push_back(prep.pr_m[i] + evals[i].pr_corr_m + waas_iono_corr);
                     kept_flt.push_back(evals[i].sigma_flt_var_m2);
                     kept_uire.push_back(evals[i].sigma_uire_var_m2);
                 }
