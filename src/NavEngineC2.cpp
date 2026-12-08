@@ -82,30 +82,26 @@ std::string NavEngine::handle_c2_command(const std::string& cmd) {
         return "OK DBGLOG OFF";
     } else if (cmd == "WAAS" || cmd == "WAAS STATUS") {
         WaasMode wm = search_mgr_.get_waas_mode();
-        const char* s = (wm == WaasMode::OFF) ? "OFF" :
-                        (wm == WaasMode::BETA0 ? "BETA0" :
-                        (wm == WaasMode::BETA1 ? "BETA1" : "BETA2"));
+        const char* s = (wm == WaasMode::OFF)   ? "OFF" :
+                        (wm == WaasMode::BETA0) ? "BETA0" :
+                        (wm == WaasMode::BETA1) ? "BETA1" :
+                        (wm == WaasMode::BETA2) ? "BETA2" : "BETA3";
         return std::string("OK WAAS ") + s + " | " + WaasCorrections::instance().status_summary();
-    } else if (cmd == "WAAS OFF") {
-        search_mgr_.set_waas_mode(WaasMode::OFF);
-        ObsPreprocessor::set_waas_mode(WaasMode::OFF);
-        if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> OFF (8 GPS / 0 WAAS)");
-        return "OK WAAS OFF";
-    } else if (cmd == "WAAS BETA0") {
-        search_mgr_.set_waas_mode(WaasMode::BETA0);
-        ObsPreprocessor::set_waas_mode(WaasMode::BETA0);
-        if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> BETA0 (7 GPS / 1 WAAS)");
-        return "OK WAAS BETA0";
-    } else if (cmd == "WAAS BETA1") {
-        search_mgr_.set_waas_mode(WaasMode::BETA1);
-        ObsPreprocessor::set_waas_mode(WaasMode::BETA1);
-        if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> BETA1 (6 GPS / 2 WAAS)");
-        return "OK WAAS BETA1";
-    } else if (cmd == "WAAS BETA2") {
-        search_mgr_.set_waas_mode(WaasMode::BETA2);
-        ObsPreprocessor::set_waas_mode(WaasMode::BETA2);
-        if (ui_log_cb_) ui_log_cb_("[C2] WAAS mode -> BETA2 (6 GPS / 2 WAAS, LNAV/VNAV)");
-        return "OK WAAS BETA2";
+    } else if (cmd == "WAAS OFF" || cmd == "WAAS BETA0" || cmd == "WAAS BETA1" ||
+               cmd == "WAAS BETA2" || cmd == "WAAS BETA3") {
+        WaasMode m = (cmd == "WAAS OFF")   ? WaasMode::OFF :
+                     (cmd == "WAAS BETA0") ? WaasMode::BETA0 :
+                     (cmd == "WAAS BETA1") ? WaasMode::BETA1 :
+                     (cmd == "WAAS BETA2") ? WaasMode::BETA2 : WaasMode::BETA3;
+        const char* desc = (m == WaasMode::OFF)   ? "OFF (8 GPS / 0 WAAS)" :
+                           (m == WaasMode::BETA0) ? "BETA0 (7 GPS / 1 WAAS)" :
+                           (m == WaasMode::BETA1) ? "BETA1 (6 GPS / 2 WAAS)" :
+                           (m == WaasMode::BETA2) ? "BETA2 (6 GPS / 2 WAAS, LNAV/VNAV)" :
+                                                    "BETA3 (6 GPS / 2 WAAS, LPV-200)";
+        search_mgr_.set_waas_mode(m);
+        ObsPreprocessor::set_waas_mode(m);
+        if (ui_log_cb_) ui_log_cb_(std::string("[C2] WAAS mode -> ") + desc);
+        return "OK " + cmd;
     } else if (cmd == "VERSION") {
         std::string rev_msg = format_stack_revisions();
         emit_debug_msg(1, 0, rev_msg);

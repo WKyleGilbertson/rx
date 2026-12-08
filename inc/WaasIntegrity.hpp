@@ -118,21 +118,29 @@ struct WaasBeta2Eval {
 };
 
 struct WaasProtectionLevels {
-    bool   valid          = false;
-    double hpl_sbas_m     = 0.0;
-    double vpl_sbas_m     = 0.0;
-    bool   hpl_sbas_valid = false;
-    bool   vpl_sbas_valid = false;
-    bool   beta2_valid    = false;
+    bool    valid           = false;
+    double  hpl_sbas_m      = 0.0;
+    double  vpl_sbas_m      = 0.0;
+    bool    hpl_sbas_valid  = false;
+    bool    vpl_sbas_valid  = false;
+    bool    beta2_valid     = false;
+    bool    beta3_valid     = false;
+    uint8_t phase_of_flight = 0; // 0=En-Route, 2=LNAV, 3=LNAV/VNAV, 4=LPV
 };
 
 class WaasIntegrity {
 public:
-    static constexpr double HAL_BETA2_M       = 556.0; // 0.3 NM LNAV/VNAV
-    static constexpr double VAL_BETA2_M       = 50.0;  // LNAV/VNAV vertical alert limit
-    static constexpr double KH_PA             = 6.0;   // DO-229E §J.1 PA/VNAV K_H
-    static constexpr double KV_PA             = 5.33;  // DO-229E §J.2 PA/VNAV K_V
-    static constexpr double TTA_SEC           = 6.2;   // DO-229E PA Time-to-Alert
+    static constexpr double  HAL_BETA2_M       = 556.0; // 0.3 NM LNAV/VNAV & LNAV
+    static constexpr double  VAL_BETA2_M       = 50.0;  // LNAV/VNAV vertical alert limit
+    static constexpr double  HAL_BETA3_M       = 40.0;  // LPV / LPV-200 horizontal alert limit
+    static constexpr double  VAL_BETA3_M       = 35.0;  // LPV-200 vertical alert limit
+    static constexpr uint8_t PHASE_ENROUTE     = 0U;
+    static constexpr uint8_t PHASE_LNAV        = 2U;
+    static constexpr uint8_t PHASE_LNAV_VNAV   = 3U;
+    static constexpr uint8_t PHASE_LPV         = 4U;
+    static constexpr double  KH_PA             = 6.0;   // DO-229E §J.1 PA/VNAV K_H
+    static constexpr double  KV_PA             = 5.33;  // DO-229E §J.2 PA/VNAV K_V
+    static constexpr double  TTA_SEC           = 6.2;   // DO-229E PA Time-to-Alert
     static constexpr double PA_LTC_TIMEOUT_S  = 120.0;
     static constexpr double PA_MT26_TIMEOUT_S = 300.0;
     static constexpr double PA_MT10_TIMEOUT_S = 240.0;
@@ -182,9 +190,15 @@ public:
                                    double rx_tow_sec, double rx_lat_deg, double rx_lon_deg,
                                    double az_deg, double el_deg, WaasBeta2Eval& out);
 
+    static WaasProtectionLevels evaluate_alert_limits(
+        double hpl_sbas_m, double vpl_sbas_m,
+        bool beta2_data_active, bool beta1_data_active,
+        bool beta3_requested = false);
+
     static WaasProtectionLevels compute_protection_levels(
         const std::vector<double>& sv_x, const std::vector<double>& sv_y,
         const std::vector<double>& sv_z, const std::vector<double>& sigma_m,
         double rx_x, double rx_y, double rx_z, double lat_deg, double lon_deg,
-        bool beta2_data_active, bool beta1_data_active);
+        bool beta2_data_active, bool beta1_data_active,
+        bool beta3_requested = false);
 };

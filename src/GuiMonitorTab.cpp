@@ -159,10 +159,15 @@ void render_col2_status(const RxshGuiState& st, const GuiPalette& pal) {
         ImGui::TableNextColumn(); ImGui::Text("TDOP: %s", tdop);
         ImGui::EndTable();
     }
-    if (ImGui::BeginTable("tbl_pl", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+    const char* pof = !fix_ok ? "---" :
+                      (st.pvt.phase_of_flight == 4U) ? "LPV" :
+                      (st.pvt.phase_of_flight == 3U) ? "LNAV/VNAV" :
+                      (st.pvt.phase_of_flight == 2U) ? "LNAV" : "ENRT";
+    if (ImGui::BeginTable("tbl_pl", 3, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn(); ImGui::Text("HPL: %s", hpl);
         ImGui::TableNextColumn(); ImGui::Text("VPL: %s", vpl);
+        ImGui::TableNextColumn(); ImGui::Text("PoF: %s", pof);
         ImGui::EndTable();
     }
     ImGui::EndChild();

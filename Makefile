@@ -94,7 +94,7 @@ TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd seed_nvram clean test coverage \
+.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd seed_nvram clean test test-build test-riscv lint coverage \
         install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-seed_nvram install-service
 
 all: rxsh l1iftrkd l1ifnavd seed_nvram
@@ -182,6 +182,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_decoder \
                   $(HOST_TEST_DIR)/test_waas_corrections \
                   $(HOST_TEST_DIR)/test_waas_beta2 \
+                  $(HOST_TEST_DIR)/test_waas_beta3 \
                   $(HOST_TEST_DIR)/test_l1if_proto \
                   $(HOST_TEST_DIR)/test_ephemeris_math \
                   $(HOST_TEST_DIR)/test_obs_preprocessor \
@@ -189,6 +190,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_pvt_solver \
                   $(HOST_TEST_DIR)/test_nav_decoder \
                   $(HOST_TEST_DIR)/test_channel_sync
+RISCV_TEST_DIR := $(BIN_DIR)/riscv64_test
 
 ifeq ($(shell uname -s),Darwin)
 RXSH_HOST_CC      := clang
@@ -259,8 +261,23 @@ rxsh-host: | $(HOST_BIN_DIR)
 		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
 	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
 
+test-build: $(HOST_TEST_BINS)
+
 test: $(HOST_TEST_BINS)
 	@for t in $(HOST_TEST_BINS); do ./$$t || exit 1; done
+
+test-riscv:
+	$(MAKE) HOST_TEST_CXX="$(CROSS_COMPILE)g++" HOST_TEST_DIR="$(RISCV_TEST_DIR)" \
+		HOST_TEST_EXTRA_FLAGS="-O2" test-build
+	@echo "[+] Cross-compiled $(words $(HOST_TEST_BINS)) RISC-V unit tests -> $(RISCV_TEST_DIR)/"
+
+lint:
+	@if command -v cppcheck >/dev/null 2>&1; then \
+		cppcheck --enable=warning,style,performance,portability --error-exitcode=1 \
+			-Iinc --suppress=missingIncludeSystem src/ inc/; \
+	else \
+		echo "[!] cppcheck not installed; skipping static analysis"; \
+	fi
 
 define COV_SUMMARY_PY
 import glob, gzip, json, os, subprocess, sys
@@ -363,6 +380,10 @@ $(HOST_TEST_DIR)/test_waas_corrections: tests/test_waas_corrections.cpp src/Waas
 $(HOST_TEST_DIR)/test_waas_beta2: tests/test_waas_beta2.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_beta2.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_waas_beta3: tests/test_waas_beta3.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_beta3.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_ephemeris_math: tests/test_ephemeris_math.cpp src/EphemerisMath.cpp inc/EphemerisMath.hpp inc/Ephemeris.h inc/ConstellationManager.hpp inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)

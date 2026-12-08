@@ -54,6 +54,8 @@ struct PvtSolution {
     bool   hpl_sbas_valid = false;
     bool   vpl_sbas_valid = false;
     bool   beta2_valid = false;
+    bool   beta3_valid = false;
+    uint8_t phase_of_flight = 0;
     double rx_tow_sec = 0.0;
     double latch_offset_ms = 0.0;
 };

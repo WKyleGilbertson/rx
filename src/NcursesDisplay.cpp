@@ -203,7 +203,8 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
 
     const char* waas_lbl = (waas_mode == WaasMode::OFF)   ? "OFF" :
                            (waas_mode == WaasMode::BETA0) ? "BETA0" :
-                           (waas_mode == WaasMode::BETA1) ? "BETA1" : "BETA2";
+                           (waas_mode == WaasMode::BETA1) ? "BETA1" :
+                           (waas_mode == WaasMode::BETA2) ? "BETA2" : "BETA3";
     char waas_buf[32];
     if (waas_mode >= WaasMode::BETA1) {
         if (waas_applied > 0) std::snprintf(waas_buf, sizeof(waas_buf), "%s (Active: %u SVs)", waas_lbl, (unsigned)waas_applied);
@@ -233,8 +234,11 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
     mvprintw(11, 50, "Velocity Valid? [ %c ]", (is_current_fix && pvt.vel_valid) ? 'Y' : 'N');
 
     if (pvt.hpl_sbas_m > 0.0) {
+        const char* pof_lbl = (pvt.phase_of_flight == 4U) ? "LPV" :
+                              (pvt.phase_of_flight == 3U) ? "LNAV/VNAV" :
+                              (pvt.phase_of_flight == 2U) ? "LNAV" : "EN-ROUTE";
         mvprintw(13, 4,  "HPL (SBAS) : %6.2f m [%c]", pvt.hpl_sbas_m, pvt.hpl_sbas_valid ? 'Y' : 'N');
-        mvprintw(13, 34, "VPL (SBAS) : %6.2f m [%c]", pvt.vpl_sbas_m, pvt.vpl_sbas_valid ? 'Y' : 'N');
+        mvprintw(13, 34, "VPL (SBAS) : %6.2f m [%c] | %s", pvt.vpl_sbas_m, pvt.vpl_sbas_valid ? 'Y' : 'N', pof_lbl);
     } else {
         mvprintw(13, 4, "HPL (RAIM) : %6.2f m", 1.5f * pvt.pdop);
         mvprintw(13, 30, "VPL (RAIM) : %6.2f m", 2.5f * pvt.pdop);

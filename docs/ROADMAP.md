@@ -31,17 +31,17 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ## Active Next Priorities
 
-### Priority 1: WAAS Class Beta-2 Vertical Integrity (LNAV/VNAV: HAL = 556 m, VAL = 50 m) [IN PROGRESS]
-- Decode DO-229E **MT 10** (degradation parameters), **MT 26** (ionospheric grid GIVEI/timeout), **MT 27** (SBAS service region polygons/priorities), and **MT 28** (clock-ephemeris covariance matrix with exact LOS $\delta\text{UDRE}$ projection) in `WaasDecoder` / `WaasCorrections` / `WaasIntegrity`.
-- Enforce DO-229E Table A-21 PA/VNAV timeouts (fast corrections by `IODF`/MT 7, 120 s long-term, 300 s MT 26 iono) within the 6.2 s Time-to-Alert and compute full observation variance $\sigma_i^2 = \sigma_{\text{flt}}^2 + \sigma_{\text{UIRE}}^2 + \sigma_{\text{air}}^2 + \sigma_{\text{tropo}}^2$ in `ObsWaasWeighting`.
-- Compute `HPL_SBAS` ($K_H = 6.0$) and `VPL_SBAS` ($K_V = 5.33 \cdot \sigma_U$) at $\ge 1\text{ Hz}$ ($\le 0.7\text{ s}$ latency), gate Beta-2 (LNAV/VNAV) validity against `HAL = 556.0 m` (0.3 NM) and `VAL = 50.0 m` with automatic fail-down to Beta-1 / FDE, populate `hpl_m` / `vpl_m` and `L1IF_PVT_VALID_HPL_SBAS` / `L1IF_PVT_VALID_VPL_SBAS` in `0x12 NAV_PVT_BIN`, and expose `WAAS BETA2` via C2 and `rxsh-gui`.
+### Priority 1: WAAS Class Beta-2 Vertical Integrity (LNAV/VNAV: HAL = 556 m, VAL = 50 m) [COMPLETE]
+- Decoded DO-229E **MT 10** (degradation parameters), **MT 26** (ionospheric grid GIVEI/timeout), **MT 27** (SBAS service region polygons/priorities), and **MT 28** (clock-ephemeris covariance matrix with exact LOS $\delta\text{UDRE}$ projection) in `WaasDecoder` / `WaasCorrections` / `WaasIntegrity`.
+- Enforced DO-229E Table A-21 PA/VNAV timeouts (fast corrections by `IODF`/MT 7, 120 s long-term, 300 s MT 26 iono) within the 6.2 s Time-to-Alert and full observation variance $\sigma_i^2 = \sigma_{\text{flt}}^2 + \sigma_{\text{UIRE}}^2 + \sigma_{\text{air}}^2 + \sigma_{\text{tropo}}^2$ in `ObsWaasWeighting`.
+- Computed `HPL_SBAS` ($K_H = 6.0$) and `VPL_SBAS` ($K_V = 5.33 \cdot \sigma_U$), gated Beta-2 (LNAV/VNAV) validity against `HAL = 556.0 m` (0.3 NM) and `VAL = 50.0 m` with automatic fail-down to Beta-1 / FDE, populated `hpl_m` / `vpl_m` and `L1IF_PVT_VALID_HPL_SBAS` / `L1IF_PVT_VALID_VPL_SBAS` in `0x12 NAV_PVT_BIN`, and exposed `WAAS BETA2` via C2, `rxsh`, and `rxsh-gui` (`test_waas_beta2`).
 
-### Priority 2: WAAS Class Beta-3 Precision Approach (LPV: HAL = 40 m, VAL = 35 m)
-- Decode DO-229E **MT 18** ionospheric grid point (IGP) masks and implement full 4-point bilinear IPP vertical-to-slant delay/GIVEI interpolation for MT 26 ionospheric grid corrections.
-- Tighten alert-limit gating and airborne multipath/noise qualification to DO-229E Class Beta-3 LPV (`HAL = 40 m`, `VAL = 35 m`), exposing `WAAS BETA3` across C2 and client UIs.
+### Priority 2: WAAS Class Beta-3 Precision Approach (LPV / LPV-200: HAL = 40 m, VAL = 35 m) [IN PROGRESS]
+- Implemented `WaasMode::BETA3` (6 GPS / 2 WAAS channel allocation), LPV / LPV-200 alert-limit gating (`HAL = 40.0 m`, `VAL = 35.0 m`) within the 6.2 s Time-to-Alert, clean DO-229E `phase_of_flight` fail-down (`4`=LPV -> `3`=LNAV/VNAV -> `2`=LNAV -> `0`=En-Route) without dropping the 3D fix, `WAAS BETA3` across C2, `rxsh`, and `rxsh-gui`, and `test_waas_beta3`.
+- Remaining Beta-3 refinement: decode DO-229E **MT 18** ionospheric grid point (IGP) masks and implement full 4-point bilinear IPP vertical-to-slant delay/GIVEI interpolation for MT 26 ionospheric grid corrections.
 
 ### Priority 3: DO-178B Level B Verification & Phase 4 Isolated RTK Sidecar (`l1ifrtkd`)
-- Add `make lint` static-analysis gate, GCC `--coverage` MC/DC branch/condition reporting, and an on-target `test-riscv` equivalence binary to verify `x86_64` vs. `riscv64` floating-point parity.
+- Added `make lint` (`cppcheck`), `make coverage` (GCC `--coverage` line/branch/condition MC/DC reporting), and `make test-riscv` (`bin/riscv64_test/` cross-compiling all 12 unit test suites for on-target BeagleV `< 0.01 m` numerical equivalence verification).
 - Keep the primary DO-229E `PvtSolver`/`NavEkf` and 1PPS steering strictly isolated from external differential corrections; run an isolated sidecar (`l1ifrtkd` or off-board client) consuming `SYNC_OBS` (`0x14`) + `RAW_NAV_FRAME` (`0x16`) alongside RTCMv3 corrections from `ntrip.conf`.
 - Add `l1ifnavd --replay soak.bin` to `make test` as a golden deterministic regression gate.
 

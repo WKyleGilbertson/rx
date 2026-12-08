@@ -78,6 +78,25 @@ void SearchManager::evict_degraded_channels(const TrackingEpochSnapshot& snap,
         ui_log_cb("[*] Freed 2nd WAAS PRN " + std::to_string(w_prn) + " on CH 6 (WAAS BETA0)");
         return;
     }
+    if (wmode != WaasMode::OFF) {
+        if (snap.channels[7].state != TrackingState::IDLE &&
+            snap.channels[7].prn >= 1 && snap.channels[7].prn <= 32 && cur_gps >= 5) {
+            uint8_t g_prn = snap.channels[7].prn;
+            ChannelControlCommand dis_cmd = { 7, 0, false, 0.0, 0.0, false };
+            ipc_queue_send(cmd_queue, &dis_cmd, 100);
+            ui_log_cb("[*] Freed GPS PRN " + std::to_string(g_prn) + " on CH 7 for WAAS");
+            return;
+        }
+        if (wmode >= WaasMode::BETA1 && cur_gps >= 6 &&
+            snap.channels[6].state != TrackingState::IDLE &&
+            snap.channels[6].prn >= 1 && snap.channels[6].prn <= 32) {
+            uint8_t g_prn = snap.channels[6].prn;
+            ChannelControlCommand dis_cmd = { 6, 0, false, 0.0, 0.0, false };
+            ipc_queue_send(cmd_queue, &dis_cmd, 100);
+            ui_log_cb("[*] Freed GPS PRN " + std::to_string(g_prn) + " on CH 6 for 2nd WAAS");
+            return;
+        }
+    }
 
     bool need_gps_ch = has_live_pvt ? (gps_in_pvt < 5) : (cur_gps < 5);
     if (need_gps_ch && cur_waas >= 2 && high_el_waiting) {

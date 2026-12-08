@@ -39,7 +39,7 @@ Live GPS/WAAS navigation solution, ENU velocity, clock state, and DO-229E integr
 | Offset | Type | Field | Units / Encoding |
 | :--- | :--- | :--- | :--- |
 | `0` | `uint8_t` | `nav_state` | `0`=NO_FIX, `1`=DR, `2`=2D, `3`=3D_NOINT, `4`=RAIM, `5`=SBAS/WAAS (`L1IF_NAV_STATE_SBAS`), `6`=SVERROR |
-| `1` | `uint8_t` | `phase_of_flight` | DO-229E phase-of-flight code (`0`=En-Route default, `3`=LNAV/VNAV Beta-2) |
+| `1` | `uint8_t` | `phase_of_flight` | DO-229E phase-of-flight code (`0`=En-Route default, `2`=LNAV Beta-1, `3`=LNAV/VNAV Beta-2, `4`=LPV / LPV-200 Beta-3) |
 | `2` | `uint16_t` | `valid_mask` | Bit 0:`TOF`, 1:`LLA`, 2:`ALT`, 3:`HVEL`, 4:`VVEL`, 5:`UTC`, 6:`HPL_FD`, 7:`HPL_SBAS`, 8:`VPL_SBAS` |
 | `4` | `uint32_t` | `gps_week` | Full GPS week number |
 | `8` | `double` | `rx_tow_sec` | Receiver Time-of-Week (seconds) |
@@ -143,11 +143,12 @@ Unknown commands return `ERR UNKNOWN <cmd>`.
 
 | Command | Action | TCP Reply |
 | :--- | :--- | :--- |
-| `WAAS` / `WAAS STATUS` | Query active WAAS mode and `WaasCorrections` summary | `OK WAAS <OFF\|BETA0\|BETA1\|BETA2> \| geos=...` |
+| `WAAS` / `WAAS STATUS` | Query active WAAS mode and `WaasCorrections` summary | `OK WAAS <OFF\|BETA0\|BETA1\|BETA2\|BETA3> \| geos=...` |
 | `WAAS OFF` | Disable WAAS channels/corrections (8 GPS / 0 WAAS) | `OK WAAS OFF` |
 | `WAAS BETA0` | Enable WAAS ranging fallback (7 GPS / 1 WAAS) | `OK WAAS BETA0` |
 | `WAAS BETA1` | Enable WAAS Class Beta-1 differential corrections (6 GPS / 2 WAAS) | `OK WAAS BETA1` |
 | `WAAS BETA2` | Enable WAAS Class Beta-2 LNAV/VNAV vertical integrity (6 GPS / 2 WAAS, HAL=556 m, VAL=50 m) | `OK WAAS BETA2` |
+| `WAAS BETA3` | Enable WAAS Class Beta-3 LPV / LPV-200 precision approach integrity (6 GPS / 2 WAAS, HAL=40 m, VAL=35 m, automatic fail-down to LNAV/VNAV / LNAV) | `OK WAAS BETA3` |
 | `BINLOG ON` | Open local `/tmp/l1if/nav_*.bin` session | `OK BINLOG ON <path>` / `ERR BINLOG OPEN` |
 | `BINLOG OFF` | Close local `.bin` session | `OK BINLOG OFF` |
 | `DBGLOG ON` / `DBGLOG OFF` | Enable/disable local text `nav_debug.log` | `OK DBGLOG ON` / `OK DBGLOG OFF` |

@@ -61,7 +61,7 @@ struct RxshGuiState {
     uint64_t tx_cmd_count = 0;
 
     // Control & session state
-    uint8_t active_waas_mode = 1; // 0=OFF, 1=BETA0, 2=BETA1, 3=BETA2
+    uint8_t active_waas_mode = 1; // 0=OFF, 1=BETA0, 2=BETA1, 3=BETA2, 4=BETA3
     uint8_t search_ms = 2;
     bool record_enabled = false;
     bool raw_stream_on = false;

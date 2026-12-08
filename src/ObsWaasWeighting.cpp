@@ -10,12 +10,13 @@ void ObsPreprocessor::set_waas_mode(WaasMode mode) { g_waas_mode.store(mode); }
 WaasMode ObsPreprocessor::get_waas_mode() { return g_waas_mode.load(); }
 
 void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat, double ref_lon) {
-    // WAAS mode policy: OFF strips all SBAS; BETA0 uses GEOs only if < 5 GPS; BETA1/BETA2 keep GEOs
+    // WAAS mode policy: OFF strips all SBAS; BETA0 uses GEOs only if < 5 GPS; BETA1/BETA2/BETA3 keep GEOs
     int gps_clean_cnt = 0;
     for (const auto& co : prep.clean_obs) {
         if (!co.is_sbas) gps_clean_cnt++;
     }
     WaasMode wmode = g_waas_mode.load();
+    prep.waas_mode = wmode;
     bool strip_sbas = (wmode == WaasMode::OFF) ||
                       (wmode == WaasMode::BETA0 && gps_clean_cnt >= 5);
     if (strip_sbas) {
@@ -46,8 +47,8 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
     std::vector<double> beta2_uire_var(N, -1.0);
     int applied_gps = 0;
 
-    // 1. DO-229E Class Beta-2 (PA/LNAV-VNAV): strict Table A-21 timeouts + MT 10/26/27/28 variance
-    if (wmode == WaasMode::BETA2 && prep.clean_gps_sats >= 4) {
+    // 1. DO-229E Class Beta-2/3 (LNAV/VNAV & LPV-200): strict Table A-21 timeouts + MT 10/26/27/28 variance
+    if ((wmode == WaasMode::BETA2 || wmode == WaasMode::BETA3) && prep.clean_gps_sats >= 4) {
         std::vector<WaasBeta2Eval> evals(N);
         int matched = 0;
         for (size_t i = 0; i < N; ++i) {
@@ -102,8 +103,8 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
         }
     }
 
-    // 2. DO-229E Class Beta-1 (also fail-down target when Beta-2 PA integrity is unavailable)
-    if (!prep.waas_beta2_active && (wmode == WaasMode::BETA1 || wmode == WaasMode::BETA2) &&
+    // 2. DO-229E Class Beta-1 (also fail-down target when Beta-2/3 PA integrity is unavailable)
+    if (!prep.waas_beta2_active && (wmode >= WaasMode::BETA1) &&
         prep.clean_gps_sats >= 4) {
         std::vector<double> tx_x = prep.sv_x, tx_y = prep.sv_y, tx_z = prep.sv_z;
         std::vector<double> tx_pr(N, 0.0), tx_var(N, -1.0);

@@ -160,11 +160,43 @@ bool WaasIntegrity::evaluate_geo_beta2(const WaasGeoState& geo, uint8_t prn, int
     return true;
 }
 
+WaasProtectionLevels WaasIntegrity::evaluate_alert_limits(
+    double hpl_sbas_m, double vpl_sbas_m,
+    bool beta2_data_active, bool beta1_data_active, bool beta3_requested) {
+    WaasProtectionLevels pl{};
+    if (!beta2_data_active && !beta1_data_active) return pl;
+    pl.hpl_sbas_m = hpl_sbas_m;
+    pl.vpl_sbas_m = vpl_sbas_m;
+    pl.valid = std::isfinite(hpl_sbas_m) && std::isfinite(vpl_sbas_m) &&
+               (hpl_sbas_m > 0.0) && (vpl_sbas_m > 0.0);
+    if (!pl.valid) return pl;
+
+    pl.hpl_sbas_valid = (hpl_sbas_m <= HAL_BETA2_M);
+    if (!pl.hpl_sbas_valid) {
+        pl.phase_of_flight = PHASE_ENROUTE;
+        return pl;
+    }
+    if (beta2_data_active && beta3_requested &&
+        hpl_sbas_m <= HAL_BETA3_M && vpl_sbas_m <= VAL_BETA3_M) {
+        pl.vpl_sbas_valid  = true;
+        pl.beta2_valid     = true;
+        pl.beta3_valid     = true;
+        pl.phase_of_flight = PHASE_LPV;
+    } else if (beta2_data_active && vpl_sbas_m <= VAL_BETA2_M) {
+        pl.vpl_sbas_valid  = true;
+        pl.beta2_valid     = true;
+        pl.phase_of_flight = PHASE_LNAV_VNAV;
+    } else {
+        pl.phase_of_flight = PHASE_LNAV;
+    }
+    return pl;
+}
+
 WaasProtectionLevels WaasIntegrity::compute_protection_levels(
     const std::vector<double>& sv_x, const std::vector<double>& sv_y,
     const std::vector<double>& sv_z, const std::vector<double>& sigma_m,
     double rx_x, double rx_y, double rx_z, double lat_deg, double lon_deg,
-    bool beta2_data_active, bool beta1_data_active) {
+    bool beta2_data_active, bool beta1_data_active, bool beta3_requested) {
     WaasProtectionLevels pl{};
     const size_t N = sv_x.size();
     if ((!beta2_data_active && !beta1_data_active) || N < 4 || sigma_m.size() != N) return pl;
@@ -198,12 +230,6 @@ WaasProtectionLevels WaasIntegrity::compute_protection_levels(
     double h_sum  = 0.5 * (d_e2 + d_n2);
     double h_diff = 0.5 * (d_e2 - d_n2);
     double d_maj  = std::sqrt(h_sum + std::sqrt(h_diff * h_diff + d_en * d_en));
-    pl.hpl_sbas_m = KH_PA * d_maj;
-    pl.vpl_sbas_m = KV_PA * std::sqrt(d_u2);
-    pl.valid = std::isfinite(pl.hpl_sbas_m) && std::isfinite(pl.vpl_sbas_m);
-    pl.hpl_sbas_valid = pl.valid && (pl.hpl_sbas_m > 0.0) && (pl.hpl_sbas_m <= HAL_BETA2_M);
-    pl.vpl_sbas_valid = pl.valid && beta2_data_active && pl.hpl_sbas_valid &&
-                        (pl.vpl_sbas_m > 0.0) && (pl.vpl_sbas_m <= VAL_BETA2_M);
-    pl.beta2_valid = pl.vpl_sbas_valid;
-    return pl;
+    return evaluate_alert_limits(KH_PA * d_maj, KV_PA * std::sqrt(d_u2),
+                                 beta2_data_active, beta1_data_active, beta3_requested);
 }

@@ -133,10 +133,10 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
 
     // 0x12: NAV_PVT_BIN (5 Hz UDP + .bin)
     l1if_nav_pvt_bin_t pvt_bin{};
-    pvt_bin.nav_state       = (last_pvt_.beta2_valid || last_pvt_.hpl_sbas_valid || last_pvt_.num_waas > 0)
+    pvt_bin.nav_state       = (last_pvt_.beta3_valid || last_pvt_.beta2_valid || last_pvt_.hpl_sbas_valid || last_pvt_.num_waas > 0)
                                   ? L1IF_NAV_STATE_SBAS
                                   : (!last_pvt_.provisional ? L1IF_NAV_STATE_RAIM : L1IF_NAV_STATE_3D_NOINT);
-    pvt_bin.phase_of_flight = last_pvt_.beta2_valid ? 3U : 0U;
+    pvt_bin.phase_of_flight = last_pvt_.phase_of_flight;
     pvt_bin.valid_mask      = L1IF_PVT_VALID_TOF | L1IF_PVT_VALID_LLA | L1IF_PVT_VALID_ALT |
                               (last_pvt_.vel_valid ? (L1IF_PVT_VALID_HVEL | L1IF_PVT_VALID_VVEL) : 0U) |
                               (latest_gps_week_ > 0 ? L1IF_PVT_VALID_UTC : 0U) |

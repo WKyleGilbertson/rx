@@ -77,8 +77,8 @@ void render_toolbar(RxshGuiState& st, RxshLink& link) {
     // Row 2: Receiver C2 controls
     std::snprintf(lbl, sizeof(lbl), "WAAS: %s###waas_btn", gui_waas_mode_str(st.active_waas_mode));
     if (ImGui::Button(lbl)) {
-        static const char* kWaasCmds[4] = {"WAAS OFF", "WAAS BETA0", "WAAS BETA1", "WAAS BETA2"};
-        st.active_waas_mode = static_cast<uint8_t>((st.active_waas_mode + 1U) % 4U);
+        static const char* kWaasCmds[5] = {"WAAS OFF", "WAAS BETA0", "WAAS BETA1", "WAAS BETA2", "WAAS BETA3"};
+        st.active_waas_mode = static_cast<uint8_t>((st.active_waas_mode + 1U) % 5U);
         st.send_c2_logged(link, kWaasCmds[st.active_waas_mode]);
     }
 

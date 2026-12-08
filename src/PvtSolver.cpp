@@ -265,16 +265,19 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
         }
         g_last_clk_bias_m = sol.clock_bias_m;
 
-        // 6. DO-229E Protection Levels (HPL_SBAS K_H=6.0, VPL_SBAS K_V=5.33) & Beta-2 Gating
+        // 6. DO-229E Protection Levels (HPL_SBAS K_H=6.0, VPL_SBAS K_V=5.33) & Beta-2/3 Gating
         WaasProtectionLevels pl = WaasIntegrity::compute_protection_levels(
             prep.sv_x, prep.sv_y, prep.sv_z, prep.sigma_sat,
             sol.x_ecef, sol.y_ecef, sol.z_ecef, sol.lat_deg, sol.lon_deg,
-            prep.waas_beta2_active, prep.waas_beta1_active);
-        sol.hpl_sbas_m     = pl.hpl_sbas_m;
-        sol.vpl_sbas_m     = pl.vpl_sbas_m;
-        sol.hpl_sbas_valid = pl.hpl_sbas_valid;
-        sol.vpl_sbas_valid = pl.vpl_sbas_valid;
-        sol.beta2_valid    = pl.beta2_valid;
+            prep.waas_beta2_active, prep.waas_beta1_active,
+            prep.waas_mode == WaasMode::BETA3);
+        sol.hpl_sbas_m      = pl.hpl_sbas_m;
+        sol.vpl_sbas_m      = pl.vpl_sbas_m;
+        sol.hpl_sbas_valid  = pl.hpl_sbas_valid;
+        sol.vpl_sbas_valid  = pl.vpl_sbas_valid;
+        sol.beta2_valid     = pl.beta2_valid;
+        sol.beta3_valid     = pl.beta3_valid;
+        sol.phase_of_flight = pl.phase_of_flight;
 
         // Compute exact bias-corrected Time of Fix (TOF) and 200ms grid offset
         double true_rx_gps = prep.t_rx_nom - (sol.clock_bias_m / C_MPS);
