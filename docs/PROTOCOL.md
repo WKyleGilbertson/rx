@@ -58,12 +58,12 @@ Built-In Test (BIT), latched boot provenance (`start_mode`), fault flags, WAAS m
 | :--- | :--- | :--- | :--- |
 | `0` | `uint64_t` | `epoch_counter_ms` | Monotonic 1 kHz tracking daemon epoch counter (ms) |
 | `8` | `uint32_t` | `fault_mask` | Bit 0:`NO_WAAS`, 1:`LOW_SVS`, 2:`LOSS_POS`, 3:`OSC_DRIFT`, 4:`RTC_I2C`, 5:`ALM_INCOMP` |
-| `12` | `uint8_t` | `start_mode` | Boot provenance: `0`=COLD, `1`=MILD, `2`=WARM, `3`=HOT |
-| `13` | `uint8_t[6]` | `search_paradigm`, `is_scanning`, `search_ms`, `active_channels`, `almanac_count`, `pps_jammed` | Acquisition, channel, and 1PPS summary |
+| `12` | `uint8_t` | `start_mode` | Boot provenance (`StartMode`): `1`=COLD, `2`=MILD, `3`=WARM, `4`=HOT |
+| `13` | `uint8_t[6]` | `search_paradigm`, `is_scanning`, `search_ms`, `active_channels`, `almanac_count`, `pps_jammed` | Acquisition (`search_paradigm`: `0`=OPEN_SKY_SCAN, `1`=ALMANAC_TARGETED), channel, and 1PPS summary |
 | `19` | `uint8_t` | `waas_mode` | Active WAAS mode: `0`=OFF, `1`=BETA0, `2`=BETA1, `3`=BETA2, `4`=BETA3 |
 | `20` | `uint32_t` | `rtcm_frames_ok` | Valid RTCM frames received (external RTK sidecar) |
 | `24` | `uint16_t` | `last_rtcm_type` | Last RTCM message type |
-| `26` | `uint8_t` | `waas_applied` | GPS SVs receiving WAAS differential corrections in current epoch |
+| `26` | `uint8_t` | `waas_applied` | SVs receiving WAAS differential/PA corrections in current epoch (GPS in Beta-1; GPS + GEO in Beta-2/3) |
 | `27` | `uint8_t` | `pad` | Alignment padding |
 | `28` | `char[12]` | `sw_git_ci` | `l1ifnavd` GitCI string |
 | `40` | `char[12]` | `drv_git_ci` | `spc.ko` driver GitCI string |
@@ -143,16 +143,16 @@ Unknown commands return `ERR UNKNOWN <cmd>`.
 
 | Command | Action | TCP Reply |
 | :--- | :--- | :--- |
-| `WAAS` / `WAAS STATUS` | Query active WAAS mode and `WaasCorrections` summary | `OK WAAS <OFF\|BETA0\|BETA1\|BETA2\|BETA3> \| geos=...` |
+| `WAAS` / `WAAS STATUS` | Query active WAAS mode and `WaasCorrections` summary | `OK WAAS <OFF\|BETA0\|BETA1\|BETA2\|BETA3> \| geos=... mt1=... fast=... ltc=... ltc_svs=... mt10=... mt18_b=... mt26=... mt27=... mt28=... applied=...` |
 | `WAAS OFF` | Disable WAAS channels/corrections (8 GPS / 0 WAAS) | `OK WAAS OFF` |
 | `WAAS BETA0` | Enable WAAS ranging fallback (7 GPS / 1 WAAS) | `OK WAAS BETA0` |
 | `WAAS BETA1` | Enable WAAS Class Beta-1 differential corrections (6 GPS / 2 WAAS) | `OK WAAS BETA1` |
-| `WAAS BETA2` | Enable WAAS Class Beta-2 LNAV/VNAV vertical integrity (6 GPS / 2 WAAS, HAL=556 m, VAL=50 m) | `OK WAAS BETA2` |
-| `WAAS BETA3` | Enable WAAS Class Beta-3 LPV / LPV-200 precision approach integrity (6 GPS / 2 WAAS, HAL=40 m, VAL=35 m, automatic fail-down to LNAV/VNAV / LNAV) | `OK WAAS BETA3` |
+| `WAAS BETA2` | Enable WAAS Class Beta-2 LNAV/VNAV vertical integrity + DO-229E GEO ranging (6 GPS / 2 WAAS, HAL=556 m, VAL=50 m) | `OK WAAS BETA2` |
+| `WAAS BETA3` | Enable WAAS Class Beta-3 LPV / LPV-200 precision approach integrity + DO-229E GEO ranging (6 GPS / 2 WAAS, HAL=40 m, VAL=35 m, automatic fail-down to LNAV/VNAV / LNAV) | `OK WAAS BETA3` |
 | `BINLOG ON` | Open local `/tmp/l1if/nav_*.bin` session | `OK BINLOG ON <path>` / `ERR BINLOG OPEN` |
 | `BINLOG OFF` | Close local `.bin` session | `OK BINLOG OFF` |
 | `DBGLOG ON` / `DBGLOG OFF` | Enable/disable local text `nav_debug.log` | `OK DBGLOG ON` / `OK DBGLOG OFF` |
-| `VERSION` | Emit `0x18 DEBUG_MSG` with `NAVD`/`TRKD`/`DRV`/`GW` GitCI revs | `OK [+] Stack Revs: NAVD:...` |
+| `VERSION` | Emit `0x18 DEBUG_MSG` (`level=1`, `subsys=0`) with `NAVD`/`TRKD`/`DRV`/`GW` GitCI revs | `OK [+] Stack Revs: NAVD:<ci> \| TRKD:<ci> \| DRV:<ci> \| GW:<ci>` |
 | `SKYMAP` | Broadcast `0x17 SKY_MAP` on Obs/Maint Port | `OK SKYMAP` |
 | `SCAN` | Trigger open-sky FFT acquisition scan | `OK SCAN` |
 | `SEARCH_MS` | Cycle coherent acquisition integration window (no argument) | `OK SEARCH_MS` |

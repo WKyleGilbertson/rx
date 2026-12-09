@@ -7,7 +7,7 @@ The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigat
 * **`l1iftrkd` (Layer 1 — Pure C11 Hard-RT Daemon, `systemd`):** Runs at `SCHED_FIFO` priority 90, closing 8 parallel carrier/code tracking loops (PLL/FLL/DLL) on every 1 ms FPGA interrupt (`MS_IRQ`) via `/dev/spc` and publishing coherent `I/Q` correlator epochs over a lockless SPSC shared-memory ring buffer (`/dev/shm/l1if_telemetry`).
 * **`l1ifnavd` (Layers 2–3 — Headless C++17 Navigation Daemon, `systemd`):**
   * **Acquisition (`AcqEng` / `SearchManager`):** Hardware-accelerated UIO 16K FFT parallel code-phase search, Almanac-targeted single-bin channel mining, and automatic 20 s open-sky fallback when channels are idle.
-  * **Navigation & WAAS Beta-1 (`NavDecoder` / `WaasDecoder` / `WaasCorrections` / `ObsPreprocessor` / `ObsWaasWeighting`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 9 GEO ephemeris + MT 0/1/2–5/7/24/25 fast & long-term differential corrections with UDRE variance weighting), runtime-selectable `WAAS OFF|BETA0|BETA1` modes (8-hr soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
+  * **Navigation & WAAS Class Beta-1/2/3 (`NavDecoder` / `WaasDecoder` / `WaasCorrections` / `WaasIntegrity` / `WaasProtection` / `ObsPreprocessor` / `ObsWaasWeighting`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 0/1/2–5/7/9/10/18/24/25/26/27/28 fast, long-term, degradation, MT 18/26 IPP bilinear slant ionospheric grid, MT 27 service regions, MT 28 covariance, and DO-229E GEO ranging with UDRE/GIVEI variance weighting), HPL/VPL gating for Class Beta-2 LNAV/VNAV (`HAL = 556 m`, `VAL = 50 m`) and Class Beta-3 LPV / LPV-200 (`HAL = 40 m`, `VAL = 35 m`) with automatic phase-of-flight fail-down, runtime-selectable `WAAS OFF|BETA0|BETA1|BETA2|BETA3` modes (POF=4 soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
   * **PVT & Time Discipline (`PvtSolver` / `NavEkf` / `l1if_hal_spc`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM FDE, SiT5155 I2C DCTCXO frequency + phase discipline, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
   * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `NavEngineC2` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), unified `CRC-32Q` binary wire & on-demand `.bin` disk logging (`inc/l1if_proto.h`, UDP `16368`–`16370`, TCP/UDP `16367` C2 with `OK`/`ERR` replies and optional TCP `STREAM ON` binary push), and optional NTRIP RTCMv3 ingest.
 * **`rxsh`, `rxsh-gui` & Off-Board Tools (Layer 4 — Stateless Clients via `RxshLink`):** Shared UDP/TCP C2 + revision-keyed `.bin` recorder powering both the 3-page `ncurses` dashboard (`rxsh` / `rxsh-host`) and the cross-platform Dear ImGui + SDL2 desktop GUI (`rxsh-gui`), plus Python monitor/analysis scripts (`tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
@@ -16,9 +16,14 @@ The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigat
 Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present). Host client targets isolate outputs per platform under `bin/<OS>_<ARCH>/` (e.g., `bin/Linux_x86_64/`, `bin/Darwin_arm64/`).
 
 ```bash
-# Host unit tests (6 suites, zero /dev/* deps) & RISC-V cross-compile
+# Host unit tests (13 suites, zero /dev/* deps) & RISC-V cross-compile
 make test
 make -j16
+
+# Cross-compiled RISC-V unit tests (13 binaries -> bin/riscv64_test/), static analysis & coverage
+make test-riscv
+make lint
+make coverage
 
 # Native host TUI -> bin/<OS>_<ARCH>/rxsh-host
 make rxsh-host
@@ -37,7 +42,7 @@ systemctl status l1iftrkd.service l1ifnavd.service
 rxsh
 ```
 
-Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `16367` (`WAAS OFF`, `WAAS BETA0`, `WAAS BETA1`, `WAAS STATUS`). Local on-board `.bin` logging in `l1ifnavd` is off by default and can be toggled with `--bin-log` or C2 `BINLOG ON|OFF` (or recorded remotely from `rxsh` / `rxsh-gui`).
+Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `16367` (`WAAS OFF`, `WAAS BETA0`, `WAAS BETA1`, `WAAS BETA2`, `WAAS BETA3`, `WAAS STATUS`). Local on-board `.bin` logging in `l1ifnavd` is off by default and can be toggled with `--bin-log` or C2 `BINLOG ON|OFF` (or recorded remotely from `rxsh` / `rxsh-gui`).
 
 ### Documentation
 * **Binary Wire & `.bin` Disk Log ICD:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`inc/l1if_proto.h`, `tools/l1if_proto.py`)
@@ -66,7 +71,7 @@ Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `1
    ├── NavPvtLoop.cpp            5 Hz PVT, 1PPS/RTC/SiT5155 steer & 0x12/0x14
    ├── PvtSolver.hpp/.cpp        WLS + 4-sigma RAIM FDE + EKF orchestrator
    │    ├── ObsPreprocessor      Coarse median, WAAS 1-ms snap & Hatch filter
-   │    ├── ObsWaasWeighting     WAAS OFF/BETA0/BETA1 selection & UDRE weights
+   │    ├── ObsWaasWeighting     WAAS OFF..BETA3 selection, UDRE/GIVEI & GEO weights
    │    ├── EphemerisMath        Keplerian orbits, Klobuchar, Saastamoinen
    │    ├── VelocitySolver       3D Doppler WLS & ENU velocity
    │    └── NavEkf               8-state EKF (pos, vel, clk bias/drift)
@@ -80,7 +85,8 @@ Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `1
    ├── ChannelManager / ChannelSync / ChannelUi / ChannelObs
    │    ├── NavDecoder / NavAlmanac   IS-GPS-200 SF 1–5 + DO-229E verify
    │    ├── WaasDecoder.hpp/.cpp 500-sps Viterbi, CRC-24Q, MT 9 + 0x16 frames
-   │    └── WaasCorrections      DO-229E MT 0/1/2–5/7/24/25 fast & LTC store
+   │    ├── WaasCorrections      DO-229E MT 0/1/2–5/7/24/25 fast & LTC store
+   │    └── WaasIntegrity / WaasProtection   MT 10/18/26/27/28, GEO ranging & HPL/VPL
    ├── ConstellationManager.hpp  Thread-safe GPS/WAAS ephemeris & almanac DB
    └── StartupManager / EepromStorage / NvramStorage (COLD..HOT boot)
                                ▲

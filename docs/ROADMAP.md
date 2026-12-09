@@ -1,6 +1,6 @@
 # L1IFCape Implementation Roadmap
 
-Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Level B verifiable architecture supporting tiered binary logging, a headless navigation daemon (`l1ifnavd`) + remote `rxsh` / `rxsh-gui` clients, WAAS Class Beta-1/3 differential integrity, an isolated RTK sidecar, and future multi-board extensions.
+Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Level B verifiable architecture supporting tiered binary logging, a headless navigation daemon (`l1ifnavd`) + remote `rxsh` / `rxsh-gui` clients, WAAS Class Beta-1/2/3 differential & precision-approach integrity, an isolated RTK sidecar, and future multi-board extensions.
 
 ---
 
@@ -29,26 +29,28 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ---
 
+## Phase 3.5 (`v0.5.2-waas-geo`): WAAS Class Beta-2/3, DO-229E GEO Ranging & Verification Harness [COMPLETE]
+- **WAAS Class Beta-2 Vertical Integrity (LNAV/VNAV: HAL = 556 m, VAL = 50 m):** Decoded DO-229E **MT 10** (degradation parameters), **MT 18/26** (ionospheric grid point masks + 4-point bilinear IPP vertical-to-slant delay/GIVEI interpolation replacing Klobuchar in BETA2/BETA3), **MT 27** (SBAS service region polygons/priorities), and **MT 28** (ECEF clock-ephemeris covariance matrix with LOS $\delta\text{UDRE}$ projection) in `WaasDecoder` / `WaasCorrections` / `WaasIntegrity` / `WaasProtection`; enforced DO-229E Table A-21 PA/VNAV timeouts and full observation variance $\sigma_i^2 = \sigma_{\text{flt}}^2 + \sigma_{\text{UIRE}}^2 + \sigma_{\text{air}}^2 + \sigma_{\text{tropo}}^2$ in `ObsWaasWeighting`; populated `hpl_m` / `vpl_m` and `L1IF_PVT_VALID_HPL_SBAS` / `L1IF_PVT_VALID_VPL_SBAS` in `0x12 NAV_PVT_BIN` (`test_waas_beta2`).
+- **WAAS Class Beta-3 Precision Approach (LPV / LPV-200: HAL = 40 m, VAL = 35 m):** Implemented `WaasMode::BETA3` (6 GPS / 2 WAAS channel allocation with WAAS channel preemption), LPV / LPV-200 alert-limit gating within the 6.2 s Time-to-Alert, clean DO-229E `phase_of_flight` fail-down (`4`=LPV -> `3`=LNAV/VNAV -> `2`=LNAV -> `0`=En-Route) without dropping the 3D fix, and `WAAS BETA2|BETA3` across C2, `rxsh`, and `rxsh-gui` (`test_waas_beta3`).
+- **`v0.5.2-waas-geo` GEO Ranging, FDE & Tracking Hardening:** Added DO-229E BETA2/BETA3 SBAS GEO ranging (`evaluate_sbas_beta2`), tightened WSSE FDE, fixed the `trkchan` carrier-to-code Doppler aiding sign, and **verified `POF=4` (LPV-200) over on-target soak**.
+- **DO-178B Verification Harness:** Expanded to **13/13 host & RISC-V unit tests** (`make test`, `make test-riscv` -> `bin/riscv64_test/`, including `test_waas_sbas_geo`), `make lint` (`cppcheck`), and `make coverage` (GCC `--coverage` / `-fcondition-coverage` line/branch/condition MC/DC reporting).
+
+---
+
 ## Active Next Priorities
 
-### Priority 1: WAAS Class Beta-2 Vertical Integrity (LNAV/VNAV: HAL = 556 m, VAL = 50 m) [COMPLETE]
-- Decoded DO-229E **MT 10** (degradation parameters), **MT 26** (ionospheric grid GIVEI/timeout), **MT 27** (SBAS service region polygons/priorities), and **MT 28** (clock-ephemeris covariance matrix with exact LOS $\delta\text{UDRE}$ projection) in `WaasDecoder` / `WaasCorrections` / `WaasIntegrity`.
-- Enforced DO-229E Table A-21 PA/VNAV timeouts (fast corrections by `IODF`/MT 7, 120 s long-term, 300 s MT 26 iono) within the 6.2 s Time-to-Alert and full observation variance $\sigma_i^2 = \sigma_{\text{flt}}^2 + \sigma_{\text{UIRE}}^2 + \sigma_{\text{air}}^2 + \sigma_{\text{tropo}}^2$ in `ObsWaasWeighting`.
-- Computed `HPL_SBAS` ($K_H = 6.0$) and `VPL_SBAS` ($K_V = 5.33 \cdot \sigma_U$), gated Beta-2 (LNAV/VNAV) validity against `HAL = 556.0 m` (0.3 NM) and `VAL = 50.0 m` with automatic fail-down to Beta-1 / FDE, populated `hpl_m` / `vpl_m` and `L1IF_PVT_VALID_HPL_SBAS` / `L1IF_PVT_VALID_VPL_SBAS` in `0x12 NAV_PVT_BIN`, and exposed `WAAS BETA2` via C2, `rxsh`, and `rxsh-gui` (`test_waas_beta2`).
-
-### Priority 2: WAAS Class Beta-3 Precision Approach (LPV / LPV-200: HAL = 40 m, VAL = 35 m) [IN PROGRESS]
-- Implemented `WaasMode::BETA3` (6 GPS / 2 WAAS channel allocation), LPV / LPV-200 alert-limit gating (`HAL = 40.0 m`, `VAL = 35.0 m`) within the 6.2 s Time-to-Alert, clean DO-229E `phase_of_flight` fail-down (`4`=LPV -> `3`=LNAV/VNAV -> `2`=LNAV -> `0`=En-Route) without dropping the 3D fix, `WAAS BETA3` across C2, `rxsh`, and `rxsh-gui`, and `test_waas_beta3`.
-- Remaining Beta-3 refinement: decode DO-229E **MT 18** ionospheric grid point (IGP) masks and implement full 4-point bilinear IPP vertical-to-slant delay/GIVEI interpolation for MT 26 ionospheric grid corrections.
-
-### Priority 3: DO-178B Level B Verification & Phase 4 Isolated RTK Sidecar (`l1ifrtkd`)
-- Added `make lint` (`cppcheck`), `make coverage` (GCC `--coverage` line/branch/condition MC/DC reporting), and `make test-riscv` (`bin/riscv64_test/` cross-compiling all 12 unit test suites for on-target BeagleV `< 0.01 m` numerical equivalence verification).
+### Priority 1: Phase 4 Isolated RTK Sidecar (`l1ifrtkd`)
 - Keep the primary DO-229E `PvtSolver`/`NavEkf` and 1PPS steering strictly isolated from external differential corrections; run an isolated sidecar (`l1ifrtkd` or off-board client) consuming `SYNC_OBS` (`0x14`) + `RAW_NAV_FRAME` (`0x16`) alongside RTCMv3 corrections from `ntrip.conf`.
 - Add `l1ifnavd --replay soak.bin` to `make test` as a golden deterministic regression gate.
+
+### Priority 2: Closed-Loop GEM0 TSU PTP Servo (`spc.c`)
+- Latch FPGA `GEM_TN` on the 1PPS edge in `spc.c` to close the PTP hardware clock servo loop and eliminate the ~50–60 us 1 Hz sawtooth.
+
+### Priority 3: RS-422 Hardware Interface (COBS / CRC-32Q)
+- Wrap `[RFE_Header_t | Payload | CRC-32Q]` in COBS (`0x00` delimiter) over BeagleV MMUART + RS-422 level shifters.
 
 ---
 
 ## Phase 5+: Open Extension Hooks & Incremental C11 Port
 - **Incremental Pure-C11 Port of `l1ifnavd` Core:** Port modules one at a time behind the bit-for-bit `.bin` replay gate (`EphemerisMath` -> `ObsPreprocessor` -> `VelocitySolver` -> `NavEkf` -> `PvtSolver` -> `NavDecoder`/`WaasDecoder` -> `ChannelManager`/`SearchManager`).
 - **3-BVF Multi-Antenna Attitude Solver:** Three BeagleV-Fire boards streaming `SYNC_OBS` (`0x14`, tagged with 24CS256 `dev_tag[16]`) to a central double-differenced carrier-phase attitude engine.
-- **RS-422 Hardware Interface:** Wrap `[RFE_Header_t | Payload | CRC-32Q]` in COBS (`0x00` delimiter) over BeagleV MMUART + RS-422 level shifters.
-- **Closed-Loop GEM0 TSU PTP Servo:** FPGA-latched `GEM_TN` on 1PPS edge to eliminate the ~50–60 us 1 Hz sawtooth.

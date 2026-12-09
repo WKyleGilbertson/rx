@@ -22,7 +22,7 @@
   - Zero dynamic heap allocation, zero blocking I/O in the 1 ms loop. Publishes `trkd_git_ci` to SHM.
   - `trkchan` is the single source of truth for `pli`, `tracked_ms`, and `assign_seq`.
 - **Layers 2–3 — Headless Navigation Daemon (`l1ifnavd`, `src/l1ifnavd.cpp`, C++17, `systemd/l1ifnavd.service`):**
-  - Acquisition & channel management: `AcqEng`, `Search{Manager,Scanner,Eviction,Handoff}`, `Channel{Manager,Sync,Ui,Obs}`, `NavDecoder`, `NavAlmanac`, `WaasDecoder`, `WaasCorrections`, `ConstellationManager`, `EepromStorage`, `NvramStorage`, `StartupManager`.
+  - Acquisition & channel management: `AcqEng`, `Search{Manager,Scanner,Eviction,Handoff}`, `Channel{Manager,Sync,Ui,Obs}`, `NavDecoder`, `NavAlmanac`, `WaasDecoder`, `WaasCorrections`, `WaasIntegrity`, `WaasProtection`, `ConstellationManager`, `EepromStorage`, `NvramStorage`, `StartupManager`.
   - PVT, EKF, and telemetry: `EphemerisMath`, `ObsPreprocessor`, `ObsWaasWeighting`, `VelocitySolver`, `NavEkf`, `PvtSolver`, `NavEngine`, `NavEngineC2`, `NavPvtLoop`, `NetworkInterface`, `NtripClient`, `BinaryLogger`.
   - Streams UDP `16368` (Nav), `16369` (1 kHz Accum, off by default), `16370` (Obs/Maint) and serves TCP/UDP `16367` C2 (`OK`/`ERR` replies, `STREAM ON|OFF` TCP telemetry push, `WAAS`, `VERSION`, `BINLOG ON|OFF`, etc.). Local `.bin` logging is **OFF by default** (on-demand via `--bin-log` or `BINLOG ON`).
 - **Layer 4 — Thin Clients & Offline Tooling (`RxshLink`, `rxsh`, `rxsh-gui`, `tools/l1if_proto.py`, `tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`):**
@@ -47,11 +47,14 @@
 
 ## 6. Build & Verification Gate
 - Per-host NAS output isolation uses `HOST_TAG := $(uname -s)_$(uname -m)` (e.g., `Linux_x86_64`, `Darwin_arm64`): host binaries land in `bin/$(HOST_TAG)/` and host build artifacts live in `build/host_*_$(HOST_TAG)`.
-- Native host unit tests (all 6 suites, zero `/dev/*` deps, built in `build/host_test_$(HOST_TAG)`): `make test` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`).
+- Native host unit tests (all 13 suites, zero `/dev/*` deps, built in `build/host_test_$(HOST_TAG)`): `make test` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_waas_beta2`, `test_waas_beta3`, `test_waas_sbas_geo`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`, `test_nav_ekf`, `test_pvt_solver`, `test_nav_decoder`, `test_channel_sync`).
+- Cross-compiled RISC-V unit tests (all 13 binaries in `bin/riscv64_test/`): `make test-riscv`
+- Static analysis (`cppcheck --enable=warning,style,performance,portability --error-exitcode=1` on `src/` and `inc/`): `make lint`
+- Host coverage (GCC `--coverage` + `-fcondition-coverage` when supported, built in `build/host_cov_$(HOST_TAG)`): `make coverage`
 - Cross-compile (`p2p` -> `riscv64`): `make -j16`
 - Host `ncurses` TUI (`bin/$(HOST_TAG)/rxsh-host`, intermediates in `build/host_rxsh_$(HOST_TAG)`): `make rxsh-host`
 - Cross-platform ImGui/SDL2 GUI (`bin/$(HOST_TAG)/rxsh-gui`, intermediates in `build/host_gui_$(HOST_TAG)`): `make rxsh-gui`
-- Every task must pass `make test` and `make -j16` before committing (plus `make rxsh-host` and `make rxsh-gui` when modifying Layer 4 clients).
+- Every task must pass `make test`, `make test-riscv`, and `make -j16` before committing (plus `make lint`, `make coverage`, and `make rxsh-host` / `make rxsh-gui` when modifying Layer 4 clients).
 
 ## 7. Reference Specs
 - `docs/ROADMAP.md` — Active phased roadmap (WAAS Class Beta-0/1/2/3, Phase 4 RTK sidecar, 3-BVF attitude).
