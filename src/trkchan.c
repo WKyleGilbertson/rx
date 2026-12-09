@@ -167,8 +167,8 @@ channel_nco_update_t trk_chan_process_epoch(channel_tracker_t *trk, const struct
     trk->prev_pq = ch->qp;
 
     uint32_t doppler_carr_word = hz_to_nco((double)carrNcoUpdate);
-    // REVERT TO MINUS
-    double total_code_offset = (double)codeNcoUpdate - ((double)trk->doppler_hz / 1540.0);
+    // Positive Doppler (approaching SV) increases code chip rate by +doppler_hz / 1540.0 Hz
+    double total_code_offset = (double)codeNcoUpdate + ((double)trk->doppler_hz / 1540.0);
     uint32_t doppler_code_word = hz_to_nco(total_code_offset);;
 
     channel_nco_update_t upd = {0};
