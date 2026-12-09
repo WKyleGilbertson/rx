@@ -268,6 +268,24 @@ bool WaasCorrections::evaluate_gps_beta2(uint8_t prn, int iode, double rx_tow_se
     return out.valid;
 }
 
+bool WaasCorrections::evaluate_sbas_beta2(uint8_t prn, uint32_t mt9_toa, uint8_t mt9_ura,
+                                          double rx_tow_sec, double rx_lat_deg, double rx_lon_deg,
+                                          double az_deg, double el_deg, WaasBeta2Eval& out) const {
+    out = WaasBeta2Eval{};
+    if (prn < 120U || prn > 158U || mt9_ura >= 15U || rx_tow_sec <= 0.0) return false;
+    std::lock_guard<std::mutex> lk(mtx_);
+    double best_var = 1e12;
+    for (const auto& kv : geos_) {
+        WaasBeta2Eval cand{};
+        if (WaasIntegrity::evaluate_sbas_beta2(kv.second, prn, mt9_toa, mt9_ura, rx_tow_sec,
+                                               rx_lat_deg, rx_lon_deg, az_deg, el_deg, cand)) {
+            double tot = cand.sigma_flt_var_m2 + cand.sigma_uire_var_m2;
+            if (tot < best_var) { best_var = tot; out = cand; }
+        }
+    }
+    return out.valid;
+}
+
 bool WaasCorrections::get_degradation_params(int geo_prn, WaasDegradationParams& out) const {
     std::lock_guard<std::mutex> lk(mtx_);
     auto it = geos_.find(geo_prn);

@@ -28,6 +28,11 @@ public:
                             double az_deg, double el_deg,
                             WaasBeta2Eval& out) const;
 
+    bool evaluate_sbas_beta2(uint8_t prn, uint32_t mt9_toa, uint8_t mt9_ura,
+                             double rx_tow_sec, double rx_lat_deg, double rx_lon_deg,
+                             double az_deg, double el_deg,
+                             WaasBeta2Eval& out) const;
+
     bool get_degradation_params(int geo_prn, WaasDegradationParams& out) const;
     bool get_cov_matrix(int geo_prn, uint8_t prn, WaasCovMatrix& out) const;
     double get_region_delta_udre(int geo_prn, double lat_deg, double lon_deg,

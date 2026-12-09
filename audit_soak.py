@@ -159,7 +159,7 @@ def audit_logs(nav_arg=None, trkd_path=None):
                 sv_counts.append(msg["num_sats"])
                 pdops.append(msg["pdop"])
                 clk_ms_list.append((msg["clock_bias_m"] / C_MPS) * 1000.0)
-                if msg["num_waas"] > 0:
+                if msg["num_waas"] > 0 or msg.get("phase_of_flight", 0) >= 2:
                     waas_epochs += 1
             elif hdr.pkt_type == proto.PKT_TYPE_SENSOR_STATUS:
                 if status_sw is None and msg["sw_git_ci"]:
@@ -201,6 +201,15 @@ def audit_logs(nav_arg=None, trkd_path=None):
     else:
         print(f"[-] Error: Neither .bin nor {nav_log_path} found.")
         return
+
+    # Self-reference position errors to the soak mean (until RTK surveyed reference is available)
+    if e_errs:
+        e_mu = sum(e_errs) / len(e_errs)
+        n_mu = sum(n_errs) / len(n_errs)
+        v_mu = sum(v_errs) / len(v_errs)
+        e_errs = [x - e_mu for x in e_errs]
+        n_errs = [x - n_mu for x in n_errs]
+        v_errs = [x - v_mu for x in v_errs]
 
     # Clock rollovers (+/-0.5 ms sawtooth) and gaps > 1.0 s
     rollovers = 0

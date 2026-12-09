@@ -54,7 +54,7 @@ def find_default_input():
 def load_pvt_bin(filename):
     times, lats, lons, alts, pdops, svs, waas_svs, clk_biases = [], [], [], [], [], [], [], []
     stats = {}
-    for hdr, payload in proto.iter_bin_file(filename, stats=stats):
+    for hdr, payload in proto.iter_bin_file(filename, stats=stats, pkt_types={proto.PKT_TYPE_NAV_PVT_BIN}):
         if hdr.pkt_type != proto.PKT_TYPE_NAV_PVT_BIN:
             continue
         msg = proto.decode_payload(hdr.pkt_type, payload)
@@ -175,9 +175,13 @@ def main():
         print("[-] No valid 3D PVT epochs found.")
         sys.exit(1)
 
-    east_m = (lons - REF_LON) * DEG_TO_M_LON
-    north_m = (lats - REF_LAT) * DEG_TO_M_LAT
-    vert_m = alts - REF_ALT
+    ref_lat = float(np.mean(lats))
+    ref_lon = float(np.mean(lons))
+    ref_alt = float(np.mean(alts))
+    deg_to_m_lon = 111319.5 * math.cos(math.radians(ref_lat))
+    east_m = (lons - ref_lon) * deg_to_m_lon
+    north_m = (lats - ref_lat) * DEG_TO_M_LAT
+    vert_m = alts - ref_alt
 
     span_hr = (times[-1] - times[0]).total_seconds() / 3600.0
     t0_str = times[0].strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"

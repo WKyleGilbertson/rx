@@ -231,10 +231,51 @@ def iter_bin_bytes(data: bytes, stats: Optional[dict] = None) -> Iterator[Tuple[
         stats["resync_bytes"] = resync_bytes
 
 
-def iter_bin_file(path: str, stats: Optional[dict] = None) -> Iterator[Tuple[RfeHeader, bytes]]:
+def iter_bin_file(path: str, stats: Optional[dict] = None, pkt_types=None) -> Iterator[Tuple[RfeHeader, bytes]]:
     with open(path, "rb") as f:
         data = f.read()
-    yield from iter_bin_bytes(data, stats=stats)
+    if pkt_types is None:
+        yield from iter_bin_bytes(data, stats=stats)
+        return
+
+    n = len(data)
+    pos = 0
+    resync_bytes = 0
+    resync_events = 0
+    records = 0
+    in_resync = False
+
+    while pos + HDR_SIZE + 4 <= n:
+        pkt_type = data[pos]
+        exp_len = EXPECTED_SIZES.get(pkt_type)
+        if exp_len is not None:
+            plen = struct.unpack_from("<H", data, pos + 33)[0]
+            frame_end = pos + HDR_SIZE + plen + 4
+            if plen == exp_len and frame_end <= n:
+                if pkt_type not in pkt_types and (frame_end == n or data[frame_end] in EXPECTED_SIZES):
+                    pos = frame_end
+                    records += 1
+                    in_resync = False
+                    continue
+                rec = data[pos:pos + HDR_SIZE + plen]
+                rx_crc = struct.unpack_from("<I", data, pos + HDR_SIZE + plen)[0]
+                if crc32q(rec) == rx_crc:
+                    pos = frame_end
+                    records += 1
+                    in_resync = False
+                    if pkt_type in pkt_types:
+                        yield unpack_header(rec), rec[HDR_SIZE:]
+                    continue
+        if not in_resync:
+            resync_events += 1
+            in_resync = True
+        resync_bytes += 1
+        pos += 1
+
+    if stats is not None:
+        stats["records"] = records
+        stats["resync_events"] = resync_events
+        stats["resync_bytes"] = resync_bytes
 
 
 def _self_test() -> None:

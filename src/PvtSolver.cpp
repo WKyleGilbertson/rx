@@ -65,10 +65,15 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
                 double sv_x_w, sv_y_w, sv_z_w, sv_clk_w;
                 compute_waas_pos_clock(prep.clean_obs[i].waas_eph, prep.clean_obs[i].tx_time_sec, sv_x_w, sv_y_w, sv_z_w, sv_clk_w);
                 double expected_tx = rx_gps_est - ((rho_hat + atmos_m) / C_MPS) + sv_clk_w;
+                double old_tx = prep.clean_obs[i].tx_time_sec;
                 double n_ms = std::round((expected_tx + prep.clean_obs[i].sub_ms * 0.001) * 1000.0);
-                prep.clean_obs[i].tx_time_sec = (n_ms - prep.clean_obs[i].sub_ms) * 0.001;
-                compute_waas_pos_clock(prep.clean_obs[i].waas_eph, prep.clean_obs[i].tx_time_sec, prep.sv_x[i], prep.sv_y[i], prep.sv_z[i], sv_clk_w);
-                prep.pr_m[i] = ((prep.t_rx_nom - prep.clean_obs[i].tx_time_sec) + sv_clk_w) * C_MPS - atmos_m;
+                double new_tx = (n_ms - prep.clean_obs[i].sub_ms) * 0.001;
+                if (std::fabs(new_tx - old_tx) > 1e-6) {
+                    double sv_clk_new = sv_clk_w;
+                    prep.clean_obs[i].tx_time_sec = new_tx;
+                    compute_waas_pos_clock(prep.clean_obs[i].waas_eph, new_tx, prep.sv_x[i], prep.sv_y[i], prep.sv_z[i], sv_clk_new);
+                    prep.pr_m[i] += ((old_tx - new_tx) + (sv_clk_new - sv_clk_w)) * C_MPS;
+                }
             }
 
             double w = prep.w_sat[i];
@@ -154,7 +159,9 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
         double err = std::fabs(prep.pr_m[i] - (rho + cdt));
         wsse_sum += prep.w_sat[i] * (err * err);
-        double limit = std::clamp(4.0 * prep.sigma_sat[i], 10.0, 25.0);
+        double limit = prep.waas_beta2_active
+            ? std::clamp(3.5 * prep.sigma_sat[i], 4.5, 15.0)
+            : std::clamp(4.0 * prep.sigma_sat[i], 10.0, 25.0);
         double norm_err = err / limit;
 
         if (norm_err > max_norm_res) {
@@ -164,8 +171,9 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     }
 
     sol.wsse = wsse_sum;
+    double wsse_limit = 9.0 + 3.0 * static_cast<double>(N > 4 ? (N - 4) : 1);
 
-    if (max_norm_res > 1.0 && N >= 5) {
+    if ((max_norm_res > 1.0 || wsse_sum > wsse_limit) && N >= 5) {
         std::vector<SatObservation> subset;
         for (size_t i = 0; i < N; ++i) {
             if (i != worst_sat_idx) subset.push_back(prep.clean_obs[i]);

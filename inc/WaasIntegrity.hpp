@@ -158,6 +158,7 @@ public:
     static constexpr double PA_MT10_TIMEOUT_S = 240.0;
     static constexpr double PA_MT28_TIMEOUT_S = 240.0;
     static constexpr double PA_MT7_TIMEOUT_S  = 240.0;
+    static constexpr double PA_MT9_TIMEOUT_S  = 240.0;
     static constexpr double PA_MT27_TIMEOUT_S = 864.0;
 
     static double   wrap_week(double dt);
@@ -210,6 +211,11 @@ public:
     static bool evaluate_geo_beta2(const WaasGeoState& geo, uint8_t prn, int iode,
                                    double rx_tow_sec, double rx_lat_deg, double rx_lon_deg,
                                    double az_deg, double el_deg, WaasBeta2Eval& out);
+
+    static bool evaluate_sbas_beta2(const WaasGeoState& geo, uint8_t prn,
+                                    uint32_t mt9_toa, uint8_t mt9_ura,
+                                    double rx_tow_sec, double rx_lat_deg, double rx_lon_deg,
+                                    double az_deg, double el_deg, WaasBeta2Eval& out);
 
     static WaasProtectionLevels evaluate_alert_limits(
         double hpl_sbas_m, double vpl_sbas_m,

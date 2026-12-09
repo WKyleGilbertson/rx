@@ -449,6 +449,88 @@ bool WaasIntegrity::evaluate_geo_beta2(const WaasGeoState& geo, uint8_t prn, int
     return true;
 }
 
+bool WaasIntegrity::evaluate_sbas_beta2(const WaasGeoState& geo, uint8_t prn,
+                                        uint32_t mt9_toa, uint8_t mt9_ura,
+                                        double rx_tow_sec, double rx_lat_deg, double rx_lon_deg,
+                                        double az_deg, double el_deg, WaasBeta2Eval& out) {
+    out = WaasBeta2Eval{};
+    if (prn < 120U || prn > 158U || mt9_ura >= 15U) return false;
+    if (!geo.has_mask || !geo.mt10.valid) return false;
+    if (geo.mt0_tow > 0.0 && std::fabs(wrap_week(rx_tow_sec - geo.mt0_tow)) < 60.0) return false;
+    double dt_mt10 = wrap_week(rx_tow_sec - geo.mt10.t_rec);
+    if (dt_mt10 < -2.0 || dt_mt10 > PA_MT10_TIMEOUT_S) return false;
+
+    double tod = std::fmod(rx_tow_sec, 86400.0);
+    if (tod < 0.0) tod += 86400.0;
+    double dt_geo = wrap_day(tod - static_cast<double>(mt9_toa));
+    if (std::fabs(dt_geo) > PA_MT9_TIMEOUT_S) return false;
+
+    int slot = 0;
+    for (int s = 1; s <= 51; ++s) { if (geo.slot_to_prn[s] == prn) { slot = s; break; } }
+    if (slot == 0) return false;
+
+    const WaasFastCorr& fc = geo.fast[slot];
+    if (!fc.valid || fc.udrei >= 14U || fc.t_of <= 0.0) return false;
+    double dt_mt7  = (geo.mt7_tow > 0.0) ? wrap_week(rx_tow_sec - geo.mt7_tow) : 1e9;
+    bool   has_mt7 = (dt_mt7 >= -2.0 && dt_mt7 <= PA_MT7_TIMEOUT_S);
+    uint8_t ai_eff = has_mt7 ? fc.ai : 15U;
+    double dt_fc   = wrap_week(rx_tow_sec - fc.t_of);
+    if (dt_fc < -2.0 || dt_fc > fast_corr_timeout_s(ai_eff, fc.iodf, has_mt7, true)) return false;
+
+    double az_r  = az_deg * DEG2RAD, el_r = el_deg * DEG2RAD;
+    double los_e = std::cos(el_r) * std::sin(az_r);
+    double los_n = std::cos(el_r) * std::cos(az_r);
+    double los_u = std::sin(el_r);
+    double phi_u = rx_lat_deg * DEG2RAD, lam_u = rx_lon_deg * DEG2RAD;
+    double sp = std::sin(phi_u), cp = std::cos(phi_u), sl = std::sin(lam_u), cl = std::cos(lam_u);
+    double los_x = -sl * los_e - sp * cl * los_n + cp * cl * los_u;
+    double los_y =  cl * los_e - sp * sl * los_n + cp * sl * los_u;
+    double los_z =               cp      * los_n + sp      * los_u;
+
+    const WaasCovMatrix& cov = geo.mt28[slot];
+    double dt_cov = cov.valid ? wrap_week(rx_tow_sec - cov.t_rec) : 1e9;
+    bool   cov_ok = (cov.valid && cov.iodp == geo.iodp && dt_cov >= -2.0 && dt_cov <= PA_MT28_TIMEOUT_S);
+    bool   has_mt27 = false;
+    double reg_dudre = resolve_mt27_delta_udre(geo.mt27, rx_lat_deg, rx_lon_deg, rx_tow_sec, has_mt27);
+    if (!cov_ok && !has_mt27) return false;
+    double delta_udre = cov_ok
+        ? compute_mt28_delta_udre(cov, los_x, los_y, los_z, geo.mt10.c_covariance)
+        : reg_dudre;
+
+    double vert_iono_m = 0.0, uive_var = 0.0, dt_iono_sel = 0.0;
+    if (!interpolate_iono_ipp(geo, rx_tow_sec, rx_lat_deg, rx_lon_deg,
+                              az_deg, el_deg, vert_iono_m, uive_var, dt_iono_sel)) {
+        return false;
+    }
+
+    out.pr_corr_m = fc.prc_m + fc.rrc_mps * std::max(0.0, dt_fc);
+    double sin_zp = 0.9479801 * std::cos(std::max(el_deg, 5.0) * DEG2RAD);
+    double f_pp   = 1.0 / std::sqrt(std::max(0.1, 1.0 - sin_zp * sin_zp));
+    out.iono_delay_m = vert_iono_m * f_pp;
+    out.delta_udre   = delta_udre;
+
+    double dt_fc_p = std::max(0.0, dt_fc);
+    double t_lat_s = has_mt7 ? static_cast<double>(geo.t_lat) : 0.0;
+    double a_i     = ai_to_accel_mps2(ai_eff);
+    double eps_fc  = (ai_eff > 0U) ? (0.5 * a_i * (dt_fc_p + t_lat_s) * (dt_fc_p + t_lat_s)) : 0.0;
+    double eps_rrc = 0.0;
+    if (ai_eff > 0U && fc.iodf != 3U && fc.dt_rrc > 0.0) {
+        eps_rrc = (0.25 * a_i * fc.dt_rrc + geo.mt10.b_rrc / fc.dt_rrc) * dt_fc_p;
+    }
+    double over_geo = std::max({0.0, -dt_geo, dt_geo - geo.mt10.i_geo});
+    double eps_geo  = geo.mt10.c_geo_lsb + geo.mt10.c_geo_v * over_geo;
+    double s_udre   = std::sqrt(std::max(0.0, udrei_to_var_m2(fc.udrei))) * std::max(0.0, delta_udre);
+    if (geo.mt10.rss_udre) {
+        out.sigma_flt_var_m2 = s_udre * s_udre + eps_fc * eps_fc + eps_rrc * eps_rrc + eps_geo * eps_geo;
+    } else {
+        double s_tot = s_udre + eps_fc + eps_rrc + eps_geo;
+        out.sigma_flt_var_m2 = s_tot * s_tot;
+    }
+    out.sigma_uire_var_m2 = compute_sigma_uire_var(uive_var, el_deg, geo.mt10, 0.0);
+    out.valid = true;
+    return true;
+}
+
 WaasProtectionLevels WaasIntegrity::evaluate_alert_limits(
     double hpl_sbas_m, double vpl_sbas_m,
     bool beta2_data_active, bool beta1_data_active, bool beta3_requested) {

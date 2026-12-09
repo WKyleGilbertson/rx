@@ -53,11 +53,17 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
         std::vector<WaasBeta2Eval> evals(N);
         int matched = 0;
         for (size_t i = 0; i < N; ++i) {
-            if (prep.clean_obs[i].is_sbas) continue;
             double az_d = 0.0, el_d = 45.0;
             PvtSolver::compute_az_el(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
                                      prep.xu, prep.yu, prep.zu, ref_lat, ref_lon, az_d, el_d);
-            if (WaasCorrections::instance().evaluate_gps_beta2(
+            if (prep.clean_obs[i].is_sbas) {
+                if (prep.clean_obs[i].waas_eph.isValid) {
+                    WaasCorrections::instance().evaluate_sbas_beta2(
+                        static_cast<uint8_t>(prep.clean_obs[i].prn),
+                        prep.clean_obs[i].waas_eph.toa, prep.clean_obs[i].waas_eph.ura,
+                        prep.t_rx_nom, ref_lat, ref_lon, az_d, el_d, evals[i]);
+                }
+            } else if (WaasCorrections::instance().evaluate_gps_beta2(
                     static_cast<uint8_t>(prep.clean_obs[i].prn), -1, prep.t_rx_nom,
                     ref_lat, ref_lon, az_d, el_d, evals[i])) {
                 matched++;
@@ -70,13 +76,8 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
             kept_pr.reserve(N); kept_flt.reserve(N); kept_uire.reserve(N);
             int kept_waas = 0;
             for (size_t i = 0; i < N; ++i) {
-                if (prep.clean_obs[i].is_sbas) {
-                    kept_obs.push_back(prep.clean_obs[i]);
-                    kept_x.push_back(prep.sv_x[i]); kept_y.push_back(prep.sv_y[i]); kept_z.push_back(prep.sv_z[i]);
-                    kept_pr.push_back(prep.pr_m[i]);
-                    kept_flt.push_back(-1.0); kept_uire.push_back(-1.0);
-                    kept_waas++;
-                } else if (evals[i].valid) {
+                if (evals[i].valid) {
+                    if (prep.clean_obs[i].is_sbas) kept_waas++;
                     double iono_swap_m = 0.0;
                     if (wmode == WaasMode::BETA2 || wmode == WaasMode::BETA3) {
                         double klob_m = 0.0;
@@ -119,7 +120,7 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
             prep.clean_gps_sats    = matched;
             prep.waas_beta2_active = true;
             prep.waas_beta1_active = true;
-            applied_gps            = matched;
+            applied_gps            = matched + kept_waas;
         }
     }
 
