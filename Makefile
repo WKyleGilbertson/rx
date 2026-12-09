@@ -190,7 +190,8 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_nav_ekf \
                   $(HOST_TEST_DIR)/test_pvt_solver \
                   $(HOST_TEST_DIR)/test_nav_decoder \
-                  $(HOST_TEST_DIR)/test_channel_sync
+                  $(HOST_TEST_DIR)/test_channel_sync \
+                  $(HOST_TEST_DIR)/test_rtcm_decoder
 RISCV_TEST_DIR := $(BIN_DIR)/riscv64_test
 
 ifeq ($(shell uname -s),Darwin)
@@ -413,6 +414,10 @@ $(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp
 $(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/ChannelManager.hpp inc/NavDecoder.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp inc/RtcmDecoder.hpp
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d
