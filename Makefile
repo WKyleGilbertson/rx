@@ -183,6 +183,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_corrections \
                   $(HOST_TEST_DIR)/test_waas_beta2 \
                   $(HOST_TEST_DIR)/test_waas_beta3 \
+                  $(HOST_TEST_DIR)/test_waas_sbas_geo \
                   $(HOST_TEST_DIR)/test_l1if_proto \
                   $(HOST_TEST_DIR)/test_ephemeris_math \
                   $(HOST_TEST_DIR)/test_obs_preprocessor \
@@ -384,6 +385,10 @@ $(HOST_TEST_DIR)/test_waas_beta2: tests/test_waas_beta2.cpp src/WaasCorrections.
 $(HOST_TEST_DIR)/test_waas_beta3: tests/test_waas_beta3.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_beta3.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_waas_sbas_geo: tests/test_waas_sbas_geo.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_sbas_geo.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_ephemeris_math: tests/test_ephemeris_math.cpp src/EphemerisMath.cpp inc/EphemerisMath.hpp inc/Ephemeris.h inc/ConstellationManager.hpp inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)
