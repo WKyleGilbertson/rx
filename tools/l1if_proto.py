@@ -20,6 +20,7 @@ PKT_TYPE_UI_CHANNELS   = 0x15
 PKT_TYPE_RAW_NAV_FRAME = 0x16
 PKT_TYPE_SKY_MAP       = 0x17
 PKT_TYPE_DEBUG_MSG     = 0x18
+PKT_TYPE_RTK_PVT       = 0x19
 PKT_TYPE_CMD_CH_CTRL   = 0x20
 PKT_TYPE_CMD_NCO_UPD   = 0x21
 PKT_TYPE_CMD_ASCII     = 0x22
@@ -31,6 +32,7 @@ NAV_STATE_NAMES = {
 }
 START_MODE_NAMES = {0: "COLD", 1: "MILD", 2: "WARM", 3: "HOT"}
 DBG_LEVEL_NAMES  = {0: "INFO", 1: "WARN", 2: "ERR", 3: "EVT"}
+RTK_STATE_NAMES  = {0: "NONE", 1: "FLOAT", 2: "FIXED"}
 
 OBS_FLAG_ADR_VALID   = 1 << 0
 OBS_FLAG_CYC_SLIP    = 1 << 1
@@ -52,6 +54,7 @@ FMT_SKY_SV     = "<BBHff"              # 12 B (x36 = 432 B -> 448 B)
 FMT_TRK_HDR    = "<QI"                 # 12 B (+ 8x72 B + 4 B pad = 592 B)
 FMT_TRK_CH     = "<BB2x8iIHBx3f4I"     # 72 B (natural C alignment)
 FMT_DEBUG_MSG  = "<BBH160s"            # 164 B
+FMT_RTK_PVT    = "<BBBBHH4d5f"         # 60 B
 FMT_REQ_QUERY  = "<BBH"                # 4 B
 
 HDR_SIZE = struct.calcsize(FMT_HDR)
@@ -63,6 +66,7 @@ EXPECTED_SIZES: Dict[int, int] = {
     PKT_TYPE_RAW_NAV_FRAME: struct.calcsize(FMT_RAW_NAV),
     PKT_TYPE_SKY_MAP:       struct.calcsize(FMT_SKY_HDR) + 36 * struct.calcsize(FMT_SKY_SV),
     PKT_TYPE_DEBUG_MSG:     struct.calcsize(FMT_DEBUG_MSG),
+    PKT_TYPE_RTK_PVT:       struct.calcsize(FMT_RTK_PVT),
     PKT_TYPE_REQ_QUERY:     struct.calcsize(FMT_REQ_QUERY),
 }
 
@@ -190,6 +194,15 @@ def decode_payload(pkt_type: int, payload: bytes) -> Optional[dict]:
     if pkt_type == PKT_TYPE_DEBUG_MSG and len(payload) == EXPECTED_SIZES[pkt_type]:
         level, subsys, tlen, raw = struct.unpack(FMT_DEBUG_MSG, payload)
         return {"level": level, "subsys": subsys, "text": _cstr(raw[:min(tlen, 160)])}
+    if pkt_type == PKT_TYPE_RTK_PVT and len(payload) == EXPECTED_SIZES[pkt_type]:
+        v = struct.unpack(FMT_RTK_PVT, payload)
+        return {
+            "rtk_state": v[0], "num_common_sv": v[1], "ref_prn": v[2],
+            "base_stid": v[4], "base_age_ms": v[5],
+            "tow_sec": v[6], "lat_deg": v[7], "lon_deg": v[8], "alt_m": v[9],
+            "enu_e_m": v[10], "enu_n_m": v[11], "enu_u_m": v[12],
+            "ratio": v[13], "sigma_3d_m": v[14],
+        }
     return None
 
 
@@ -287,7 +300,12 @@ def _self_test() -> None:
     assert EXPECTED_SIZES[PKT_TYPE_RAW_NAV_FRAME] == 52
     assert EXPECTED_SIZES[PKT_TYPE_SKY_MAP] == 448
     assert EXPECTED_SIZES[PKT_TYPE_DEBUG_MSG] == 164
+    assert EXPECTED_SIZES[PKT_TYPE_RTK_PVT] == 60
     assert EXPECTED_SIZES[PKT_TYPE_REQ_QUERY] == 4
+    rtk_raw = struct.pack(FMT_RTK_PVT, 2, 7, 1, 0, 42, 50, 339230.0, 40.0, -105.2, 1674.5,
+                          -7500.0, -10600.0, 120.0, 12.5, 0.005)
+    rtk_dec = decode_payload(PKT_TYPE_RTK_PVT, rtk_raw)
+    assert rtk_dec is not None and rtk_dec["rtk_state"] == 2 and rtk_dec["num_common_sv"] == 7
     assert crc32q(b"123456789") == 0x3010BF7F
 
     # Mid-file resync round-trip test

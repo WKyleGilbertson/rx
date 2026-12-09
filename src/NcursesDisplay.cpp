@@ -191,7 +191,8 @@ void NcursesDisplay::render(uint64_t epoch_ms,
 }
 
 void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
-                                  WaasMode waas_mode, uint8_t waas_applied) {
+                                  WaasMode waas_mode, uint8_t waas_applied,
+                                  const l1if_rtk_pvt_t* rtk) {
     erase();
 
     bool is_current_fix = (pvt.valid && pvt.rx_tow_sec > 0.0 && pvt.num_sats >= 4);
@@ -247,6 +248,25 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
     mvprintw(15, 30, "VFOM       : %6.2f m", 2.0f * pvt.pdop);
     attroff(COLOR_PAIR(is_current_fix ? PAIR_VALID_GREEN : PAIR_INVALID_RED) | A_BOLD);
 
-    mvprintw(20, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'w' WAAS | 'q' Quit]");
+    mvprintw(17, 2, "--- RTK SIDECAR (ISOLATED PHASE 4) ---");
+    if (rtk) {
+        const bool is_fix = (rtk->rtk_state == L1IF_RTK_STATE_FIXED);
+        const bool is_flt = (rtk->rtk_state == L1IF_RTK_STATE_FLOAT);
+        const char* rlbl  = is_fix ? "FIXED" : (is_flt ? "FLOAT" : "NONE");
+        const short rcol  = is_fix ? PAIR_VALID_GREEN : (is_flt ? PAIR_TRACK_YELLOW : PAIR_NEUTRAL);
+        attron(COLOR_PAIR(rcol) | A_BOLD);
+        mvprintw(18, 4, "RTK Sidecar: %-5s | SVs:%2u (Ref:%2u) | Ratio:%5.1f | ENU: %+7.2f, %+7.2f, %+6.2f m",
+                 rlbl, (unsigned)rtk->num_common_sv, (unsigned)rtk->ref_prn, rtk->ratio,
+                 rtk->enu_e_m, rtk->enu_n_m, rtk->enu_u_m);
+        mvprintw(19, 4, "RTK Pos    : Lat:%10.6f deg | Lon:%11.6f deg | Alt:%7.2f m | Sig:%5.3f m",
+                 rtk->lat_deg, rtk->lon_deg, rtk->alt_m, rtk->sigma_3d_m);
+        attroff(COLOR_PAIR(rcol) | A_BOLD);
+    } else {
+        attron(COLOR_PAIR(PAIR_NEUTRAL));
+        mvprintw(18, 4, "RTK Sidecar: OFFLINE (No 0x19 telemetry within 5s)");
+        attroff(COLOR_PAIR(PAIR_NEUTRAL));
+    }
+
+    mvprintw(21, 2, "[Press '1' Dashboard | '2' Metrics | '3' Sky Map | 'w' WAAS | 'q' Quit]");
     refresh();
 }

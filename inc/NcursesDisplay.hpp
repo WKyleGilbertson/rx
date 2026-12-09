@@ -37,7 +37,8 @@ public:
                 int search_ms);
 
     void render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
-                      WaasMode waas_mode = WaasMode::BETA0, uint8_t waas_applied = 0);
+                      WaasMode waas_mode = WaasMode::BETA0, uint8_t waas_applied = 0,
+                      const l1if_rtk_pvt_t* rtk = nullptr);
 
     void render_page3(const std::vector<SeedTarget>& targets,
                       const std::array<ChannelUiSnapshot, NUM_CHANNELS>& chans,

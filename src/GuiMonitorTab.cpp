@@ -17,9 +17,7 @@ void section_header(const char* title, const GuiPalette& pal) {
 }
 
 void kv_row(const char* label, const char* value, const ImVec4* val_col = nullptr) {
-    ImGui::TableNextRow();
-    ImGui::TableNextColumn();
-    ImGui::TextUnformatted(label);
+    ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextUnformatted(label);
     ImGui::TableNextColumn();
     if (val_col) ImGui::PushStyleColor(ImGuiCol_Text, *val_col);
     ImGui::TextUnformatted(value);
@@ -53,10 +51,8 @@ void render_col1_nav(const RxshGuiState& st, const GuiPalette& pal) {
     if (tow > 0.0) std::snprintf(tow_buf, sizeof(tow_buf), "%.3f s", tow);
     else std::snprintf(tow_buf, sizeof(tow_buf), "---");
     if (begin_kv_table("tbl_time")) {
-        kv_row("UTC Time", time_buf, utc_ok ? &c_ok : nullptr);
-        kv_row("UTC Date", date_buf);
-        kv_row("GPS Week", week_buf);
-        kv_row("GPS TOW", tow_buf);
+        kv_row("UTC Time", time_buf, utc_ok ? &c_ok : nullptr); kv_row("UTC Date", date_buf);
+        kv_row("GPS Week", week_buf); kv_row("GPS TOW", tow_buf);
         ImGui::EndTable();
     }
     ImGui::EndChild();
@@ -88,10 +84,8 @@ void render_col1_nav(const RxshGuiState& st, const GuiPalette& pal) {
         std::snprintf(clk_b, sizeof(clk_b), "%+.3f us", st.pvt.clock_bias_m / 299.792458);
     }
     if (begin_kv_table("tbl_pos")) {
-        kv_row("Latitude", lat_b, fix_ok ? &c_ok : nullptr);
-        kv_row("Longitude", lon_b, fix_ok ? &c_ok : nullptr);
-        kv_row("Altitude", alt_b, fix_ok ? &c_ok : nullptr);
-        kv_row("Clock Bias", clk_b);
+        kv_row("Latitude", lat_b, fix_ok ? &c_ok : nullptr); kv_row("Longitude", lon_b, fix_ok ? &c_ok : nullptr);
+        kv_row("Altitude", alt_b, fix_ok ? &c_ok : nullptr); kv_row("Clock Bias", clk_b);
         ImGui::EndTable();
     }
     ImGui::EndChild();
@@ -128,9 +122,7 @@ void render_col2_status(const RxshGuiState& st, const GuiPalette& pal) {
     if (begin_kv_table("tbl_mode")) {
         kv_row("Nav State", nav_lbl, &nav_col);
         kv_row("Start Mode", st.has_status ? gui_start_mode_str(st.status.start_mode) : "---");
-        kv_row("Almanac", alm_b);
-        kv_row("WAAS Mode", waas_b);
-        kv_row("SVs in Fix", sv_b);
+        kv_row("Almanac", alm_b); kv_row("WAAS Mode", waas_b); kv_row("SVs in Fix", sv_b);
         ImGui::EndTable();
     }
     ImGui::EndChild();
@@ -205,16 +197,15 @@ void render_col2_status(const RxshGuiState& st, const GuiPalette& pal) {
         fmt_git(st.status.gw_git_ci, sizeof(st.status.gw_git_ci), gw_ci, sizeof(gw_ci));
     }
     if (begin_kv_table("tbl_fw")) {
-        kv_row("NAVD GitCI", navd_ci);
-        kv_row("DRV GitCI", drv_ci);
-        kv_row("GW GitCI", gw_ci);
+        kv_row("NAVD GitCI", navd_ci); kv_row("DRV GitCI", drv_ci); kv_row("GW GitCI", gw_ci);
         ImGui::EndTable();
     }
     ImGui::EndChild();
 }
 
 void render_col3_satellites(const RxshGuiState& st, const GuiPalette& pal) {
-    ImGui::BeginChild("mon_sats", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+    const float lh = ImGui::GetTextLineHeightWithSpacing();
+    ImGui::BeginChild("mon_sats", ImVec2(0.0f, lh * 12.2f + 18.0f), ImGuiChildFlags_Borders);
     section_header("SATELLITE DATA", pal);
     gui_draw_led(4.5f, pal.col_in_fix_u32, st.theme);  ImGui::SameLine(); ImGui::TextUnformatted("IN FIX");
     ImGui::SameLine(0.0f, 10.0f);
@@ -244,8 +235,7 @@ void render_col3_satellites(const RxshGuiState& st, const GuiPalette& pal) {
             if (idle) ImGui::TextUnformatted("---");
             else ImGui::Text("%c%02u", ch.prn >= 120U ? 'W' : 'G', static_cast<unsigned>(ch.prn));
             ImGui::TableNextColumn();
-            if (idle) ImGui::TextUnformatted("---");
-            else ImGui::Text("%4.1f", ch.cn0);
+            if (idle) ImGui::TextUnformatted("---"); else ImGui::Text("%4.1f", ch.cn0);
             float az = 0.0f, el = 0.0f;
             const bool has_ae = !idle && st.find_sv_az_el(ch.prn, az, el);
             ImGui::TableNextColumn();
@@ -254,6 +244,36 @@ void render_col3_satellites(const RxshGuiState& st, const GuiPalette& pal) {
             if (has_ae) ImGui::Text("%4.1f", el); else ImGui::TextUnformatted("---");
             ImGui::PopStyleColor();
         }
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+
+    ImGui::BeginChild("mon_rtk", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
+    section_header("RTK SIDECAR", pal);
+    const bool rtk_on = st.has_rtk_pvt && st.rtk_fresh;
+    const uint8_t rs  = rtk_on ? st.rtk_pvt.rtk_state : 255U;
+    const char* r_lbl = (rs == L1IF_RTK_STATE_FIXED) ? "FIXED" :
+                        (rs == L1IF_RTK_STATE_FLOAT) ? "FLOAT" :
+                        (rs == L1IF_RTK_STATE_NONE)  ? "NONE"  : "OFFLINE";
+    const uint32_t r_u32 = (rs == L1IF_RTK_STATE_FIXED) ? pal.col_in_fix_u32 :
+                           (rs == L1IF_RTK_STATE_FLOAT) ? pal.col_tracked_u32 : pal.col_idle_u32;
+    const ImVec4 r_col = gui_u32_to_vec4(r_u32);
+    gui_draw_led(5.0f, r_u32, st.theme); ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, r_col); ImGui::TextUnformatted(r_lbl); ImGui::PopStyleColor();
+    char sv_b[24] = "---", rat_b[28] = "---", ll_b[36] = "---", alt_b[20] = "---", enu_b[40] = "---";
+    if (rtk_on) {
+        std::snprintf(sv_b, sizeof(sv_b), "%u (Ref G%02u)", st.rtk_pvt.num_common_sv, st.rtk_pvt.ref_prn);
+        std::snprintf(rat_b, sizeof(rat_b), "%.2f / %.3f m", st.rtk_pvt.ratio, st.rtk_pvt.sigma_3d_m);
+        if (rs >= L1IF_RTK_STATE_FLOAT) {
+            std::snprintf(ll_b, sizeof(ll_b), "%.5f, %.5f", st.rtk_pvt.lat_deg, st.rtk_pvt.lon_deg);
+            std::snprintf(alt_b, sizeof(alt_b), "%.2f m", st.rtk_pvt.alt_m);
+            std::snprintf(enu_b, sizeof(enu_b), "%+.2f, %+.2f, %+.2f",
+                          st.rtk_pvt.enu_e_m, st.rtk_pvt.enu_n_m, st.rtk_pvt.enu_u_m);
+        }
+    }
+    if (begin_kv_table("tbl_rtk")) {
+        kv_row("Common SVs", sv_b); kv_row("Ratio / Sig", rat_b, rtk_on ? &r_col : nullptr);
+        kv_row("Lat / Lon", ll_b); kv_row("Alt (HAE)", alt_b); kv_row("ENU (m)", enu_b);
         ImGui::EndTable();
     }
     ImGui::EndChild();

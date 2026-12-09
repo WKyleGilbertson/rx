@@ -19,6 +19,7 @@ struct GuiLogEntry {
 struct RxshGuiState {
     static constexpr size_t kMaxLogEntries = 256U;
     static constexpr int64_t kStaleMs = 3000;
+    static constexpr int64_t kRtkStaleMs = 5000;
     static constexpr int64_t kLedPulseMs = 250;
 
     // Telemetry snapshots (0x12, 0x13, 0x14, 0x15, 0x17)
@@ -42,6 +43,11 @@ struct RxshGuiState {
     l1if_sky_map_t sky_map{};
     bool has_sky_map = false;
     std::chrono::steady_clock::time_point last_sky_map_rx{};
+
+    l1if_rtk_pvt_t rtk_pvt{};
+    bool has_rtk_pvt = false;
+    bool rtk_fresh = false;
+    std::chrono::steady_clock::time_point last_rtk_rx{};
 
     // Derived metrics
     uint32_t gps_week = 0;

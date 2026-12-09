@@ -123,6 +123,11 @@ void RxshGuiState::apply_frame(const RFE_Header_t& hdr, const uint8_t* payload, 
         has_sky_map = true;
         last_sky_map_rx = now;
         if (sky_map.gps_week > 0U) gps_week = sky_map.gps_week;
+    } else if (hdr.pkt_type == PKT_TYPE_RTK_PVT && hdr.payload_len == sizeof(l1if_rtk_pvt_t)) {
+        std::memcpy(&rtk_pvt, payload, sizeof(rtk_pvt));
+        has_rtk_pvt = true;
+        rtk_fresh = true;
+        last_rtk_rx = now;
     } else if (hdr.pkt_type == PKT_TYPE_DEBUG_MSG && hdr.payload_len == sizeof(l1if_debug_msg_t)) {
         l1if_debug_msg_t dbg{};
         std::memcpy(&dbg, payload, sizeof(dbg));
@@ -136,6 +141,10 @@ void RxshGuiState::update_staleness(std::chrono::steady_clock::time_point now) {
         std::chrono::duration_cast<std::chrono::milliseconds>(now - last_pvt_rx).count() > kStaleMs) {
         pvt_fresh = false;
         has_tdop = false;
+    }
+    if (rtk_fresh && last_rtk_rx.time_since_epoch().count() > 0 &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - last_rtk_rx).count() > kRtkStaleMs) {
+        rtk_fresh = false;
     }
 }
 

@@ -132,6 +132,9 @@ struct RxshUiState {
                    hdr.payload_len == sizeof(l1if_sky_map_t)) {
             std::memcpy(&sky_map, payload, sizeof(sky_map));
             got_telemetry = true;
+        } else if (hdr.pkt_type == PKT_TYPE_RTK_PVT &&
+                   hdr.payload_len == sizeof(l1if_rtk_pvt_t)) {
+            got_telemetry = true;
         } else if (hdr.pkt_type == PKT_TYPE_DEBUG_MSG &&
                    hdr.payload_len == sizeof(l1if_debug_msg_t)) {
             l1if_debug_msg_t dbg{};
@@ -260,7 +263,9 @@ int main(int argc, char* argv[]) {
         if (st.got_telemetry || (++idle_ticks % 10U == 1U)) {
             st.got_telemetry = false;
             if (st.current_page == 2) {
-                display.render_page2(st.epoch_ms, st.pvt, st.waas_mode, st.waas_applied);
+                l1if_rtk_pvt_t rtk{};
+                const l1if_rtk_pvt_t* rtk_ptr = link.get_fresh_rtk_pvt(rtk) ? &rtk : nullptr;
+                display.render_page2(st.epoch_ms, st.pvt, st.waas_mode, st.waas_applied, rtk_ptr);
             } else if (st.current_page == 3) {
                 int active_gps = 0, active_waas = 0;
                 for (int c = 0; c < NUM_CHANNELS; ++c) {

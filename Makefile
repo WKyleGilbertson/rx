@@ -94,14 +94,26 @@ TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
-.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd seed_nvram clean test test-build test-riscv lint coverage \
+RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
+            $(BUILD_DIR)/RtkSidecar.o \
+            $(BUILD_DIR)/RtkReplay.o \
+            $(BUILD_DIR)/RtcmDecoder.o \
+            $(BUILD_DIR)/RtkLambda.o \
+            $(BUILD_DIR)/RtkSolver.o \
+            $(BUILD_DIR)/RtkSolverEkf.o \
+            $(BUILD_DIR)/EphemerisMath.o \
+            $(BUILD_DIR)/NavDecoder.o \
+            $(BUILD_DIR)/NavAlmanac.o
+
+.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd l1ifrtkd l1ifrtkd-host seed_nvram clean test test-build test-riscv lint coverage \
         install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-seed_nvram install-service
 
-all: rxsh l1iftrkd l1ifnavd seed_nvram
+all: rxsh l1iftrkd l1ifnavd l1ifrtkd seed_nvram
 
 rxsh: $(BIN_DIR)/rxsh
 l1iftrkd: $(BIN_DIR)/l1iftrkd
 l1ifnavd: $(BIN_DIR)/l1ifnavd
+l1ifrtkd: $(BIN_DIR)/l1ifrtkd
 seed_nvram: $(BIN_DIR)/seed_nvram
 
 $(BUILD_DIR) $(BIN_DIR):
@@ -123,6 +135,9 @@ $(BIN_DIR)/rxsh: $(NAV_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lncurses -lstdc++
 
 $(BIN_DIR)/seed_nvram: $(SEED_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
+
+$(BIN_DIR)/l1ifrtkd: $(RTKD_OBJ) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
@@ -263,6 +278,18 @@ rxsh-host: | $(HOST_BIN_DIR)
 		$(HOST_RXSH_DIR)/l1if_hal_net.o $(HOST_RXSH_DIR)/l1ifutil.o \
 		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
 	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
+
+RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkReplay.cpp \
+                  src/RtcmDecoder.cpp src/RtkLambda.cpp src/RtkSolver.cpp \
+                  src/RtkSolverEkf.cpp src/EphemerisMath.cpp \
+                  src/NavDecoder.cpp src/NavAlmanac.cpp
+
+l1ifrtkd-host: $(HOST_BIN_DIR)/l1ifrtkd-host
+	@echo "[+] Built $(HOST_BIN_DIR)/l1ifrtkd-host"
+
+$(HOST_BIN_DIR)/l1ifrtkd-host: $(RTKD_HOST_SRCS) inc/RtkSidecar.hpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/l1if_proto.h | $(HOST_BIN_DIR)
+	$(RXSH_HOST_CXX) -std=c++17 -Wall -Wextra -Werror -O2 $(INC_FLAGS) -pthread \
+		$(RTKD_HOST_SRCS) -lm -lpthread -o $@
 
 test-build: $(HOST_TEST_BINS)
 

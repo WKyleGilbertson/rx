@@ -19,7 +19,7 @@ extern "C" {
 
 /* Network Port Map */
 #define L1IF_PORT_C2_CMD        16367U /* Command Port: Inbound C2 / Binary Control */
-#define L1IF_PORT_PVT_NI        16368U /* Nav Port: 5 Hz PVT_JSON (0x11), NAV_PVT_BIN (0x12), 1 Hz SENSOR_STATUS (0x13) */
+#define L1IF_PORT_PVT_NI        16368U /* Nav Port: 5 Hz PVT_JSON (0x11), NAV_PVT_BIN (0x12), 1 Hz SENSOR_STATUS (0x13), RTK_PVT (0x19) */
 #define L1IF_PORT_RAW_SNAP      16369U /* Accumulators Port: 1 kHz TRK_SNAP (0x10) on-demand */
 #define L1IF_PORT_MI_OBS        16370U /* Obs/Maint Port: SYNC_OBS (0x14), UI_CHANNELS (0x15), RAW_NAV_FRAME (0x16), SKY_MAP (0x17), DEBUG_MSG (0x18) */
 
@@ -37,6 +37,7 @@ extern "C" {
 #define PKT_TYPE_RAW_NAV_FRAME  0x16U
 #define PKT_TYPE_SKY_MAP        0x17U
 #define PKT_TYPE_DEBUG_MSG      0x18U
+#define PKT_TYPE_RTK_PVT        0x19U
 
 #ifndef PKT_TYPE_CMD_CH_CTRL
 #define PKT_TYPE_CMD_CH_CTRL    0x20U
@@ -89,6 +90,11 @@ extern "C" {
 #define L1IF_SKY_FLAG_HAS_EPH   (1U << 1)
 #define L1IF_SKY_FLAG_IS_SBAS   (1U << 2)
 #define L1IF_SKY_FLAG_TRACKED   (1U << 3)
+
+/* RTK_PVT (0x19) Discrete RTK States */
+#define L1IF_RTK_STATE_NONE     0U
+#define L1IF_RTK_STATE_FLOAT    1U
+#define L1IF_RTK_STATE_FIXED    2U
 
 /* DEBUG_MSG (0x18) Severity Levels */
 #define L1IF_DBG_LEVEL_INFO     0U
@@ -240,6 +246,21 @@ typedef struct {
     char     text[L1IF_DBG_MAX_TEXT];
 } l1if_debug_msg_t;
 
+/* 0x19: RTK_PVT (1 Hz Isolated Phase 4 RTK Sidecar Solution) */
+typedef struct {
+    uint8_t  rtk_state, num_common_sv, ref_prn, reserved; /* 0=NONE, 1=FLOAT, 2=FIXED */
+    uint16_t base_stid, base_age_ms;                      /* RTCM station ID, |rover-base| ms */
+    double   tow_sec;        /* GPS Time-of-Week (s) */
+    double   lat_deg;        /* WGS-84 latitude (deg) */
+    double   lon_deg;        /* WGS-84 longitude (deg) */
+    double   alt_m;          /* WGS-84 ellipsoidal height (m) */
+    float    enu_e_m;        /* Baseline East vs base ARP (m) */
+    float    enu_n_m;        /* Baseline North vs base ARP (m) */
+    float    enu_u_m;        /* Baseline Up vs base ARP (m) */
+    float    ratio;          /* LAMBDA ratio d2 / d1 */
+    float    sigma_3d_m;     /* Fixed or float 3D sigma (m) */
+} l1if_rtk_pvt_t;
+
 /* 0x23: REQ_QUERY (Inbound Binary Query Request) */
 typedef struct {
     uint8_t  req_pkt_type;
@@ -249,6 +270,12 @@ typedef struct {
 
 #pragma pack(pop)
 
+#ifdef __cplusplus
+static_assert(sizeof(l1if_rtk_pvt_t) == 60U, "l1if_rtk_pvt_t wire size must be 60 B");
+#else
+_Static_assert(sizeof(l1if_rtk_pvt_t) == 60U, "l1if_rtk_pvt_t wire size must be 60 B");
+#endif
+
 /* CRC-32Q (Polynomial 0x814141AB, MSB-first, init 0x00000000) */
 static inline uint32_t l1if_crc32q(const void *data, size_t len) {
     const uint8_t *p = (const uint8_t *)data;
@@ -256,11 +283,7 @@ static inline uint32_t l1if_crc32q(const void *data, size_t len) {
     for (size_t i = 0; i < len; ++i) {
         crc ^= ((uint32_t)p[i]) << 24;
         for (int b = 0; b < 8; ++b) {
-            if (crc & 0x80000000U) {
-                crc = (crc << 1) ^ 0x814141ABU;
-            } else {
-                crc <<= 1;
-            }
+            crc = (crc & 0x80000000U) ? ((crc << 1) ^ 0x814141ABU) : (crc << 1);
         }
     }
     return crc;

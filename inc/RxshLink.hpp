@@ -37,8 +37,13 @@ public:
     void notify_revision(const char* sw_git_ci, size_t max_len);
     void close_recorder();
 
+    static constexpr int64_t kRtkStaleMs = 5000;
+
     bool is_resolved() const { return c2_resolved_; }
     const std::string& target_host() const { return target_host_; }
+    bool has_fresh_rtk_pvt() const;
+    bool get_fresh_rtk_pvt(l1if_rtk_pvt_t& out) const;
+    const l1if_rtk_pvt_t& last_rtk_pvt() const { return last_rtk_pvt_; }
 
 private:
     static int open_udp_rx_socket(uint16_t port);
@@ -51,6 +56,7 @@ private:
     void poll_c2_tcp(const FrameCallback& on_frame);
     void open_recorder(const std::string& rev_tag);
     void record_packet(const uint8_t* frame, size_t frame_len);
+    void ingest_rtk_frame(const RFE_Header_t& hdr, const uint8_t* payload);
 
     int ni_fd_ = -1;
     int mi_fd_ = -1;
@@ -72,6 +78,10 @@ private:
     std::string rec_rev_tag_;
     std::string rec_path_;
     uint32_t rec_pkts_ = 0;
+
+    l1if_rtk_pvt_t last_rtk_pvt_{};
+    bool has_rtk_pvt_ = false;
+    std::chrono::steady_clock::time_point last_rtk_rx_time_{};
 
     LogCallback log_cb_;
 };

@@ -6,6 +6,7 @@
 
 int main() {
     // 1. Verify packed header & payload sizes are deterministic and fit single UDP MTU (<1472 B)
+    static_assert(sizeof(l1if_rtk_pvt_t) == 60U, "l1if_rtk_pvt_t size mismatch");
     assert(sizeof(RFE_Header_t) == 35);
     assert(sizeof(RFE_Header_t) + sizeof(l1if_nav_pvt_bin_t) < 1472);
     assert(sizeof(RFE_Header_t) + sizeof(l1if_sensor_status_t) < 1472);
@@ -14,6 +15,7 @@ int main() {
     assert(sizeof(RFE_Header_t) + sizeof(l1if_raw_nav_frame_t) < 1472);
     assert(sizeof(RFE_Header_t) + sizeof(l1if_sky_map_t) < 1472);
     assert(sizeof(RFE_Header_t) + sizeof(l1if_debug_msg_t) < 1472);
+    assert(sizeof(RFE_Header_t) + sizeof(l1if_rtk_pvt_t) < 1472);
     assert(sizeof(RFE_Header_t) + sizeof(l1if_req_query_t) < 1472);
 
     // 2. Verify CRC-32Q standard check vector ("123456789" -> 0x3010BF7F)
@@ -39,8 +41,25 @@ int main() {
     uint32_t crc_bad = l1if_crc32q(&rec, sizeof(rec));
     assert(crc_ok != crc_bad);
 
-    std::printf("[PASS] test_l1if_proto (hdr=%zu, pvt=%zu, status=%zu, obs=%zu, ui=%zu, raw=%zu)\n",
+    // 4. Verify framed 0x19 RTK_PVT CRC-32Q integrity
+    struct {
+        RFE_Header_t hdr;
+        l1if_rtk_pvt_t rtk;
+    } __attribute__((packed)) rtk_rec;
+    std::memset(&rtk_rec, 0, sizeof(rtk_rec));
+    rtk_rec.hdr.pkt_type      = PKT_TYPE_RTK_PVT;
+    rtk_rec.hdr.payload_len   = (uint16_t)sizeof(l1if_rtk_pvt_t);
+    rtk_rec.rtk.rtk_state     = L1IF_RTK_STATE_FIXED;
+    rtk_rec.rtk.num_common_sv = 7U;
+    rtk_rec.rtk.ref_prn       = 1U;
+    rtk_rec.rtk.ratio         = 12.5f;
+    uint32_t rtk_crc_ok = l1if_crc32q(&rtk_rec, sizeof(rtk_rec));
+    rtk_rec.rtk.rtk_state ^= 1U;
+    assert(rtk_crc_ok != l1if_crc32q(&rtk_rec, sizeof(rtk_rec)));
+
+    std::printf("[PASS] test_l1if_proto (hdr=%zu, pvt=%zu, status=%zu, obs=%zu, ui=%zu, raw=%zu, rtk=%zu)\n",
                 sizeof(RFE_Header_t), sizeof(l1if_nav_pvt_bin_t), sizeof(l1if_sensor_status_t),
-                sizeof(l1if_sync_obs_t), sizeof(l1if_ui_channels_t), sizeof(l1if_raw_nav_frame_t));
+                sizeof(l1if_sync_obs_t), sizeof(l1if_ui_channels_t), sizeof(l1if_raw_nav_frame_t),
+                sizeof(l1if_rtk_pvt_t));
     return 0;
 }
