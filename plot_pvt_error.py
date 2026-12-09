@@ -219,6 +219,11 @@ def main():
     ax.set_title("Vertical (Altitude) Error Time Series")
     ax.set_xlabel("Time of Day (UTC)")
     ax.set_ylabel("Altitude Error (meters)")
+    ax.yaxis.set_major_formatter(
+        plt.FuncFormatter(
+            lambda y, _: f"{ref_alt:.1f} m" if abs(y) < 1e-9 else f"{y:+g}"
+        )
+    )
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%H:%M"))
     ax.legend(loc="upper right")
     ax.grid(True, alpha=0.3)
