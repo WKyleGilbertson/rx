@@ -255,15 +255,23 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
         const char* rlbl  = is_fix ? "FIXED" : (is_flt ? "FLOAT" : "NONE");
         const short rcol  = is_fix ? PAIR_VALID_GREEN : (is_flt ? PAIR_TRACK_YELLOW : PAIR_NEUTRAL);
         attron(COLOR_PAIR(rcol) | A_BOLD);
-        mvprintw(18, 4, "RTK Sidecar: %-5s | SVs:%2u (Ref:%2u) | Ratio:%5.1f | ENU: %+7.2f, %+7.2f, %+6.2f m",
-                 rlbl, (unsigned)rtk->num_common_sv, (unsigned)rtk->ref_prn, rtk->ratio,
-                 rtk->enu_e_m, rtk->enu_n_m, rtk->enu_u_m);
-        mvprintw(19, 4, "RTK Pos    : Lat:%10.6f deg | Lon:%11.6f deg | Alt:%7.2f m | Sig:%5.3f m",
-                 rtk->lat_deg, rtk->lon_deg, rtk->alt_m, rtk->sigma_3d_m);
+        char rtk_l1[96], rtk_l2[96];
+        std::snprintf(rtk_l1, sizeof(rtk_l1),
+                      "RTK Sidecar: %-5s | SV:%2u(R%02u) | R:%5.1f | ENU:%+.2f,%+.2f,%+.2fm",
+                      rlbl, (unsigned)rtk->num_common_sv, (unsigned)rtk->ref_prn, rtk->ratio,
+                      rtk->enu_e_m, rtk->enu_n_m, rtk->enu_u_m);
+        std::snprintf(rtk_l2, sizeof(rtk_l2),
+                      "RTK Pos    : Lat:%10.6f | Lon:%11.6f | Alt:%7.2fm | Sig:%5.3fm",
+                      rtk->lat_deg, rtk->lon_deg, rtk->alt_m, rtk->sigma_3d_m);
+        mvprintw(18, 2, "%.78s", rtk_l1);
+        clrtoeol();
+        mvprintw(19, 2, "%.78s", rtk_l2);
+        clrtoeol();
         attroff(COLOR_PAIR(rcol) | A_BOLD);
     } else {
         attron(COLOR_PAIR(PAIR_NEUTRAL));
-        mvprintw(18, 4, "RTK Sidecar: OFFLINE (No 0x19 telemetry within 5s)");
+        mvprintw(18, 2, "RTK Sidecar: OFFLINE (No 0x19 telemetry within 5s)");
+        clrtoeol();
         attroff(COLOR_PAIR(PAIR_NEUTRAL));
     }
 

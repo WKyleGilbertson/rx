@@ -157,23 +157,12 @@ void test_lambda_correlated(size_t n, const std::vector<double>& A,
 
 void test_rtk_lambda() {
     // 4D strongly correlated covariance (naive rounding fails, LAMBDA recovers exact truth)
-    const std::vector<double> A4 = {
-        1, 2, 1, 0,
-        0, 1, 2, 1,
-        0, 0, 1, 2,
-        0, 0, 0, 1
-    };
+    const std::vector<double> A4 = { 1,2,1,0, 0,1,2,1, 0,0,1,2, 0,0,0,1 };
     test_lambda_correlated(4, A4, {0.02, 0.03, 0.04, 0.05},
                            {15.0, -42.0, 108.0, -7.0}, {0.04, -0.05, 0.06, -0.04});
-
     // 6D correlated covariance
     const std::vector<double> A6 = {
-        1, 1, 2, 0, 1, 0,
-        0, 1, 1, 2, 0, 1,
-        0, 0, 1, 1, 2, 0,
-        0, 0, 0, 1, 1, 2,
-        0, 0, 0, 0, 1, 1,
-        0, 0, 0, 0, 0, 1
+        1,1,2,0,1,0, 0,1,1,2,0,1, 0,0,1,1,2,0, 0,0,0,1,1,2, 0,0,0,0,1,1, 0,0,0,0,0,1
     };
     test_lambda_correlated(6, A6, {0.02, 0.025, 0.03, 0.035, 0.04, 0.05},
                            {300.0, -120.0, 45.0, 88.0, -512.0, 19.0},
@@ -231,9 +220,7 @@ void test_cycle_slip_and_ref_handoff() {
     cfg.carrier_sigma_m = 0.004;
     RtkSolver solver(cfg);
 
-    std::vector<RtkRoverObs> r_obs;
-    RtcmEpoch b_ep;
-    std::vector<RtkSatState> svs;
+    std::vector<RtkRoverObs> r_obs; RtcmEpoch b_ep; std::vector<RtkSatState> svs;
     RtkSolution sol;
     uint8_t initial_ref = 0;
 
@@ -264,12 +251,46 @@ void test_cycle_slip_and_ref_handoff() {
                 (sol.baseline_enu_m[2] - world.true_enu[2]) * 100.0);
 }
 
+void test_ms_outlier_gating() {
+    SimWorld world;
+    std::mt19937 rng(987654U);
+    RtkConfig cfg;
+    cfg.code_sigma_m = 0.35; cfg.carrier_sigma_m = 0.004;
+    RtkSolver solver(cfg);
+    std::vector<RtkRoverObs> r_obs; RtcmEpoch b_ep; std::vector<RtkSatState> svs;
+    RtkSolution sol;
+    for (int ep = 0; ep < 30; ++ep) {
+        const double tow = 339230.0 + static_cast<double>(ep);
+        world.make_epoch(tow, rng, 0.3, 0.003, r_obs, b_ep, svs);
+        if (ep == 0) {
+            for (auto& ro : r_obs) if (ro.prn == 1U) ro.pseudorange_m -= 299792.458; // -1 ms outlier on zenith SV
+        }
+        sol = solver.process_epoch(tow, r_obs, b_ep, world.base_arp, svs);
+        if (ep == 0) {
+            assert(sol.valid && sol.num_common_sv == 6 && sol.ref_prn != 1U);
+            assert(std::fabs(sol.baseline_enu_m[0] - world.true_enu[0]) < 50.0);
+        }
+    }
+    assert(sol.valid && sol.status == RtkStatus::FIXED && sol.ratio >= 3.0);
+    for (int i = 0; i < 3; ++i) assert(std::fabs(sol.baseline_enu_m[i] - world.true_enu[i]) < 0.02);
+    // Verify post-fit WLS RMS gate rejects unscreened >15 m code error before EKF init
+    RtkSolver rms_guard(cfg);
+    world.make_epoch(339230.0, rng, 0.3, 0.003, r_obs, b_ep, svs);
+    for (auto& ro : r_obs) if (ro.prn == 14U) ro.pseudorange_m += 200.0;
+    RtkSolution bad = rms_guard.process_epoch(339230.0, r_obs, b_ep, world.base_arp, svs);
+    assert(!bad.valid && !rms_guard.is_initialized());
+    std::printf("  [1ms Outlier Gating] rejected ep0 outlier -> FIXED ratio=%.2f | ENU err=(%+.2f, %+.2f, %+.2f) cm\n",
+                sol.ratio, (sol.baseline_enu_m[0] - world.true_enu[0]) * 100.0,
+                (sol.baseline_enu_m[1] - world.true_enu[1]) * 100.0, (sol.baseline_enu_m[2] - world.true_enu[2]) * 100.0);
+}
+
 } // namespace
 
 int main() {
     test_rtk_lambda();
     test_synthetic_l1_rtk();
     test_cycle_slip_and_ref_handoff();
+    test_ms_outlier_gating();
     std::printf("[PASS] test_rtk_solver\n");
     return 0;
 }

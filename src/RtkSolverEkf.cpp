@@ -47,9 +47,30 @@ bool RtkSolver::seed_position_wls(const std::vector<MatchedSat>& sats, size_t re
         std::vector<double> Ln;
         if (!chol_factor(3, N, Ln)) return false;
         chol_solve_vec(3, Ln, rhs, dx);
+        if (!std::isfinite(dx[0]) || !std::isfinite(dx[1]) || !std::isfinite(dx[2])) return false;
         rx[0] += dx[0]; rx[1] += dx[1]; rx[2] += dx[2];
         if (dx[0] * dx[0] + dx[1] * dx[1] + dx[2] * dx[2] < 1e-6) break;
     }
+    const double bdx = rx[0] - base_arp.ecef_x_m;
+    const double bdy = rx[1] - base_arp.ecef_y_m;
+    const double bdz = rx[2] - base_arp.ecef_z_m;
+    const double bl_m = std::sqrt(bdx * bdx + bdy * bdy + bdz * bdz);
+    if (!std::isfinite(bl_m) || bl_m >= cfg_.max_baseline_m) return false;
+
+    const double rho_r_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z, rx[0], rx[1], rx[2]);
+    double ss = 0.0;
+    for (size_t i = 0; i < sats.size(); ++i) {
+        if (i == ref_idx) continue;
+        const auto& s = sats[i];
+        const double rho_r = geom_range(s.sv_x, s.sv_y, s.sv_z, rx[0], rx[1], rx[2]);
+        const double rho_b = geom_range(s.sv_x, s.sv_y, s.sv_z,
+                                        base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
+        const double res = (s.sd_pr_m - ref.sd_pr_m) - ((rho_r - rho_b) - (rho_r_ref - rho_b_ref));
+        ss += res * res;
+    }
+    const double rms_m = std::sqrt(ss / static_cast<double>(m));
+    if (!std::isfinite(rms_m) || rms_m >= cfg_.max_seed_code_rms_m) return false;
+
     x_.assign(3, 0.0);
     x_[0] = rx[0]; x_[1] = rx[1]; x_[2] = rx[2];
     P_.assign(9, 0.0);

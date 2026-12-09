@@ -23,9 +23,12 @@ struct RtkConfig {
     double pos_process_noise_mps = 0.0;   // Rover position RW (0 = static)
     double init_pos_sigma_m      = 50.0;  // Initial position sigma after WLS seed (m)
     double init_amb_sigma_cyc    = 50.0;  // Initial DD ambiguity sigma (cycles)
-    double ratio_threshold       = 3.0;   // LAMBDA acceptance ratio
-    int    min_sats_fix          = 5;     // Min common SVs for integer fix
-    bool   reject_half_cycle     = true;  // Exclude half-cycle ambiguous obs
+    double ratio_threshold       = 3.0;      // LAMBDA acceptance ratio
+    int    min_sats_fix          = 5;        // Min common SVs for integer fix
+    bool   reject_half_cycle     = true;     // Exclude half-cycle ambiguous obs
+    double max_baseline_m        = 100000.0; // Max 3D baseline from base ARP (m)
+    double max_dd_code_res_m     = 100000.0; // Max pre-fit SD/DD code residual (m)
+    double max_seed_code_rms_m   = 15.0;     // Max post-fit WLS DD code RMS for seeding (m)
 };
 
 struct RtkRoverObs {
@@ -105,6 +108,8 @@ private:
     static double geom_range(double sx, double sy, double sz, double rx, double ry, double rz);
     static double sd_var(double sigma0, double el_deg);
 
+    void screen_code_outliers(std::vector<MatchedSat>& sats,
+                              const RtcmBaseStation& base_arp) const;
     bool seed_position_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
                            const RtcmBaseStation& base_arp);
     void reconcile_states(const std::vector<MatchedSat>& sats, size_t ref_idx, double dt_sec);

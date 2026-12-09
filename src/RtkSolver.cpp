@@ -86,7 +86,8 @@ std::vector<RtkSatState> RtkSolver::compute_sat_states(
         if (!e.isValid || e.prn < 1 || e.prn > 32) continue;
         double flight = 0.075;
         for (const auto& r : rover_obs) {
-            if (r.prn == static_cast<uint8_t>(e.prn) && r.pseudorange_m > 1e6) {
+            if (r.prn == static_cast<uint8_t>(e.prn) &&
+                r.pseudorange_m > 1.5e7 && r.pseudorange_m < 3.5e7) {
                 flight = r.pseudorange_m / EphemerisMath::C_MPS;
                 break;
             }
@@ -109,6 +110,59 @@ std::vector<RtkSatState> RtkSolver::compute_sat_states(
         out.push_back(st_sv);
     }
     return out;
+}
+
+void RtkSolver::screen_code_outliers(std::vector<MatchedSat>& sats,
+                                     const RtcmBaseStation& base_arp) const {
+    if (sats.size() < 4U) return;
+    std::vector<double> sd_res(sats.size(), 0.0);
+    for (size_t i = 0; i < sats.size(); ++i) {
+        const auto& s = sats[i];
+        const double sd_geom = initialized_
+            ? (geom_range(s.sv_x, s.sv_y, s.sv_z, x_[0], x_[1], x_[2]) -
+               geom_range(s.sv_x, s.sv_y, s.sv_z, base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m))
+            : 0.0;
+        sd_res[i] = s.sd_pr_m - sd_geom;
+    }
+    std::vector<double> sorted = sd_res;
+    std::sort(sorted.begin(), sorted.end());
+    const size_t mid = sorted.size() / 2U;
+    const double med = (sorted.size() % 2U == 1U)
+                           ? sorted[mid]
+                           : 0.5 * (sorted[mid - 1U] + sorted[mid]);
+
+    std::vector<MatchedSat> clean;
+    std::vector<double> clean_res;
+    clean.reserve(sats.size());
+    clean_res.reserve(sats.size());
+    for (size_t i = 0; i < sats.size(); ++i) {
+        if (std::isfinite(sd_res[i]) && std::fabs(sd_res[i] - med) <= cfg_.max_dd_code_res_m) {
+            clean.push_back(sats[i]);
+            clean_res.push_back(sd_res[i]);
+        }
+    }
+    if (clean.size() >= 4U) {
+        size_t ref_i = 0;
+        double best_el = -1.0;
+        for (size_t i = 0; i < clean.size(); ++i) {
+            if (!clean[i].slip && clean[i].el_deg > best_el) { best_el = clean[i].el_deg; ref_i = i; }
+        }
+        if (best_el < 0.0) {
+            for (size_t i = 0; i < clean.size(); ++i) {
+                if (clean[i].el_deg > best_el) { best_el = clean[i].el_deg; ref_i = i; }
+            }
+        }
+        const double ref_res = clean_res[ref_i];
+        std::vector<MatchedSat> dd_clean;
+        dd_clean.reserve(clean.size());
+        for (size_t i = 0; i < clean.size(); ++i) {
+            if (i == ref_i || std::fabs(clean_res[i] - ref_res) <= cfg_.max_dd_code_res_m) {
+                dd_clean.push_back(clean[i]);
+            }
+        }
+        clean = std::move(dd_clean);
+    }
+    sats = std::move(clean);
 }
 
 RtkSolution RtkSolver::process_epoch(double rover_tow_sec,
@@ -154,6 +208,7 @@ RtkSolution RtkSolver::process_epoch(double rover_tow_sec,
         sats.push_back(ms);
     }
 
+    screen_code_outliers(sats, base_arp);
     sol.num_common_sv = static_cast<int>(sats.size());
     if (sats.size() < 4U) return sol;
 
@@ -174,6 +229,14 @@ RtkSolution RtkSolver::process_epoch(double rover_tow_sec,
     if (!initialized_ && !seed_position_wls(sats, ref_idx, base_arp)) return sol;
     reconcile_states(sats, ref_idx, dt_epoch);
     if (!ekf_dd_update(sats, ref_idx, base_arp)) return sol;
+    const double fdx = x_[0] - base_arp.ecef_x_m;
+    const double fdy = x_[1] - base_arp.ecef_y_m;
+    const double fdz = x_[2] - base_arp.ecef_z_m;
+    const double float_bl_m = std::sqrt(fdx * fdx + fdy * fdy + fdz * fdz);
+    if (!std::isfinite(float_bl_m) || float_bl_m > cfg_.max_baseline_m) {
+        reset();
+        return sol;
+    }
     last_tow_sec_ = rover_tow_sec;
 
     const size_t m = active_prns_.size();
