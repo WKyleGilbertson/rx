@@ -191,7 +191,8 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_pvt_solver \
                   $(HOST_TEST_DIR)/test_nav_decoder \
                   $(HOST_TEST_DIR)/test_channel_sync \
-                  $(HOST_TEST_DIR)/test_rtcm_decoder
+                  $(HOST_TEST_DIR)/test_rtcm_decoder \
+                  $(HOST_TEST_DIR)/test_rtk_solver
 RISCV_TEST_DIR := $(BIN_DIR)/riscv64_test
 
 ifeq ($(shell uname -s),Darwin)
@@ -418,6 +419,10 @@ $(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManag
 $(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp inc/RtcmDecoder.hpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_rtk_solver: tests/test_rtk_solver.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkLambda.cpp src/EphemerisMath.cpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/EphemerisMath.hpp inc/Ephemeris.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtk_solver.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkLambda.cpp src/EphemerisMath.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d

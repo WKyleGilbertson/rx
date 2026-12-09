@@ -1,0 +1,125 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+#include "Ephemeris.h"
+#include "RtcmDecoder.hpp"
+
+using RtcmEpoch       = RtcmGpsEpoch;
+using RtcmBaseStation = RtcmStationArp;
+
+enum class RtkStatus : uint8_t {
+    NONE  = 0,
+    FLOAT = 1,
+    FIXED = 2
+};
+
+struct RtkConfig {
+    double max_age_diff_sec      = 0.25;  // Max |rover_tow - base_tow|
+    double el_mask_deg           = 10.0;  // Elevation cutoff (deg)
+    double code_sigma_m          = 0.5;   // Zenith SD code noise (m)
+    double carrier_sigma_m       = 0.005; // Zenith SD carrier noise (m)
+    double pos_process_noise_mps = 0.0;   // Rover position RW (0 = static)
+    double init_pos_sigma_m      = 50.0;  // Initial position sigma after WLS seed (m)
+    double init_amb_sigma_cyc    = 50.0;  // Initial DD ambiguity sigma (cycles)
+    double ratio_threshold       = 3.0;   // LAMBDA acceptance ratio
+    int    min_sats_fix          = 5;     // Min common SVs for integer fix
+    bool   reject_half_cycle     = true;  // Exclude half-cycle ambiguous obs
+};
+
+struct RtkRoverObs {
+    uint8_t prn               = 0;
+    double  pseudorange_m     = 0.0;
+    double  carrier_phase_cyc = 0.0;
+    float   cn0_dbhz          = 0.0f;
+    bool    cycle_slip        = false;
+    bool    half_cycle_amb    = false;
+};
+
+struct RtkSatState {
+    uint8_t prn      = 0;
+    double  ecef_x_m = 0.0;
+    double  ecef_y_m = 0.0;
+    double  ecef_z_m = 0.0;
+    double  el_deg   = 0.0;
+    bool    valid    = false;
+};
+
+struct RtkSolution {
+    bool      valid             = false;
+    RtkStatus status            = RtkStatus::NONE;
+    double    tow_sec           = 0.0;
+    int       num_common_sv     = 0;
+    uint8_t   ref_prn           = 0;
+    double    ratio             = 0.0;
+    double    rover_ecef_m[3]   = {0.0, 0.0, 0.0};
+    double    rover_lat_deg     = 0.0;
+    double    rover_lon_deg     = 0.0;
+    double    rover_alt_m       = 0.0;
+    double    baseline_enu_m[3] = {0.0, 0.0, 0.0};
+    double    float_sigma_3d_m  = 0.0;
+    double    fixed_sigma_3d_m  = 0.0;
+};
+
+class RtkSolver {
+public:
+    static constexpr double L1_LAMBDA_M = RtcmDecoder::L1_WAVELENGTH_M;
+
+    explicit RtkSolver(const RtkConfig& cfg = RtkConfig{});
+
+    void reset();
+    void set_config(const RtkConfig& cfg) { cfg_ = cfg; }
+    const RtkConfig& config() const { return cfg_; }
+    bool is_initialized() const { return initialized_; }
+    uint8_t ref_prn() const { return ref_prn_; }
+
+    // Helper: compute satellite ECEF positions (Sagnac-corrected) & elevations via EphemerisMath.
+    static std::vector<RtkSatState> compute_sat_states(
+        double rx_tow_sec,
+        const std::vector<Ephemeris>& eph_list,
+        const RtcmBaseStation& base_arp,
+        const std::vector<RtkRoverObs>& rover_obs);
+
+    RtkSolution process_epoch(double rover_tow_sec,
+                              const std::vector<RtkRoverObs>& rover_obs,
+                              const RtcmEpoch& base_epoch,
+                              const RtcmBaseStation& base_arp,
+                              const std::vector<RtkSatState>& sat_states);
+
+private:
+    struct MatchedSat {
+        uint8_t prn       = 0;
+        double  sd_pr_m   = 0.0;
+        double  sd_cp_cyc = 0.0;
+        double  sv_x      = 0.0;
+        double  sv_y      = 0.0;
+        double  sv_z      = 0.0;
+        double  el_deg    = 0.0;
+        bool    slip      = false;
+    };
+
+    static bool chol_factor(size_t n, const std::vector<double>& A, std::vector<double>& L);
+    static void chol_solve_vec(size_t n, const std::vector<double>& L,
+                               const std::vector<double>& b, std::vector<double>& x);
+    static double geom_range(double sx, double sy, double sz, double rx, double ry, double rz);
+    static double sd_var(double sigma0, double el_deg);
+
+    bool seed_position_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
+                           const RtcmBaseStation& base_arp);
+    void reconcile_states(const std::vector<MatchedSat>& sats, size_t ref_idx, double dt_sec);
+    bool ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_idx,
+                       const RtcmBaseStation& base_arp);
+
+    RtkConfig cfg_;
+    bool      initialized_  = false;
+    double    last_tow_sec_ = -1.0;
+    uint8_t   ref_prn_      = 0;
+
+    std::vector<uint8_t> active_prns_; // Non-ref PRNs matching state indices 3..3+m-1
+    std::vector<double>  x_;           // [rx_x, rx_y, rx_z, N_dd_0..N_dd_{m-1}]
+    std::vector<double>  P_;           // n*n symmetric covariance (row-major)
+
+    std::array<uint16_t, 33> prev_base_lock_{};
+    std::array<bool, 33>     has_prev_base_lock_{};
+};
