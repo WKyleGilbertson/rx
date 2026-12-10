@@ -1,10 +1,12 @@
 #include "NcursesDisplay.hpp"
 #include <algorithm>
 #include <cmath>
+#include <clocale>
 #include <cstdio>
 #include <ctime>
 
 bool NcursesDisplay::init() {
+    std::setlocale(LC_ALL, "");
     tty_fp_ = fopen("/dev/tty", "r+");
     if (!tty_fp_) return false;
 
@@ -108,13 +110,13 @@ void NcursesDisplay::render(uint64_t epoch_ms,
     move(3, 2);
     if (is_current_fix) {
         attron(COLOR_PAIR(fix_color) | A_BOLD);
-        printw("PVT:%s (%d SVs[%dW]|PDOP:%4.1f|Lat:%8.4f|Lon:%9.4f|Alt:%5.1fm)",
+        printw("PVT:%s (%d SVs[%dW]|PDOP:%4.1f|Lat:%8.6f|Lon:%9.6f|Alt:%5.1fm)",
                pvt.provisional ? "3D-PROV" : "3D-VERF",
                pvt.num_sats, pvt.num_waas, pvt.pdop, pvt.lat_deg, pvt.lon_deg, pvt.alt_m);
         attroff(COLOR_PAIR(fix_color) | A_BOLD);
     } else if (is_seed_pos) {
         attron(COLOR_PAIR(PAIR_INVALID_RED) | A_BOLD);
-        printw("PVT: SEED POS (%d/4 SVs Ready | Seed Lat:%8.6f Lon:%9.6f)",
+        printw("PVT: SEED POS (%d/4 SVs Ready | Seed Lat:%8.4f Lon:%9.4f)",
                pvt.num_sats, pvt.lat_deg, pvt.lon_deg);
         attroff(COLOR_PAIR(PAIR_INVALID_RED) | A_BOLD);
     } else {
@@ -142,7 +144,8 @@ void NcursesDisplay::render(uint64_t epoch_ms,
     attroff(COLOR_PAIR(PAIR_HEADER_CYAN));
     clrtoeol();
 
-    mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  | Code Phs | Mag < A° |  SF | P/F ");
+    //mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  | Code Phs | Mag < A° |  SF | P/F ");
+    mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  | Code Phs | Mag < A\xc2\xb0 |  SF | P/F ");
     mvprintw(6, 2, "---+-----+--------+------+-------+----------+----------+----------+-----+-----");
 
     for (int c = 0; c < NUM_CHANNELS; c++) {

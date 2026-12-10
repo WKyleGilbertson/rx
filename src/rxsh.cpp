@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -191,6 +192,7 @@ void handle_key(int key, RxshUiState& st, RxshLink& link) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    std::setlocale(LC_ALL, "");
     std::signal(SIGINT, sigint_handler);
     std::signal(SIGTERM, sigint_handler);
     std::signal(SIGHUP, SIG_IGN);
