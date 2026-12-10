@@ -50,12 +50,13 @@ struct RtkRoverObs {
 };
 
 struct RtkSatState {
-    uint8_t prn      = 0;
-    double  ecef_x_m = 0.0;
-    double  ecef_y_m = 0.0;
-    double  ecef_z_m = 0.0;
-    double  el_deg   = 0.0;
-    bool    valid    = false;
+    uint8_t prn         = 0;
+    double  ecef_x_m    = 0.0;
+    double  ecef_y_m    = 0.0;
+    double  ecef_z_m    = 0.0;
+    double  vel_ecef[3] = {0.0, 0.0, 0.0};
+    double  el_deg      = 0.0;
+    bool    valid       = false;
 };
 
 struct RtkSolution {
@@ -113,6 +114,12 @@ private:
         double  sv_x      = 0.0;
         double  sv_y      = 0.0;
         double  sv_z      = 0.0;
+        double  sv_vx     = 0.0;
+        double  sv_vy     = 0.0;
+        double  sv_vz     = 0.0;
+        double  svr_x     = 0.0;
+        double  svr_y     = 0.0;
+        double  svr_z     = 0.0;
         double  el_deg    = 0.0;
         bool    slip      = false;
     };
@@ -138,7 +145,6 @@ private:
     bool      initialized_     = false;
     double    last_tow_sec_    = -1.0;
     double    prev_sd_clk_m_   = 0.0;
-    double    clk_wrap_sec_    = 0.0;
     bool      has_prev_sd_clk_ = false;
     uint8_t   ref_prn_         = 0;
 
@@ -146,10 +152,8 @@ private:
     std::vector<double>  x_;           // [rx_x, rx_y, rx_z, N_dd_0..N_dd_{m-1}]
     std::vector<double>  P_;           // n*n symmetric covariance (row-major)
 
-    std::array<uint16_t, 33>              prev_base_lock_{};
-    std::array<bool, 33>                  has_prev_base_lock_{};
-    std::array<std::array<double, 3>, 33> prev_sv_pos_{};
-    std::array<bool, 33>                  has_prev_sv_pos_{};
-    std::array<RtkSvDrop, 33>             last_sv_status_{};
-    std::array<bool, 33>                  last_sv_slip_{};
+    std::array<uint16_t, 33>  prev_base_lock_{};
+    std::array<bool, 33>      has_prev_base_lock_{};
+    std::array<RtkSvDrop, 33> last_sv_status_{};
+    std::array<bool, 33>      last_sv_slip_{};
 };

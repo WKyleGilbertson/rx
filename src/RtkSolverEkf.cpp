@@ -12,21 +12,21 @@ bool RtkSolver::solve_dd_code_wls(const std::vector<MatchedSat>& sats, size_t re
                                         base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
     for (int iter = 0; iter < 6; ++iter) {
         std::vector<double> H(m * 3, 0.0), v(m, 0.0), R(m * m, 0.0);
-        const double rho_r_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z, rx[0], rx[1], rx[2]);
-        const double ur[3] = { (ref.sv_x - rx[0]) / rho_r_ref,
-                               (ref.sv_y - rx[1]) / rho_r_ref,
-                               (ref.sv_z - rx[2]) / rho_r_ref };
+        const double rho_r_ref = geom_range(ref.svr_x, ref.svr_y, ref.svr_z, rx[0], rx[1], rx[2]);
+        const double ur[3] = { (ref.svr_x - rx[0]) / rho_r_ref,
+                               (ref.svr_y - rx[1]) / rho_r_ref,
+                               (ref.svr_z - rx[2]) / rho_r_ref };
         const double vq = sd_var(cfg_.code_sigma_m, ref.el_deg);
         size_t row = 0;
         for (size_t i = 0; i < sats.size(); ++i) {
             if (i == ref_idx) continue;
             const auto& s = sats[i];
-            const double rho_r = geom_range(s.sv_x, s.sv_y, s.sv_z, rx[0], rx[1], rx[2]);
+            const double rho_r = geom_range(s.svr_x, s.svr_y, s.svr_z, rx[0], rx[1], rx[2]);
             const double rho_b = geom_range(s.sv_x, s.sv_y, s.sv_z,
                                             base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
-            H[row * 3 + 0] = ur[0] - (s.sv_x - rx[0]) / rho_r;
-            H[row * 3 + 1] = ur[1] - (s.sv_y - rx[1]) / rho_r;
-            H[row * 3 + 2] = ur[2] - (s.sv_z - rx[2]) / rho_r;
+            H[row * 3 + 0] = ur[0] - (s.svr_x - rx[0]) / rho_r;
+            H[row * 3 + 1] = ur[1] - (s.svr_y - rx[1]) / rho_r;
+            H[row * 3 + 2] = ur[2] - (s.svr_z - rx[2]) / rho_r;
             v[row] = (s.sd_pr_m - ref.sd_pr_m) - ((rho_r - rho_b) - (rho_r_ref - rho_b_ref));
             for (size_t c = 0; c < m; ++c) R[row * m + c] = vq;
             R[row * m + row] += sd_var(cfg_.code_sigma_m, s.el_deg);
@@ -67,12 +67,12 @@ bool RtkSolver::seed_position_wls(const std::vector<MatchedSat>& sats, size_t re
     const double rho_b_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z,
                                         base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
 
-    const double rho_r_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z, rx[0], rx[1], rx[2]);
+    const double rho_r_ref = geom_range(ref.svr_x, ref.svr_y, ref.svr_z, rx[0], rx[1], rx[2]);
     double ss = 0.0;
     for (size_t i = 0; i < sats.size(); ++i) {
         if (i == ref_idx) continue;
         const auto& s = sats[i];
-        const double rho_r = geom_range(s.sv_x, s.sv_y, s.sv_z, rx[0], rx[1], rx[2]);
+        const double rho_r = geom_range(s.svr_x, s.svr_y, s.svr_z, rx[0], rx[1], rx[2]);
         const double rho_b = geom_range(s.sv_x, s.sv_y, s.sv_z,
                                         base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
         const double res = (s.sd_pr_m - ref.sd_pr_m) - ((rho_r - rho_b) - (rho_r_ref - rho_b_ref));
@@ -190,12 +190,12 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
     std::vector<double> H(p * n, 0.0), v(p, 0.0), R(p * p, 0.0);
 
     const auto& ref = sats[ref_idx];
-    const double rr_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z, x_[0], x_[1], x_[2]);
+    const double rr_ref = geom_range(ref.svr_x, ref.svr_y, ref.svr_z, x_[0], x_[1], x_[2]);
     const double rb_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z,
                                      base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
-    const double ur[3]  = { (ref.sv_x - x_[0]) / rr_ref,
-                            (ref.sv_y - x_[1]) / rr_ref,
-                            (ref.sv_z - x_[2]) / rr_ref };
+    const double ur[3]  = { (ref.svr_x - x_[0]) / rr_ref,
+                            (ref.svr_y - x_[1]) / rr_ref,
+                            (ref.svr_z - x_[2]) / rr_ref };
     const double vp_ref = sd_var(cfg_.code_sigma_m, ref.el_deg);
     const double vl_ref = sd_var(cfg_.carrier_sigma_m, ref.el_deg);
     const double p_amb  = cfg_.init_amb_sigma_cyc * cfg_.init_amb_sigma_cyc;
@@ -204,13 +204,13 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
     for (size_t i = 0; i < sats.size(); ++i) {
         if (i == ref_idx) continue;
         const auto& s = sats[i];
-        const double rr = geom_range(s.sv_x, s.sv_y, s.sv_z, x_[0], x_[1], x_[2]);
+        const double rr = geom_range(s.svr_x, s.svr_y, s.svr_z, x_[0], x_[1], x_[2]);
         const double rb = geom_range(s.sv_x, s.sv_y, s.sv_z,
                                      base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
         const double dd_geom = (rr - rb) - (rr_ref - rb_ref);
-        const double h0 = ur[0] - (s.sv_x - x_[0]) / rr;
-        const double h1 = ur[1] - (s.sv_y - x_[1]) / rr;
-        const double h2 = ur[2] - (s.sv_z - x_[2]) / rr;
+        const double h0 = ur[0] - (s.svr_x - x_[0]) / rr;
+        const double h1 = ur[1] - (s.svr_y - x_[1]) / rr;
+        const double h2 = ur[2] - (s.svr_z - x_[2]) / rr;
 
         H[k * n + 0] = h0; H[k * n + 1] = h1; H[k * n + 2] = h2;
         v[k] = (s.sd_pr_m - ref.sd_pr_m) - dd_geom;

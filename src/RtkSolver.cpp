@@ -22,9 +22,9 @@ RtkSolver::RtkSolver(const RtkConfig& cfg) : cfg_(cfg) {}
 
 void RtkSolver::reset() {
     initialized_ = false; last_tow_sec_ = -1.0; ref_prn_ = 0;
-    prev_sd_clk_m_ = 0.0; clk_wrap_sec_ = 0.0; has_prev_sd_clk_ = false;
+    prev_sd_clk_m_ = 0.0; has_prev_sd_clk_ = false;
     active_prns_.clear(); x_.clear(); P_.clear();
-    prev_base_lock_.fill(0); has_prev_base_lock_.fill(false); has_prev_sv_pos_.fill(false);
+    prev_base_lock_.fill(0); has_prev_base_lock_.fill(false);
 }
 
 bool RtkSolver::chol_factor(size_t n, const std::vector<double>& A, std::vector<double>& L) {
@@ -79,12 +79,22 @@ std::vector<RtkSatState> RtkSolver::compute_sat_states(
                 flight = b.pseudorange_m / EphemerisMath::C_MPS; break;
             }
         }
-        double sx = 0.0, sy = 0.0, sz = 0.0, clk = 0.0, az = 0.0;
-        EphemerisMath::compute_sat_pos_clock(e, rx_tow_sec - flight, sx, sy, sz, clk);
-        const double th = EphemerisMath::OMEGA_E_DOT * flight, ct = std::cos(th), st = std::sin(th);
-        RtkSatState st_sv{ static_cast<uint8_t>(e.prn), sx * ct + sy * st, -sx * st + sy * ct, sz, 0.0, true };
-        EphemerisMath::compute_az_el(st_sv.ecef_x_m, st_sv.ecef_y_m, st_sv.ecef_z_m,
-                                     base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m, base_lat, base_lon, az, st_sv.el_deg);
+        auto eval_sagnac = [&](double t_rx, double p[3]) {
+            double x = 0.0, y = 0.0, z = 0.0, clk = 0.0;
+            EphemerisMath::compute_sat_pos_clock(e, t_rx - flight, x, y, z, clk);
+            const double th = EphemerisMath::OMEGA_E_DOT * flight, ct = std::cos(th), st = std::sin(th);
+            p[0] = x * ct + y * st; p[1] = -x * st + y * ct; p[2] = z;
+        };
+        constexpr double DT = 0.05;
+        double p0[3], pm[3], pp[3], az = 0.0;
+        eval_sagnac(rx_tow_sec, p0); eval_sagnac(rx_tow_sec - DT, pm); eval_sagnac(rx_tow_sec + DT, pp);
+        RtkSatState st_sv;
+        st_sv.prn = static_cast<uint8_t>(e.prn);
+        st_sv.ecef_x_m = p0[0]; st_sv.ecef_y_m = p0[1]; st_sv.ecef_z_m = p0[2];
+        for (int k = 0; k < 3; ++k) st_sv.vel_ecef[k] = (pp[k] - pm[k]) / (2.0 * DT);
+        st_sv.valid = true;
+        EphemerisMath::compute_az_el(p0[0], p0[1], p0[2], base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m,
+                                     base_lat, base_lon, az, st_sv.el_deg);
         out.push_back(st_sv);
     }
     return out;
@@ -165,12 +175,10 @@ void RtkSolver::screen_code_outliers(std::vector<MatchedSat>& sats,
         if (r_err <= cfg_.max_dd_code_res_m) { clean.push_back(sats[i]); clean_res.push_back(sd_res[i]); }
     }
     if (clean.size() >= 4U) {
-        const size_t ref_i = select_ref_idx(clean);
-        const double ref_res = clean_res[ref_i];
+        const size_t ref_i = select_ref_idx(clean); const double ref_res = clean_res[ref_i];
         std::vector<MatchedSat> dd_clean;
         for (size_t i = 0; i < clean.size(); ++i)
-            if (i == ref_i || std::fabs(clean_res[i] - ref_res) <= cfg_.max_dd_code_res_m)
-                dd_clean.push_back(clean[i]);
+            if (i == ref_i || std::fabs(clean_res[i] - ref_res) <= cfg_.max_dd_code_res_m) dd_clean.push_back(clean[i]);
         clean = std::move(dd_clean);
     }
     sats = std::move(clean);
@@ -208,6 +216,7 @@ RtkSolution RtkSolver::process_epoch(double rover_tow_sec,
         last_sv_slip_[r.prn] = slip;
         sats.push_back(MatchedSat{ r.prn, r.pseudorange_m - bo->pseudorange_m,
             r.carrier_phase_cyc - bo->carrier_phase_cycles, sv->ecef_x_m, sv->ecef_y_m, sv->ecef_z_m,
+            sv->vel_ecef[0], sv->vel_ecef[1], sv->vel_ecef[2], sv->ecef_x_m, sv->ecef_y_m, sv->ecef_z_m,
             sv->el_deg, slip });
     }
 
@@ -220,36 +229,27 @@ RtkSolution RtkSolver::process_epoch(double rover_tow_sec,
     const double dt_epoch = (last_tow_sec_ >= 0.0)
                             ? std::max(0.0, EphemerisMath::wrap_week_crossover(rover_tow_sec - last_tow_sec_))
                             : 0.0;
+    for (auto& s : sats) {
+        s.svr_x = s.sv_x + s.sv_vx * dt_align;
+        s.svr_y = s.sv_y + s.sv_vy * dt_align;
+        s.svr_z = s.sv_z + s.sv_vz * dt_align;
+    }
     if (!initialized_ && !seed_position_wls(sats, ref_idx, base_arp)) return sol;
     std::vector<double> sd_clks; sd_clks.reserve(sats.size());
     for (const auto& s : sats) {
-        const double sd_g = geom_range(s.sv_x, s.sv_y, s.sv_z, x_[0], x_[1], x_[2]) -
+        const double sd_g = geom_range(s.svr_x, s.svr_y, s.svr_z, x_[0], x_[1], x_[2]) -
                             geom_range(s.sv_x, s.sv_y, s.sv_z, base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
         sd_clks.push_back(s.sd_pr_m - sd_g);
     }
     std::sort(sd_clks.begin(), sd_clks.end());
     const double sd_clk_m = sd_clks[sd_clks.size() / 2U];
-    if (has_prev_sd_clk_ && std::fabs(sd_clk_m - prev_sd_clk_m_) > 150000.0) {
-        constexpr double MS_M = 0.001 * EphemerisMath::C_MPS;
-        clk_wrap_sec_ += static_cast<double>(std::llround((sd_clk_m - prev_sd_clk_m_) / MS_M)) * 0.001;
+    if (has_prev_sd_clk_ && std::fabs(sd_clk_m - prev_sd_clk_m_) > 150000.0)
         for (auto& s : sats) { s.slip = true; last_sv_slip_[s.prn] = true; }
-    }
-    if (dt_epoch > 0.05 && std::fabs(clk_wrap_sec_) > 1e-6) {
-        for (auto& s : sats) {
-            if (!has_prev_sv_pos_[s.prn]) continue;
-            const auto& pp = prev_sv_pos_[s.prn];
-            const double rdot = (geom_range(s.sv_x, s.sv_y, s.sv_z, x_[0], x_[1], x_[2]) -
-                                 geom_range(pp[0], pp[1], pp[2], x_[0], x_[1], x_[2])) / dt_epoch;
-            s.sd_cp_cyc += rdot * clk_wrap_sec_ / L1_LAMBDA_M;
-        }
-    }
     reconcile_states(sats, ref_idx, dt_epoch);
     if (!ekf_dd_update(sats, ref_idx, base_arp)) return sol;
-    const double float_bl_m = geom_range(x_[0], x_[1], x_[2],
-                                         base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
+    const double float_bl_m = geom_range(x_[0], x_[1], x_[2], base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
     if (!std::isfinite(float_bl_m) || float_bl_m > cfg_.max_baseline_m) { reset(); return sol; }
     last_tow_sec_ = rover_tow_sec; prev_sd_clk_m_ = sd_clk_m; has_prev_sd_clk_ = true;
-    for (const auto& s : sats) { prev_sv_pos_[s.prn] = {s.sv_x, s.sv_y, s.sv_z}; has_prev_sv_pos_[s.prn] = true; }
 
     const size_t m = active_prns_.size(), n = 3 + m;
     double pos[3] = { x_[0], x_[1], x_[2] };
