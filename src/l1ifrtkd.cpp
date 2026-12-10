@@ -9,8 +9,7 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
-#include <fcntl.h>
+#include <deque>
 #include <netinet/in.h>
 #include <string>
 #include <sys/socket.h>
@@ -27,60 +26,16 @@ namespace {
 std::atomic<bool> g_running(true);
 void sig_handler(int) { g_running = false; }
 
-int open_udp_rx(uint16_t port) {
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return -1;
-    int yes = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-#ifdef SO_REUSEPORT
-    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes));
-#endif
-    int flags = fcntl(fd, F_GETFL, 0);
-    if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    sockaddr_in addr{};
-    addr.sin_family      = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    addr.sin_port        = htons(port);
-    if (bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
-
-int open_udp_tx(const std::string& dest_ip, uint16_t port, sockaddr_in& out_addr) {
-    int fd = socket(AF_INET, SOCK_DGRAM, 0);
-    if (fd < 0) return -1;
-    int bcast = 1;
-    setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &bcast, sizeof(bcast));
-    std::memset(&out_addr, 0, sizeof(out_addr));
-    out_addr.sin_family = AF_INET;
-    out_addr.sin_port   = htons(port);
-    if (inet_pton(AF_INET, dest_ip.c_str(), &out_addr.sin_addr) != 1) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
-
-void send_rtk_udp(int fd, const sockaddr_in& dst, const l1if_rtk_pvt_t& pkt, uint32_t& seq) {
-    uint8_t frame[sizeof(RFE_Header_t) + sizeof(l1if_rtk_pvt_t)]{};
-    RFE_Header_t hdr{};
-    hdr.pkt_type    = PKT_TYPE_RTK_PVT;
-    hdr.fs_rate     = 16368000U;
-    hdr.unix_time   = static_cast<uint32_t>(std::time(nullptr));
-    hdr.seq_num     = seq++;
-    std::snprintf(hdr.dev_tag, sizeof(hdr.dev_tag), "l1ifrtkd");
-    hdr.payload_len = static_cast<uint16_t>(sizeof(l1if_rtk_pvt_t));
-    std::memcpy(frame, &hdr, sizeof(hdr));
-    std::memcpy(frame + sizeof(hdr), &pkt, sizeof(pkt));
-    (void)sendto(fd, frame, sizeof(frame), 0, reinterpret_cast<const sockaddr*>(&dst), sizeof(dst));
-}
-
 void print_usage(const char* prog) {
     std::printf("Usage:\n"
-                "  %s [--conf <ntrip.conf>] [--log <out.bin>] [--host <ip>]\n"
+                "  %s [--conf <ntrip.conf>] [--nav <host>] [--log <out.bin>] [--host <ip>] [--diag]\n"
                 "  %s --replay <nav.bin> <base.rtcm3> [--log <out.bin>]\n", prog, prog);
+}
+
+const char* rtk_state_str(RtkStatus st) {
+    if (st == RtkStatus::FIXED) return "FIXED";
+    if (st == RtkStatus::FLOAT) return "FLOAT";
+    return "NONE";
 }
 
 } // namespace
@@ -91,8 +46,10 @@ int main(int argc, char* argv[]) {
     std::signal(SIGPIPE, SIG_IGN);
 
     std::string conf_path = "ntrip.conf";
+    std::string nav_host;
     std::string log_path;
     std::string tx_host   = "255.255.255.255";
+    bool diag_mode   = false;
     bool replay_mode = false;
     std::string replay_nav, replay_rtcm;
 
@@ -100,8 +57,10 @@ int main(int argc, char* argv[]) {
         std::string a(argv[i]);
         if (a == "-h" || a == "--help") { print_usage(argv[0]); return 0; }
         else if (a == "--conf" && i + 1 < argc) conf_path = argv[++i];
+        else if (a == "--nav"  && i + 1 < argc) nav_host  = argv[++i];
         else if (a == "--log"  && i + 1 < argc) log_path  = argv[++i];
         else if (a == "--host" && i + 1 < argc) tx_host   = argv[++i];
+        else if (a == "--diag") diag_mode = true;
         else if (a == "--replay" && i + 2 < argc) {
             replay_mode = true;
             replay_nav  = argv[++i];
@@ -126,15 +85,24 @@ int main(int argc, char* argv[]) {
                     ntrip_cfg.mountpoint.c_str(), ntrip_cfg.enabled ? "true" : "false");
     }
 
-    const int rx_fd = open_udp_rx(L1IF_PORT_MI_OBS);
+    const bool use_tcp_nav = !nav_host.empty();
+    const int rx_fd = use_tcp_nav ? -1 : open_rtk_udp_rx(L1IF_PORT_MI_OBS);
     sockaddr_in tx_addr{};
-    const int tx_fd = open_udp_tx(tx_host, L1IF_PORT_PVT_NI, tx_addr);
-    if (rx_fd < 0 || tx_fd < 0) {
+    const int tx_fd = open_rtk_udp_tx(tx_host, L1IF_PORT_PVT_NI, &tx_addr);
+    if ((!use_tcp_nav && rx_fd < 0) || tx_fd < 0) {
         std::fprintf(stderr, "[-] Failed to open UDP sockets (RX:%u TX:%u)\n",
                      L1IF_PORT_MI_OBS, L1IF_PORT_PVT_NI);
         if (rx_fd >= 0) close(rx_fd);
         if (tx_fd >= 0) close(tx_fd);
         return 1;
+    }
+
+    const bool send_loopback = (tx_host == "255.255.255.255");
+    sockaddr_in lo_addr{};
+    if (send_loopback) {
+        lo_addr.sin_family = AF_INET;
+        lo_addr.sin_port   = htons(L1IF_PORT_PVT_NI);
+        inet_pton(AF_INET, "127.0.0.1", &lo_addr.sin_addr);
     }
 
     FILE* log_fp = log_path.empty() ? nullptr : std::fopen(log_path.c_str(), "wb");
@@ -143,82 +111,185 @@ int main(int argc, char* argv[]) {
     }
 
     RtkNtripStream ntrip;
+    RtkNavTcpStream nav_tcp;
     RtcmDecoder rtcm;
     RtkEphemerisBank eph_bank;
     RtkSolver solver;
 
     RtcmBaseStation base_arp{};
     RtcmEpoch base_ep{};
-    l1if_sync_obs_t last_obs{};
-    bool has_obs = false;
+    std::deque<l1if_sync_obs_t> obs_ring;
+    RtkSolution last_sol{};
+    bool arp_logged = false;
     double last_solved_tow = -1.0;
+    uint64_t obs_rx_count = 0;
     uint32_t udp_seq = 0, log_seq = 0;
 
-    rtcm.set_arp_callback([&](const RtcmBaseStation& a) { base_arp = a; });
+    rtcm.set_arp_callback([&](const RtcmBaseStation& a) {
+        base_arp = a;
+        if (!arp_logged && a.valid) {
+            arp_logged = true;
+            double lat = 0.0, lon = 0.0, alt = 0.0;
+            EphemerisMath::ecef_to_lla(a.ecef_x_m, a.ecef_y_m, a.ecef_z_m, lat, lon, alt);
+            std::printf("[+] Base ARP (MT %u stid=%u): ECEF=(%.3f, %.3f, %.3f) m "
+                        "LLA=(%.6f, %.6f, %.2f m) ant_h=%.3f m\n",
+                        a.msg_type, a.station_id, a.ecef_x_m, a.ecef_y_m, a.ecef_z_m,
+                        lat, lon, alt, a.ant_height_m);
+            std::fflush(stdout);
+        }
+    });
     rtcm.set_epoch_callback([&](const RtcmEpoch& e) { base_ep = e; });
 
-    auto last_conn_try = std::chrono::steady_clock::now() - std::chrono::seconds(10);
-    auto last_print    = std::chrono::steady_clock::now();
+    auto ingest_nav_frame = [&](const RFE_Header_t& hdr, const uint8_t* pl) {
+        if (hdr.pkt_type == PKT_TYPE_RAW_NAV_FRAME && hdr.payload_len == sizeof(l1if_raw_nav_frame_t)) {
+            l1if_raw_nav_frame_t raw{};
+            std::memcpy(&raw, pl, sizeof(raw));
+            eph_bank.ingest_raw_nav(raw);
+        } else if (hdr.pkt_type == PKT_TYPE_SYNC_OBS && hdr.payload_len == sizeof(l1if_sync_obs_t)) {
+            l1if_sync_obs_t obs{};
+            std::memcpy(&obs, pl, sizeof(obs));
+            obs_ring.push_back(obs);
+            if (obs_ring.size() > 25U) obs_ring.pop_front();
+            ++obs_rx_count;
+        }
+    };
 
-    std::printf("[+] l1ifrtkd started: listening UDP %u -> broadcasting 0x19 RTK_PVT on %s:%u\n",
-                L1IF_PORT_MI_OBS, tx_host.c_str(), L1IF_PORT_PVT_NI);
+    auto last_ntrip_try = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    auto last_nav_try   = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    auto last_status    = std::chrono::steady_clock::now();
+    auto last_diag      = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+
+    if (use_tcp_nav) {
+        std::printf("[+] l1ifrtkd started: TCP nav stream %s:%u -> broadcasting 0x19 RTK_PVT on %s:%u%s\n",
+                    nav_host.c_str(), L1IF_PORT_C2_CMD, tx_host.c_str(), L1IF_PORT_PVT_NI,
+                    send_loopback ? " (+127.0.0.1)" : "");
+    } else {
+        std::printf("[+] l1ifrtkd started: listening UDP %u -> broadcasting 0x19 RTK_PVT on %s:%u%s\n",
+                    L1IF_PORT_MI_OBS, tx_host.c_str(), L1IF_PORT_PVT_NI,
+                    send_loopback ? " (+127.0.0.1)" : "");
+    }
+    std::fflush(stdout);
 
     while (g_running) {
         const auto now = std::chrono::steady_clock::now();
         if (has_conf && ntrip_cfg.enabled && !ntrip.is_connected() &&
-            std::chrono::duration_cast<std::chrono::seconds>(now - last_conn_try).count() >= 5) {
-            last_conn_try = now;
+            std::chrono::duration_cast<std::chrono::seconds>(now - last_ntrip_try).count() >= 5) {
+            last_ntrip_try = now;
             if (ntrip.connect_caster(ntrip_cfg)) {
                 std::printf("[+] NTRIP connected: %s:%d/%s\n",
                             ntrip_cfg.host.c_str(), ntrip_cfg.port, ntrip_cfg.mountpoint.c_str());
+                std::fflush(stdout);
             }
         }
-        if (ntrip.is_connected()) (void)ntrip.poll(rtcm);
-
-        uint8_t buf[1500];
-        ssize_t n = 0;
-        while ((n = recv(rx_fd, buf, sizeof(buf), MSG_DONTWAIT)) > 0) {
-            if (static_cast<size_t>(n) < sizeof(RFE_Header_t)) continue;
-            RFE_Header_t hdr{};
-            std::memcpy(&hdr, buf, sizeof(hdr));
-            if (static_cast<size_t>(n) - sizeof(hdr) < hdr.payload_len) continue;
-            const uint8_t* pl = buf + sizeof(hdr);
-            if (hdr.pkt_type == PKT_TYPE_RAW_NAV_FRAME && hdr.payload_len == sizeof(l1if_raw_nav_frame_t)) {
-                l1if_raw_nav_frame_t raw{};
-                std::memcpy(&raw, pl, sizeof(raw));
-                eph_bank.ingest_raw_nav(raw);
-            } else if (hdr.pkt_type == PKT_TYPE_SYNC_OBS && hdr.payload_len == sizeof(l1if_sync_obs_t)) {
-                std::memcpy(&last_obs, pl, sizeof(last_obs));
-                has_obs = true;
+        if (ntrip.is_connected()) {
+            (void)ntrip.poll(rtcm);
+            if (!ntrip.is_connected()) {
+                std::printf("[-] NTRIP disconnected; retrying in 5s...\n");
+                std::fflush(stdout);
             }
         }
 
-        if (has_obs && base_arp.valid && base_ep.valid &&
-            std::fabs(base_ep.tow_sec - last_solved_tow) > 1e-3) {
-            const double dt = std::fabs(EphemerisMath::wrap_week_crossover(last_obs.rx_tow_sec - base_ep.tow_sec));
-            if (dt <= 0.05) {
-                const auto robs = sync_obs_to_rover_obs(last_obs);
-                const auto svs  = RtkSolver::compute_sat_states(last_obs.rx_tow_sec, eph_bank.snapshot(), base_arp, robs);
-                const RtkSolution sol = solver.process_epoch(last_obs.rx_tow_sec, robs, base_ep, base_arp, svs);
-                last_solved_tow = base_ep.tow_sec;
-                const l1if_rtk_pvt_t pkt = make_rtk_pvt_packet(sol, base_arp.station_id, base_ep.tow_sec);
-                send_rtk_udp(tx_fd, tx_addr, pkt, udp_seq);
-                write_rtk_bin_record(log_fp, pkt, log_seq);
-                if (std::chrono::duration_cast<std::chrono::seconds>(now - last_print).count() >= 1) {
-                    last_print = now;
-                    const char* st = (sol.status == RtkStatus::FIXED) ? "FIXED" :
-                                     (sol.status == RtkStatus::FLOAT) ? "FLOAT" : "NONE";
-                    std::printf("[RTK] %s | SVs:%d Ref:%u Ratio:%.2f | ENU:(%+.2f,%+.2f,%+.2f)m Sig:%.3fm\n",
-                                st, sol.num_common_sv, sol.ref_prn, sol.ratio,
-                                sol.baseline_enu_m[0], sol.baseline_enu_m[1], sol.baseline_enu_m[2], pkt.sigma_3d_m);
+        if (use_tcp_nav) {
+            if (!nav_tcp.is_connected() &&
+                std::chrono::duration_cast<std::chrono::seconds>(now - last_nav_try).count() >= 5) {
+                last_nav_try = now;
+                if (nav_tcp.connect_nav(nav_host, L1IF_PORT_C2_CMD)) {
+                    std::printf("[+] NAV TCP connected: %s:%u (STREAM ON)\n",
+                                nav_host.c_str(), L1IF_PORT_C2_CMD);
+                    std::fflush(stdout);
                 }
             }
+            if (nav_tcp.is_connected()) {
+                (void)nav_tcp.poll(ingest_nav_frame);
+                if (!nav_tcp.is_connected()) {
+                    std::printf("[-] NAV TCP disconnected; retrying in 5s...\n");
+                    std::fflush(stdout);
+                }
+            }
+        } else {
+            uint8_t buf[1500];
+            ssize_t n = 0;
+            while ((n = recv(rx_fd, buf, sizeof(buf), MSG_DONTWAIT)) > 0) {
+                if (static_cast<size_t>(n) < sizeof(RFE_Header_t)) continue;
+                RFE_Header_t hdr{};
+                std::memcpy(&hdr, buf, sizeof(hdr));
+                if (static_cast<size_t>(n) - sizeof(hdr) < hdr.payload_len) continue;
+                ingest_nav_frame(hdr, buf + sizeof(hdr));
+            }
+        }
+
+        if (!obs_ring.empty() && base_arp.valid && base_ep.valid &&
+            std::fabs(base_ep.tow_sec - last_solved_tow) > 1e-3) {
+            const l1if_sync_obs_t* best_obs = nullptr;
+            double best_dt = 0.050001;
+            for (const auto& o : obs_ring) {
+                const double dt = std::fabs(EphemerisMath::wrap_week_crossover(o.rx_tow_sec - base_ep.tow_sec));
+                if (dt < best_dt) { best_dt = dt; best_obs = &o; }
+            }
+            if (best_obs) {
+                const auto ephs = eph_bank.snapshot();
+                const auto robs = sync_obs_to_rover_obs(*best_obs);
+                const auto svs  = RtkSolver::compute_sat_states(best_obs->rx_tow_sec, ephs, base_arp, base_ep);
+                last_sol        = solver.process_epoch(best_obs->rx_tow_sec, robs, base_ep, base_arp, svs);
+                last_solved_tow = base_ep.tow_sec;
+                if (diag_mode &&
+                    std::chrono::duration_cast<std::chrono::seconds>(now - last_diag).count() >= 5) {
+                    last_diag = now;
+                    print_rtk_epoch_diag(*best_obs, base_ep, svs, solver, last_sol, ephs.size(), true, true);
+                }
+                const l1if_rtk_pvt_t pkt = make_rtk_pvt_packet(last_sol, base_arp.station_id, base_ep.tow_sec);
+                send_rtk_udp_frame(tx_fd, &tx_addr, send_loopback ? &lo_addr : nullptr, pkt, udp_seq);
+                write_rtk_bin_record(log_fp, pkt, log_seq);
+            } else if (diag_mode &&
+                       std::chrono::duration_cast<std::chrono::seconds>(now - last_diag).count() >= 5) {
+                const l1if_sync_obs_t* closest = &obs_ring.back();
+                double min_dt = std::fabs(EphemerisMath::wrap_week_crossover(closest->rx_tow_sec - base_ep.tow_sec));
+                for (const auto& o : obs_ring) {
+                    const double dt = std::fabs(EphemerisMath::wrap_week_crossover(o.rx_tow_sec - base_ep.tow_sec));
+                    if (dt < min_dt) { min_dt = dt; closest = &o; }
+                }
+                const auto ephs = eph_bank.snapshot();
+                const auto svs  = RtkSolver::compute_sat_states(closest->rx_tow_sec, ephs, base_arp, base_ep);
+                last_diag = now;
+                print_rtk_epoch_diag(*closest, base_ep, svs, solver, last_sol, ephs.size(), false, true);
+            }
+        } else if (diag_mode && base_ep.valid && !obs_ring.empty() && !base_arp.valid &&
+                   std::chrono::duration_cast<std::chrono::seconds>(now - last_diag).count() >= 5) {
+            const l1if_sync_obs_t* closest = &obs_ring.back();
+            double min_dt = std::fabs(EphemerisMath::wrap_week_crossover(closest->rx_tow_sec - base_ep.tow_sec));
+            for (const auto& o : obs_ring) {
+                const double dt = std::fabs(EphemerisMath::wrap_week_crossover(o.rx_tow_sec - base_ep.tow_sec));
+                if (dt < min_dt) { min_dt = dt; closest = &o; }
+            }
+            last_diag = now;
+            print_rtk_epoch_diag(*closest, base_ep, {}, solver, last_sol, eph_bank.valid_count(), false, false);
+        }
+
+        if (std::chrono::duration_cast<std::chrono::seconds>(now - last_status).count() >= 5) {
+            last_status = now;
+            std::printf("[RTK] state=%s sv=%d ratio=%.2f obs=%llu rtcm=%llu",
+                        rtk_state_str(last_sol.status), last_sol.num_common_sv, last_sol.ratio,
+                        static_cast<unsigned long long>(obs_rx_count),
+                        static_cast<unsigned long long>(rtcm.stats().frames_ok));
+            if (last_sol.valid) {
+                const double sig = (last_sol.status == RtkStatus::FIXED)
+                                       ? last_sol.fixed_sigma_3d_m
+                                       : last_sol.float_sigma_3d_m;
+                std::printf(" | enu=(%+.2f,%+.2f,%+.2f)m sig=%.3fm",
+                            last_sol.baseline_enu_m[0], last_sol.baseline_enu_m[1],
+                            last_sol.baseline_enu_m[2], sig);
+            }
+            if (diag_mode) {
+                print_rtk_diag_status(base_arp.valid, base_ep.valid, eph_bank.valid_count(), rtcm.stats());
+            }
+            std::printf("\n");
+            std::fflush(stdout);
         }
         usleep(20000);
     }
 
     if (log_fp) std::fclose(log_fp);
-    close(rx_fd);
+    if (rx_fd >= 0) close(rx_fd);
     close(tx_fd);
     return 0;
 }

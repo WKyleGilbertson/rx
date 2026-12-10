@@ -24,10 +24,10 @@ void kv_row(const char* label, const char* value, const ImVec4* val_col = nullpt
     if (val_col) ImGui::PopStyleColor();
 }
 
-bool begin_kv_table(const char* id) {
+bool begin_kv_table(const char* id, float k_weight = 0.44f) {
     if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoPadOuterX)) return false;
-    ImGui::TableSetupColumn("K", ImGuiTableColumnFlags_WidthStretch, 0.44f);
-    ImGui::TableSetupColumn("V", ImGuiTableColumnFlags_WidthStretch, 0.56f);
+    ImGui::TableSetupColumn("K", ImGuiTableColumnFlags_WidthStretch, k_weight);
+    ImGui::TableSetupColumn("V", ImGuiTableColumnFlags_WidthStretch, 1.0f - k_weight);
     return true;
 }
 
@@ -260,20 +260,21 @@ void render_col3_satellites(const RxshGuiState& st, const GuiPalette& pal) {
     const ImVec4 r_col = gui_u32_to_vec4(r_u32);
     gui_draw_led(5.0f, r_u32, st.theme); ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, r_col); ImGui::TextUnformatted(r_lbl); ImGui::PopStyleColor();
-    char sv_b[24] = "---", rat_b[28] = "---", ll_b[36] = "---", alt_b[20] = "---", enu_b[40] = "---";
+    char sv_b[24] = "---", rat_b[28] = "---", ll_b[36] = "---", alt_b[20] = "---", en_b[32] = "---", up_b[20] = "---";
     if (rtk_on) {
         std::snprintf(sv_b, sizeof(sv_b), "%u (Ref G%02u)", st.rtk_pvt.num_common_sv, st.rtk_pvt.ref_prn);
         std::snprintf(rat_b, sizeof(rat_b), "%.2f / %.3f m", st.rtk_pvt.ratio, st.rtk_pvt.sigma_3d_m);
         if (rs >= L1IF_RTK_STATE_FLOAT) {
             std::snprintf(ll_b, sizeof(ll_b), "%.5f, %.5f", st.rtk_pvt.lat_deg, st.rtk_pvt.lon_deg);
             std::snprintf(alt_b, sizeof(alt_b), "%.2f m", st.rtk_pvt.alt_m);
-            std::snprintf(enu_b, sizeof(enu_b), "%+.2f, %+.2f, %+.2f",
-                          st.rtk_pvt.enu_e_m, st.rtk_pvt.enu_n_m, st.rtk_pvt.enu_u_m);
+            std::snprintf(en_b, sizeof(en_b), "%+.1f, %+.1f", st.rtk_pvt.enu_e_m, st.rtk_pvt.enu_n_m);
+            std::snprintf(up_b, sizeof(up_b), "%+.2f", st.rtk_pvt.enu_u_m);
         }
     }
-    if (begin_kv_table("tbl_rtk")) {
+    if (begin_kv_table("tbl_rtk", 0.38f)) {
         kv_row("Common SVs", sv_b); kv_row("Ratio / Sig", rat_b, rtk_on ? &r_col : nullptr);
-        kv_row("Lat / Lon", ll_b); kv_row("Alt (HAE)", alt_b); kv_row("ENU (m)", enu_b);
+        kv_row("Lat / Lon", ll_b); kv_row("Alt (HAE)", alt_b);
+        kv_row("E / N (m)", en_b); kv_row("Up (m)", up_b);
         ImGui::EndTable();
     }
     ImGui::EndChild();

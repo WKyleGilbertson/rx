@@ -96,6 +96,8 @@ SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
 RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
             $(BUILD_DIR)/RtkSidecar.o \
+            $(BUILD_DIR)/RtkDiag.o \
+            $(BUILD_DIR)/RtkNavLink.o \
             $(BUILD_DIR)/RtkReplay.o \
             $(BUILD_DIR)/RtcmDecoder.o \
             $(BUILD_DIR)/RtkLambda.o \
@@ -279,7 +281,7 @@ rxsh-host: | $(HOST_BIN_DIR)
 		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
 	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
 
-RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkReplay.cpp \
+RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkDiag.cpp src/RtkNavLink.cpp src/RtkReplay.cpp \
                   src/RtcmDecoder.cpp src/RtkLambda.cpp src/RtkSolver.cpp \
                   src/RtkSolverEkf.cpp src/EphemerisMath.cpp \
                   src/NavDecoder.cpp src/NavAlmanac.cpp

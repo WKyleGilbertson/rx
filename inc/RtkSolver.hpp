@@ -15,6 +15,15 @@ enum class RtkStatus : uint8_t {
     FIXED = 2
 };
 
+enum class RtkSvDrop : uint8_t {
+    KEPT       = 0,
+    NO_EPH     = 1,
+    NO_BASE    = 2,
+    LOW_EL     = 3,
+    HALF_CYCLE = 4,
+    OUTLIER    = 5
+};
+
 struct RtkConfig {
     double max_age_diff_sec      = 0.25;  // Max |rover_tow - base_tow|
     double el_mask_deg           = 10.0;  // Elevation cutoff (deg)
@@ -76,13 +85,19 @@ public:
     const RtkConfig& config() const { return cfg_; }
     bool is_initialized() const { return initialized_; }
     uint8_t ref_prn() const { return ref_prn_; }
+    RtkSvDrop last_sv_status(uint8_t prn) const {
+        return (prn >= 1U && prn <= 32U) ? last_sv_status_[prn] : RtkSvDrop::NO_BASE;
+    }
+    bool last_sv_slip(uint8_t prn) const {
+        return (prn >= 1U && prn <= 32U) ? last_sv_slip_[prn] : false;
+    }
 
     // Helper: compute satellite ECEF positions (Sagnac-corrected) & elevations via EphemerisMath.
     static std::vector<RtkSatState> compute_sat_states(
         double rx_tow_sec,
         const std::vector<Ephemeris>& eph_list,
         const RtcmBaseStation& base_arp,
-        const std::vector<RtkRoverObs>& rover_obs);
+        const RtcmEpoch& base_epoch);
 
     RtkSolution process_epoch(double rover_tow_sec,
                               const std::vector<RtkRoverObs>& rover_obs,
@@ -107,7 +122,10 @@ private:
                                const std::vector<double>& b, std::vector<double>& x);
     static double geom_range(double sx, double sy, double sz, double rx, double ry, double rz);
     static double sd_var(double sigma0, double el_deg);
+    static size_t select_ref_idx(const std::vector<MatchedSat>& sats);
 
+    bool solve_dd_code_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
+                           const RtcmBaseStation& base_arp, double rx[3]) const;
     void screen_code_outliers(std::vector<MatchedSat>& sats,
                               const RtcmBaseStation& base_arp) const;
     bool seed_position_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
@@ -117,14 +135,21 @@ private:
                        const RtcmBaseStation& base_arp);
 
     RtkConfig cfg_;
-    bool      initialized_  = false;
-    double    last_tow_sec_ = -1.0;
-    uint8_t   ref_prn_      = 0;
+    bool      initialized_     = false;
+    double    last_tow_sec_    = -1.0;
+    double    prev_sd_clk_m_   = 0.0;
+    double    clk_wrap_sec_    = 0.0;
+    bool      has_prev_sd_clk_ = false;
+    uint8_t   ref_prn_         = 0;
 
     std::vector<uint8_t> active_prns_; // Non-ref PRNs matching state indices 3..3+m-1
     std::vector<double>  x_;           // [rx_x, rx_y, rx_z, N_dd_0..N_dd_{m-1}]
     std::vector<double>  P_;           // n*n symmetric covariance (row-major)
 
-    std::array<uint16_t, 33> prev_base_lock_{};
-    std::array<bool, 33>     has_prev_base_lock_{};
+    std::array<uint16_t, 33>              prev_base_lock_{};
+    std::array<bool, 33>                  has_prev_base_lock_{};
+    std::array<std::array<double, 3>, 33> prev_sv_pos_{};
+    std::array<bool, 33>                  has_prev_sv_pos_{};
+    std::array<RtkSvDrop, 33>             last_sv_status_{};
+    std::array<bool, 33>                  last_sv_slip_{};
 };

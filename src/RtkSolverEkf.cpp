@@ -2,11 +2,11 @@
 #include <algorithm>
 #include <cmath>
 
-bool RtkSolver::seed_position_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
-                                  const RtcmBaseStation& base_arp) {
+bool RtkSolver::solve_dd_code_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
+                                  const RtcmBaseStation& base_arp, double rx[3]) const {
     const size_t m = sats.size() - 1;
     if (m < 3) return false;
-    double rx[3] = { base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m };
+    rx[0] = base_arp.ecef_x_m; rx[1] = base_arp.ecef_y_m; rx[2] = base_arp.ecef_z_m;
     const auto& ref = sats[ref_idx];
     const double rho_b_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z,
                                         base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
@@ -55,7 +55,17 @@ bool RtkSolver::seed_position_wls(const std::vector<MatchedSat>& sats, size_t re
     const double bdy = rx[1] - base_arp.ecef_y_m;
     const double bdz = rx[2] - base_arp.ecef_z_m;
     const double bl_m = std::sqrt(bdx * bdx + bdy * bdy + bdz * bdz);
-    if (!std::isfinite(bl_m) || bl_m >= cfg_.max_baseline_m) return false;
+    return std::isfinite(bl_m) && bl_m < cfg_.max_baseline_m;
+}
+
+bool RtkSolver::seed_position_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
+                                  const RtcmBaseStation& base_arp) {
+    double rx[3] = { 0.0, 0.0, 0.0 };
+    if (!solve_dd_code_wls(sats, ref_idx, base_arp, rx)) return false;
+    const size_t m = sats.size() - 1;
+    const auto& ref = sats[ref_idx];
+    const double rho_b_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z,
+                                        base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m);
 
     const double rho_r_ref = geom_range(ref.sv_x, ref.sv_y, ref.sv_z, rx[0], rx[1], rx[2]);
     double ss = 0.0;
@@ -188,6 +198,7 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
                             (ref.sv_z - x_[2]) / rr_ref };
     const double vp_ref = sd_var(cfg_.code_sigma_m, ref.el_deg);
     const double vl_ref = sd_var(cfg_.carrier_sigma_m, ref.el_deg);
+    const double p_amb  = cfg_.init_amb_sigma_cyc * cfg_.init_amb_sigma_cyc;
 
     size_t k = 0;
     for (size_t i = 0; i < sats.size(); ++i) {
@@ -207,12 +218,17 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
         const size_t rk = m + k;
         H[rk * n + 0] = h0; H[rk * n + 1] = h1; H[rk * n + 2] = h2;
         H[rk * n + (3 + k)] = L1_LAMBDA_M;
-        v[rk] = L1_LAMBDA_M * (s.sd_cp_cyc - ref.sd_cp_cyc) - (dd_geom + L1_LAMBDA_M * x_[3 + k]);
-
-        for (size_t j = 0; j < m; ++j) {
-            R[k * p + j]        = vp_ref;
-            R[rk * p + (m + j)] = vl_ref;
+        double cp_v = L1_LAMBDA_M * (s.sd_cp_cyc - ref.sd_cp_cyc) - (dd_geom + L1_LAMBDA_M * x_[3 + k]);
+        if (std::fabs(cp_v) > 1.0) {
+            const size_t idx = 3 + k;
+            x_[idx] = (s.sd_cp_cyc - ref.sd_cp_cyc) - dd_geom / L1_LAMBDA_M;
+            for (size_t j = 0; j < n; ++j) { P_[idx * n + j] = 0.0; P_[j * n + idx] = 0.0; }
+            P_[idx * n + idx] = p_amb;
+            cp_v = 0.0;
         }
+        v[rk] = cp_v;
+
+        for (size_t j = 0; j < m; ++j) { R[k * p + j] = vp_ref; R[rk * p + (m + j)] = vl_ref; }
         R[k * p + k]   += sd_var(cfg_.code_sigma_m, s.el_deg);
         R[rk * p + rk] += sd_var(cfg_.carrier_sigma_m, s.el_deg);
         ++k;
@@ -245,39 +261,28 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
         for (size_t r = 0; r < p; ++r) K[col * p + r] = kt_col[r];
     }
 
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i)
         for (size_t j = 0; j < p; ++j) x_[i] += K[i * p + j] * v[j];
-    }
 
     // Joseph covariance update: P = (I - K*H)*P*(I - K*H)^T + K*R*K^T
     std::vector<double> IKH(n * n, 0.0), A(n * n, 0.0), KR(n * p, 0.0), Pn(n * n, 0.0);
     for (size_t i = 0; i < n; ++i) {
         IKH[i * n + i] = 1.0;
-        for (size_t j = 0; j < n; ++j) {
-            double acc = 0.0;
-            for (size_t t = 0; t < p; ++t) acc += K[i * p + t] * H[t * n + j];
-            IKH[i * n + j] -= acc;
-        }
+        for (size_t j = 0; j < n; ++j)
+            for (size_t t = 0; t < p; ++t) IKH[i * n + j] -= K[i * p + t] * H[t * n + j];
     }
     for (size_t i = 0; i < n; ++i) {
-        for (size_t j = 0; j < n; ++j) {
-            double acc = 0.0;
-            for (size_t t = 0; t < n; ++t) acc += IKH[i * n + t] * P_[t * n + j];
-            A[i * n + j] = acc;
-        }
-        for (size_t j = 0; j < p; ++j) {
-            double acc = 0.0;
-            for (size_t t = 0; t < p; ++t) acc += K[i * p + t] * R[t * p + j];
-            KR[i * p + j] = acc;
-        }
+        for (size_t j = 0; j < n; ++j)
+            for (size_t t = 0; t < n; ++t) A[i * n + j] += IKH[i * n + t] * P_[t * n + j];
+        for (size_t j = 0; j < p; ++j)
+            for (size_t t = 0; t < p; ++t) KR[i * p + j] += K[i * p + t] * R[t * p + j];
     }
     for (size_t i = 0; i < n; ++i) {
         for (size_t j = 0; j <= i; ++j) {
             double acc = 0.0;
             for (size_t t = 0; t < n; ++t) acc += A[i * n + t] * IKH[j * n + t];
             for (size_t t = 0; t < p; ++t) acc += KR[i * p + t] * K[j * p + t];
-            Pn[i * n + j] = acc;
-            Pn[j * n + i] = acc;
+            Pn[i * n + j] = acc; Pn[j * n + i] = acc;
         }
     }
     P_ = std::move(Pn);
