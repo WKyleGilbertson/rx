@@ -228,7 +228,9 @@ else
 RXSH_HOST_CC      := gcc
 RXSH_HOST_CXX     := $(HOST_TEST_CXX)
 RXSH_HOST_GC      := -Wl,--gc-sections
-RXSH_HOST_LIBS    := -lncurses -lrt -lm -lpthread
+RXSH_HOST_NCURSES_CFLAGS := $(shell pkg-config --cflags ncursesw 2>/dev/null)
+RXSH_HOST_NCURSES_LIBS   := $(or $(shell pkg-config --libs ncursesw 2>/dev/null),-lncursesw)
+RXSH_HOST_LIBS           := $(RXSH_HOST_NCURSES_LIBS) -lrt -lm -lpthread
 GUI_CXX            = $(HOST_TEST_CXX)
 GUI_SDL_CFLAGS     = $(shell sdl2-config --cflags 2>/dev/null || pkg-config --cflags sdl2 2>/dev/null)
 GUI_SDL_LIBS       = $(shell sdl2-config --libs 2>/dev/null || pkg-config --libs sdl2 2>/dev/null)
