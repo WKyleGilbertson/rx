@@ -1,6 +1,7 @@
 #include "EepromStorage.hpp"
 #include "EphemerisMath.hpp"
 #include "RtkSidecar.hpp"
+#include "version.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -28,14 +29,28 @@ void sig_handler(int) { g_running = false; }
 
 void print_usage(const char* prog) {
     std::printf("Usage:\n"
-                "  %s [--conf <ntrip.conf>] [--nav <host>] [--log <out.bin>] [--host <ip>] [--diag]\n"
+                "  %s [--conf <ntrip.conf>] [--nav <host>] [--log <out.bin>] [--host <ip>] [--diag] [--version]\n"
                 "  %s --replay <nav.bin> <base.rtcm3> [--log <out.bin>]\n", prog, prog);
 }
 
+void print_banner() {
+    const SWV v = get_version_info();
+    std::printf("=== l1ifrtkd v%u.%u.%u Built: %s GitTag:%08x GitCI:%s ===\n",
+                v.Major, v.Minor, v.Patch, v.BuildDate, v.GitTag, v.GitCI);
+}
+
+const l1if_sync_obs_t* find_closest_obs(const std::deque<l1if_sync_obs_t>& ring, double base_tow) {
+    const l1if_sync_obs_t* closest = &ring.back();
+    double min_dt = std::fabs(EphemerisMath::wrap_week_crossover(closest->rx_tow_sec - base_tow));
+    for (const auto& o : ring) {
+        const double dt = std::fabs(EphemerisMath::wrap_week_crossover(o.rx_tow_sec - base_tow));
+        if (dt < min_dt) { min_dt = dt; closest = &o; }
+    }
+    return closest;
+}
+
 const char* rtk_state_str(RtkStatus st) {
-    if (st == RtkStatus::FIXED) return "FIXED";
-    if (st == RtkStatus::FLOAT) return "FLOAT";
-    return "NONE";
+    return (st == RtkStatus::FIXED) ? "FIXED" : (st == RtkStatus::FLOAT ? "FLOAT" : "NONE");
 }
 
 } // namespace
@@ -45,35 +60,26 @@ int main(int argc, char* argv[]) {
     std::signal(SIGTERM, sig_handler);
     std::signal(SIGPIPE, SIG_IGN);
 
-    std::string conf_path = "ntrip.conf";
-    std::string nav_host;
-    std::string log_path;
-    std::string tx_host   = "255.255.255.255";
-    bool diag_mode   = false;
-    bool replay_mode = false;
+    std::string conf_path = "ntrip.conf", nav_host, log_path, tx_host = "255.255.255.255";
+    bool diag_mode = false, replay_mode = false;
     std::string replay_nav, replay_rtcm;
 
     for (int i = 1; i < argc; ++i) {
         std::string a(argv[i]);
         if (a == "-h" || a == "--help") { print_usage(argv[0]); return 0; }
+        else if (a == "-v" || a == "--version") { print_banner(); return 0; }
         else if (a == "--conf" && i + 1 < argc) conf_path = argv[++i];
         else if (a == "--nav"  && i + 1 < argc) nav_host  = argv[++i];
         else if (a == "--log"  && i + 1 < argc) log_path  = argv[++i];
         else if (a == "--host" && i + 1 < argc) tx_host   = argv[++i];
         else if (a == "--diag") diag_mode = true;
-        else if (a == "--replay" && i + 2 < argc) {
-            replay_mode = true;
-            replay_nav  = argv[++i];
-            replay_rtcm = argv[++i];
-        } else {
-            print_usage(argv[0]);
-            return 1;
-        }
+        else if (a == "--replay" && i + 2 < argc) { replay_mode = true; replay_nav = argv[++i]; replay_rtcm = argv[++i]; }
+        else { print_usage(argv[0]); return 1; }
     }
 
-    if (replay_mode) {
-        return run_rtk_replay(replay_nav, replay_rtcm, log_path);
-    }
+    print_banner();
+    std::fflush(stdout);
+    if (replay_mode) return run_rtk_replay(replay_nav, replay_rtcm, log_path);
 
     RtkNtripConfig ntrip_cfg;
     const bool has_conf = load_ntrip_conf(conf_path, ntrip_cfg);
@@ -242,12 +248,7 @@ int main(int argc, char* argv[]) {
                 write_rtk_bin_record(log_fp, pkt, log_seq);
             } else if (diag_mode &&
                        std::chrono::duration_cast<std::chrono::seconds>(now - last_diag).count() >= 5) {
-                const l1if_sync_obs_t* closest = &obs_ring.back();
-                double min_dt = std::fabs(EphemerisMath::wrap_week_crossover(closest->rx_tow_sec - base_ep.tow_sec));
-                for (const auto& o : obs_ring) {
-                    const double dt = std::fabs(EphemerisMath::wrap_week_crossover(o.rx_tow_sec - base_ep.tow_sec));
-                    if (dt < min_dt) { min_dt = dt; closest = &o; }
-                }
+                const l1if_sync_obs_t* closest = find_closest_obs(obs_ring, base_ep.tow_sec);
                 const auto ephs = eph_bank.snapshot();
                 const auto svs  = RtkSolver::compute_sat_states(closest->rx_tow_sec, ephs, base_arp, base_ep);
                 last_diag = now;
@@ -255,12 +256,7 @@ int main(int argc, char* argv[]) {
             }
         } else if (diag_mode && base_ep.valid && !obs_ring.empty() && !base_arp.valid &&
                    std::chrono::duration_cast<std::chrono::seconds>(now - last_diag).count() >= 5) {
-            const l1if_sync_obs_t* closest = &obs_ring.back();
-            double min_dt = std::fabs(EphemerisMath::wrap_week_crossover(closest->rx_tow_sec - base_ep.tow_sec));
-            for (const auto& o : obs_ring) {
-                const double dt = std::fabs(EphemerisMath::wrap_week_crossover(o.rx_tow_sec - base_ep.tow_sec));
-                if (dt < min_dt) { min_dt = dt; closest = &o; }
-            }
+            const l1if_sync_obs_t* closest = find_closest_obs(obs_ring, base_ep.tow_sec);
             last_diag = now;
             print_rtk_epoch_diag(*closest, base_ep, {}, solver, last_sol, eph_bank.valid_count(), false, false);
         }

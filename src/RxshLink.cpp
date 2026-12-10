@@ -77,6 +77,7 @@ void RxshLink::shutdown() {
     if (mi_fd_ >= 0) { close(mi_fd_); mi_fd_ = -1; }
     if (tx_fd_ >= 0) { close(tx_fd_); tx_fd_ = -1; }
     has_rtk_pvt_ = false;
+    last_rtkd_git_ci_.clear();
 }
 
 bool RxshLink::has_fresh_rtk_pvt() const {
@@ -97,6 +98,10 @@ void RxshLink::ingest_rtk_frame(const RFE_Header_t& hdr, const uint8_t* payload)
         std::memcpy(&last_rtk_pvt_, payload, sizeof(last_rtk_pvt_));
         has_rtk_pvt_      = true;
         last_rtk_rx_time_ = std::chrono::steady_clock::now();
+        const size_t n = strnlen(hdr.dev_tag, sizeof(hdr.dev_tag));
+        if (n > 5U && std::strncmp(hdr.dev_tag, "rtkd:", 5) == 0) {
+            last_rtkd_git_ci_.assign(hdr.dev_tag + 5, n - 5U);
+        }
     }
 }
 

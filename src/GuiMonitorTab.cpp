@@ -199,8 +199,9 @@ void render_col2_status(const RxshGuiState& st, const GuiPalette& pal) {
         fmt_git(st.status.drv_git_ci, sizeof(st.status.drv_git_ci), drv_ci, sizeof(drv_ci));
         fmt_git(st.status.gw_git_ci, sizeof(st.status.gw_git_ci), gw_ci, sizeof(gw_ci));
     }
+    const char* rtkd_ci = (st.has_rtk_pvt && st.rtk_fresh && !st.rtkd_git_ci.empty()) ? st.rtkd_git_ci.c_str() : "---";
     if (begin_kv_table("tbl_fw")) {
-        kv_row("NAVD GitCI", navd_ci); kv_row("DRV GitCI", drv_ci); kv_row("GW GitCI", gw_ci);
+        kv_row("NAVD GitCI", navd_ci); kv_row("DRV GitCI", drv_ci); kv_row("GW GitCI", gw_ci); kv_row("RTKD GitCI", rtkd_ci);
         ImGui::EndTable();
     }
     ImGui::EndChild();

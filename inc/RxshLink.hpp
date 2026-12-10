@@ -44,6 +44,7 @@ public:
     bool has_fresh_rtk_pvt() const;
     bool get_fresh_rtk_pvt(l1if_rtk_pvt_t& out) const;
     const l1if_rtk_pvt_t& last_rtk_pvt() const { return last_rtk_pvt_; }
+    const std::string& last_rtkd_git_ci() const { return last_rtkd_git_ci_; }
 
 private:
     static int open_udp_rx_socket(uint16_t port);
@@ -81,6 +82,7 @@ private:
 
     l1if_rtk_pvt_t last_rtk_pvt_{};
     bool has_rtk_pvt_ = false;
+    std::string last_rtkd_git_ci_;
     std::chrono::steady_clock::time_point last_rtk_rx_time_{};
 
     LogCallback log_cb_;

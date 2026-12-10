@@ -90,7 +90,7 @@ void RxshGuiState::apply_frame(const RFE_Header_t& hdr, const uint8_t* payload, 
     ++rx_pkt_count;
 
     const size_t tag_len = strnlen(hdr.dev_tag, sizeof(hdr.dev_tag));
-    if (tag_len > 0U) dev_tag.assign(hdr.dev_tag, tag_len);
+    if (tag_len > 0U && hdr.pkt_type != PKT_TYPE_RTK_PVT) dev_tag.assign(hdr.dev_tag, tag_len);
 
     if (hdr.pkt_type == PKT_TYPE_NAV_PVT_BIN && hdr.payload_len == sizeof(l1if_nav_pvt_bin_t)) {
         std::memcpy(&pvt, payload, sizeof(pvt));
@@ -128,6 +128,9 @@ void RxshGuiState::apply_frame(const RFE_Header_t& hdr, const uint8_t* payload, 
         has_rtk_pvt = true;
         rtk_fresh = true;
         last_rtk_rx = now;
+        if (tag_len > 5U && std::strncmp(hdr.dev_tag, "rtkd:", 5) == 0) {
+            rtkd_git_ci.assign(hdr.dev_tag + 5, tag_len - 5U);
+        }
     } else if (hdr.pkt_type == PKT_TYPE_DEBUG_MSG && hdr.payload_len == sizeof(l1if_debug_msg_t)) {
         l1if_debug_msg_t dbg{};
         std::memcpy(&dbg, payload, sizeof(dbg));

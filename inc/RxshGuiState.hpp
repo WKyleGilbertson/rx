@@ -47,6 +47,7 @@ struct RxshGuiState {
     l1if_rtk_pvt_t rtk_pvt{};
     bool has_rtk_pvt = false;
     bool rtk_fresh = false;
+    std::string rtkd_git_ci;
     std::chrono::steady_clock::time_point last_rtk_rx{};
 
     // Derived metrics

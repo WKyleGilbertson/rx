@@ -139,7 +139,7 @@ $(BIN_DIR)/rxsh: $(NAV_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 $(BIN_DIR)/seed_nvram: $(SEED_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
-$(BIN_DIR)/l1ifrtkd: $(RTKD_OBJ) | $(BIN_DIR)
+$(BIN_DIR)/l1ifrtkd: $(RTKD_OBJ) $(VERSION_OBJ) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
 $(BUILD_DIR)/%.o: src/%.cpp | $(BUILD_DIR)
@@ -281,17 +281,25 @@ rxsh-host: | $(HOST_BIN_DIR)
 		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
 	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
 
+HOST_RTKD_DIR     := build/host_rtkd_$(HOST_TAG)
+HOST_RTKD_VER_OBJ := $(HOST_RTKD_DIR)/version_stamp.o
 RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkDiag.cpp src/RtkNavLink.cpp src/RtkReplay.cpp \
                   src/RtcmDecoder.cpp src/RtkLambda.cpp src/RtkSolver.cpp \
                   src/RtkSolverEkf.cpp src/EphemerisMath.cpp \
                   src/NavDecoder.cpp src/NavAlmanac.cpp
 
+$(HOST_RTKD_DIR):
+	mkdir -p $@
+
+$(HOST_RTKD_VER_OBJ): $(VERSION_SRC) | $(HOST_RTKD_DIR)
+	$(RXSH_HOST_CC) -std=c11 -Wall -O2 -c $< -o $@
+
 l1ifrtkd-host: $(HOST_BIN_DIR)/l1ifrtkd-host
 	@echo "[+] Built $(HOST_BIN_DIR)/l1ifrtkd-host"
 
-$(HOST_BIN_DIR)/l1ifrtkd-host: $(RTKD_HOST_SRCS) inc/RtkSidecar.hpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/l1if_proto.h | $(HOST_BIN_DIR)
+$(HOST_BIN_DIR)/l1ifrtkd-host: $(RTKD_HOST_SRCS) $(HOST_RTKD_VER_OBJ) inc/RtkSidecar.hpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/l1if_proto.h inc/version.h | $(HOST_BIN_DIR)
 	$(RXSH_HOST_CXX) -std=c++17 -Wall -Wextra -Werror -O2 $(INC_FLAGS) -pthread \
-		$(RTKD_HOST_SRCS) -lm -lpthread -o $@
+		-DAPP_NAME=\"l1ifrtkd\" $(RTKD_HOST_SRCS) $(HOST_RTKD_VER_OBJ) -lm -lpthread -o $@
 
 test-build: $(HOST_TEST_BINS)
 
