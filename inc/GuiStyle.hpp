@@ -36,6 +36,8 @@ void gui_apply_theme(GuiTheme theme);
 GuiPalette gui_get_palette(GuiTheme theme);
 ImVec4 gui_u32_to_vec4(uint32_t abgr);
 void gui_draw_led(float radius, uint32_t fill_col, GuiTheme theme);
+void gui_selectable_value(const char* id, const char* text,
+                          const char* extra_label = nullptr, const char* extra_copy = nullptr);
 
 void gui_init_font_and_scale(GuiScaleState& scale);
 void gui_apply_scale(const GuiScaleState& scale);

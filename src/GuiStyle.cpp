@@ -1,6 +1,8 @@
 #include "GuiStyle.hpp"
 
+#include <cfloat>
 #include <cstdio>
+#include <string>
 
 #include "imgui.h"
 
@@ -175,6 +177,47 @@ void gui_draw_led(float radius, uint32_t fill_col, GuiTheme theme) {
                                                     : IM_COL32(64, 68, 74, 165);
     dl->AddCircle(center, radius, ring, 16, 1.2f);
     ImGui::Dummy(ImVec2(radius * 2.0f + 4.0f, line_h));
+}
+
+void gui_selectable_value(const char* id, const char* text,
+                          const char* extra_label, const char* extra_copy) {
+    static ImGuiID s_active_id = 0;
+    static std::string s_frozen;
+
+    const char* safe_text = text ? text : "";
+    const ImGuiID wid = ImGui::GetID(id);
+    const char* disp = (wid == s_active_id) ? s_frozen.c_str() : safe_text;
+
+    char buf[256];
+    std::snprintf(buf, sizeof(buf), "%s", disp);
+
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputText(id, buf, sizeof(buf), ImGuiInputTextFlags_ReadOnly);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(3);
+
+    if (ImGui::IsItemActive()) {
+        if (s_active_id != wid) {
+            s_active_id = wid;
+            s_frozen = safe_text;
+        }
+    } else if (s_active_id == wid) {
+        s_active_id = 0;
+    }
+
+    if (ImGui::BeginPopupContextItem()) {
+        const char* copy_src = (s_active_id == wid) ? s_frozen.c_str() : safe_text;
+        if (ImGui::MenuItem("Copy")) ImGui::SetClipboardText(copy_src);
+        if (extra_label && extra_copy && ImGui::MenuItem(extra_label)) {
+            ImGui::SetClipboardText(extra_copy);
+        }
+        ImGui::EndPopup();
+    }
 }
 
 void gui_init_font_and_scale(GuiScaleState& scale) {
