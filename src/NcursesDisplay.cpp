@@ -114,7 +114,7 @@ void NcursesDisplay::render(uint64_t epoch_ms,
         attroff(COLOR_PAIR(fix_color) | A_BOLD);
     } else if (is_seed_pos) {
         attron(COLOR_PAIR(PAIR_INVALID_RED) | A_BOLD);
-        printw("PVT: SEED POS (%d/4 SVs Ready | Seed Lat:%8.4f Lon:%9.4f)",
+        printw("PVT: SEED POS (%d/4 SVs Ready | Seed Lat:%8.6f Lon:%9.6f)",
                pvt.num_sats, pvt.lat_deg, pvt.lon_deg);
         attroff(COLOR_PAIR(PAIR_INVALID_RED) | A_BOLD);
     } else {
