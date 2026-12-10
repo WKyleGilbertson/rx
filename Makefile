@@ -77,6 +77,7 @@ NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
                $(BUILD_DIR)/NavEngine.o \
                $(BUILD_DIR)/NavEngineC2.o \
                $(BUILD_DIR)/NavPvtLoop.o \
+               $(BUILD_DIR)/NavLpvHysteresis.o \
                $(BUILD_DIR)/NetworkInterface.o \
                $(BUILD_DIR)/NtripClient.o \
                $(BUILD_DIR)/BinaryLogger.o
@@ -200,6 +201,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_corrections \
                   $(HOST_TEST_DIR)/test_waas_beta2 \
                   $(HOST_TEST_DIR)/test_waas_beta3 \
+                  $(HOST_TEST_DIR)/test_lpv_hysteresis \
                   $(HOST_TEST_DIR)/test_waas_sbas_geo \
                   $(HOST_TEST_DIR)/test_l1if_proto \
                   $(HOST_TEST_DIR)/test_ephemeris_math \
@@ -424,6 +426,10 @@ $(HOST_TEST_DIR)/test_waas_beta2: tests/test_waas_beta2.cpp src/WaasCorrections.
 $(HOST_TEST_DIR)/test_waas_beta3: tests/test_waas_beta3.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_beta3.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp src/PvtSolver.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/VelocitySolver.cpp src/EphemerisMath.cpp src/NavEkf.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_lpv_hysteresis: tests/test_lpv_hysteresis.cpp src/NavLpvHysteresis.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/NavPvtLoop.hpp inc/WaasIntegrity.hpp inc/NavTypes.hpp inc/PvtSolver.hpp
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_lpv_hysteresis.cpp src/NavLpvHysteresis.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_waas_sbas_geo: tests/test_waas_sbas_geo.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp
 	mkdir -p $(HOST_TEST_DIR)

@@ -15,6 +15,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
                                 int active_channels)
 {
     if (pvt_obs.size() < 4) {
+        lpv_hyst_.reset_hold();
         last_pvt_.num_sats = (int)pvt_obs.size();
         static auto last_low_log = std::chrono::steady_clock::now() - std::chrono::seconds(10);
         auto now_low = std::chrono::steady_clock::now();
@@ -31,6 +32,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
 
     PvtSolution candidate = PvtSolver::solve(pvt_obs, last_pvt_);
     if (!candidate.valid) {
+        lpv_hyst_.reset_hold();
         int gps_cnt = 0;
         for (const auto& o : pvt_obs) if (!o.is_sbas) gps_cnt++;
         bool pure_pdop_reject = (candidate.pdop >= 10.0 && candidate.pdop < 99.0);
@@ -57,6 +59,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
             last_pvt_.used_prns.clear();
             last_pvt_.num_sats = (int)pvt_obs.size();
             PvtSolver::reset_ekf();
+            lpv_hyst_.reset();
             consecutive_pvt_rejections_ = 0;
             if (ui_log_cb_) ui_log_cb_("[-] WARNING: PVT Integrity lost. Resetting EKF & re-syncing channels.");
             if (debug_log_cb_) debug_log_cb_("[-] WARNING: PVT Integrity lost. Resetting EKF state.");
@@ -65,6 +68,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
     }
 
     consecutive_pvt_rejections_ = 0;
+    lpv_hyst_.apply(candidate, ObsPreprocessor::get_waas_mode());
     bool first_fix = !(last_pvt_.valid && last_pvt_.rx_tow_sec > 0.0);
 
     if (std::fabs(candidate.latch_offset_ms) >= 1.5) {

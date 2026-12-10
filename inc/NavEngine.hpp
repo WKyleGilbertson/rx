@@ -7,6 +7,7 @@
 #include "l1if_hal.h"
 #include "tracking_ipc.h"
 #include "NavTypes.hpp"
+#include "NavPvtLoop.hpp"
 #include "PvtSolver.hpp"
 #include "SearchManager.hpp"
 #include "ChannelManager.hpp"
@@ -78,6 +79,7 @@ private:
     uint64_t target_epoch_mod200_ = 0;
     uint64_t pvt_fix_counter_ = 0;
     int consecutive_pvt_rejections_ = 0;
+    LpvHysteresisFilter lpv_hyst_{};
     hal_pps_discipliner_t pps_disc_{};
 
     bool bin_log_enabled_ = true;

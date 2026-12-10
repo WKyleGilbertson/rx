@@ -98,6 +98,7 @@ std::string NavEngine::handle_c2_command(const std::string& cmd) {
                            (m == WaasMode::BETA1) ? "BETA1 (6 GPS / 2 WAAS)" :
                            (m == WaasMode::BETA2) ? "BETA2 (6 GPS / 2 WAAS, LNAV/VNAV)" :
                                                     "BETA3 (6 GPS / 2 WAAS, LPV-200)";
+        if (m != search_mgr_.get_waas_mode()) lpv_hyst_.reset_hold();
         search_mgr_.set_waas_mode(m);
         ObsPreprocessor::set_waas_mode(m);
         if (ui_log_cb_) ui_log_cb_(std::string("[C2] WAAS mode -> ") + desc);
