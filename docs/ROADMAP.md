@@ -37,14 +37,29 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ---
 
+## Phase 4 (Milestones 4.1–4.3): Isolated RTK Sidecar (`l1ifrtkd`), Versioning & GUI Usability [COMPLETE]
+- **Milestone 4.1 — RTCMv3 Decoder (`RtcmDecoder`, `test_rtcm_decoder`):** Pure-C++17 CRC-24Q framing and decoding for RTCMv3 **MT 1005/1006** base station ARP ECEF/antenna height and **MT 1074/1077** GPS L1 C/A MSM4/MSM7 pseudorange, carrier-phase, Doppler, lock-time, and half-cycle flags, verified against live `BLDR` caster captures.
+- **Milestone 4.2 — L1 Double-Difference EKF & Integer Ambiguity Resolution (`RtkLambda`, `RtkSolver`, `RtkSolverEkf`, `test_rtk_solver`):**
+  - MLAMBDA $LDL^T$ decorrelation, Z-transform, integer search, and `d2/d1` ratio test (`RtkLambda`).
+  - L1 double-difference EKF with cluster-anchored 1 ms integer slip healing (even-$N$ split safe), `base_pr` satellite transmit-time and Sagnac velocity alignment, `> 150 km` rover clock-wrap ambiguity reset, and `1.0 m` DD carrier-phase innovation gating.
+  - Standalone `l1ifrtkd` (RISC-V) and `l1ifrtkd-host` (host) binaries strictly isolated from `l1iftrkd`, `l1ifnavd`, 1PPS steering, and DO-229E integrity (`RtkSidecar`, `RtkNavLink`, `RtkDiag`, `RtkReplay`), supporting live UDP `16370` / TCP `16367` `STREAM ON` ingest (`--nav`), NTRIP RTCMv3 (`--conf`), `--diag` per-SV drop diagnostics, and offline `.bin` + `.rtcm3` `--replay`.
+  - Expanded DO-178B verification harness to **15/15 host & RISC-V unit tests** (`make test`, `make test-riscv`, adding `test_rtcm_decoder` and `test_rtk_solver`).
+- **Milestone 4.3 — `0x19 RTK_PVT` Telemetry, Sidecar Versioning & `rxsh-gui` Usability:**
+  - Added 60 B `0x19 RTK_PVT` (`l1if_rtk_pvt_t`) wire/disk packet broadcast on UDP `16368` (+ `127.0.0.1` loopback copy) and consumed by `RxshLink`, `rxsh` Page 2, and the `rxsh-gui` `RTK SIDECAR` panel.
+  - Added `version_stamp.o` GitCI / GitTag versioning (`-v`/`--version`, startup banner, and `hdr.dev_tag = rtkd:<8-char-hash>`) to `l1ifrtkd` and `l1ifrtkd-host`, surfacing `RTKD GitCI` in `rxsh-gui` `FIRMWARE INFO`.
+  - Made `rxsh-gui` Monitor tab telemetry values and `SYS LOG (0x18)` drawer drag-selectable and copyable (`Ctrl+C`/`Cmd+C`, right-click `Copy`, and `Copy Lat, Lon, Alt` on Position and RTK Sidecar panels).
+
+---
+
 ## Active Next Priorities
 
-### Priority 1: Phase 4 Isolated RTK Sidecar (`l1ifrtkd`)
-- Keep the primary DO-229E `PvtSolver`/`NavEkf` and 1PPS steering strictly isolated from external differential corrections; run an isolated sidecar (`l1ifrtkd` or off-board client) consuming `SYNC_OBS` (`0x14`) + `RAW_NAV_FRAME` (`0x16`) alongside RTCMv3 corrections from `ntrip.conf`.
+### Priority 1: Phase 4 Packaging & Offline Analysis Completion
+- Add `systemd/l1ifrtkd.service` and `install-l1ifrtkd` target for persistent on-board sidecar deployment alongside `l1ifnavd.service`.
+- Add `0x19 RTK_PVT` overlay support to `plot_pvt_error.py` (comparing WAAS `0x12` vs. RTK `0x19` ENU residuals).
 - Add `l1ifnavd --replay soak.bin` to `make test` as a golden deterministic regression gate.
 
-### Priority 2: Closed-Loop GEM0 TSU PTP Servo (`spc.c`)
-- Latch FPGA `GEM_TN` on the 1PPS edge in `spc.c` to close the PTP hardware clock servo loop and eliminate the ~50–60 us 1 Hz sawtooth.
+### Priority 2: Closed-Loop GEM0 TSU 1588 PTP Servo (`spc.c`)
+- Latch FPGA `GEM_TN` on the 1PPS edge in `spc.c` to close the 1588 PTP hardware clock servo loop and eliminate the ~50–60 us 1 Hz sawtooth.
 
 ### Priority 3: RS-422 Hardware Interface (COBS / CRC-32Q)
 - Wrap `[RFE_Header_t | Payload | CRC-32Q]` in COBS (`0x00` delimiter) over BeagleV MMUART + RS-422 level shifters.

@@ -9,8 +9,8 @@ This document defines the binary wire and disk logging protocol for the L1IFCape
 
 | Port | Transport | Direction | Role | Packet Types |
 | :--- | :--- | :--- | :--- | :--- |
-| `16367` | TCP & UDP | Bidirectional (TCP) / Inbound (UDP) | **Command Port** | TCP: newline-delimited ASCII C2 (`OK`/`ERR` replies) + optional `STREAM ON\|OFF` CRC-32Q push; UDP: `0x20` `CMD_CH_CTRL`, `0x21` `CMD_NCO_UPD`, `0x22` `CMD_ASCII`, `0x23` `REQ_QUERY`, and raw unframed ASCII |
-| `16368` | UDP Broadcast | Outbound | **Nav Port** | `0x11` `PVT_JSON` (legacy unframed JSON), `0x12` `NAV_PVT_BIN` (5 Hz), `0x13` `SENSOR_STATUS` (1 Hz), `0x19` `RTK_PVT` (1 Hz isolated RTK sidecar) |
+| `16367` | TCP & UDP | Bidirectional (TCP) / Inbound (UDP) | **Command Port** | TCP: newline-delimited ASCII C2 (`OK`/`ERR` replies) + optional `STREAM ON\|OFF` CRC-32Q push (consumed by `rxsh`, `rxsh-gui`, and `l1ifrtkd --nav`); UDP: `0x20` `CMD_CH_CTRL`, `0x21` `CMD_NCO_UPD`, `0x22` `CMD_ASCII`, `0x23` `REQ_QUERY`, and raw unframed ASCII |
+| `16368` | UDP Broadcast (+ Loopback) | Outbound | **Nav Port** | `0x11` `PVT_JSON` (legacy unframed JSON), `0x12` `NAV_PVT_BIN` (5 Hz), `0x13` `SENSOR_STATUS` (1 Hz), `0x19` `RTK_PVT` (1 Hz isolated RTK sidecar, broadcast + `127.0.0.1` loopback copy) |
 | `16369` | UDP Broadcast | Outbound | **Accumulators Port** | `0x10` `TRK_SNAP` (1 kHz correlator accumulators, **off by default**, opt-in via `RAW ON`; excluded from TCP `STREAM ON`) |
 | `16370` | UDP Broadcast | Outbound | **Obs/Maint Port** | `0x14` `SYNC_OBS`, `0x15` `UI_CHANNELS`, `0x16` `RAW_NAV_FRAME`, `0x17` `SKY_MAP`, `0x18` `DEBUG_MSG` |
 
@@ -25,7 +25,7 @@ This document defines the binary wire and disk logging protocol for the L1IFCape
 | `5` | `uint32_t` | `unix_time` | UNIX UTC seconds at emission |
 | `9` | `uint32_t` | `sample_tick` | Hardware millisecond/sample tick counter (`(epoch_ms % 1000) * 16368`) |
 | `13` | `uint32_t` | `seq_num` | Monotonic per-stream sequence counter |
-| `17` | `char[16]` | `dev_tag` | Null-terminated device tag (24CS256 EEPROM serial, fallback `L1IF-BEAGLEV-01`) |
+| `17` | `char[16]` | `dev_tag` | Null-terminated device tag (24CS256 EEPROM serial, fallback `L1IF-BEAGLEV-01`; `rtkd:<8-char-hash>` on `0x19 RTK_PVT`) |
 | `33` | `uint16_t` | `payload_len` | Payload length in bytes (excludes header and CRC) |
 
 ## 3. Nav Port (UDP `16368`)
@@ -70,19 +70,26 @@ Built-In Test (BIT), latched boot provenance (`start_mode`), fault flags, WAAS m
 | `52` | `char[16]` | `gw_git_ci` | FPGA gateware GitCI string |
 
 ### `0x19 RTK_PVT` (`l1if_rtk_pvt_t`, 60 Bytes, 1 Hz Isolated Sidecar)
-Published by the isolated Phase 4 RTK sidecar (`l1ifrtkd`) on UDP `16368` without modifying the primary DO-229E navigation or 1PPS steering path.
+Published by the isolated Phase 4 RTK sidecar (`l1ifrtkd` / `l1ifrtkd-host`) on UDP `16368` without modifying the primary DO-229E navigation or 1PPS steering path.
+- **Header Tag (`hdr.dev_tag`):** Formatted as `rtkd:<8-char-hash>` (null-terminated inside the 16-byte `dev_tag` field, e.g., `rtkd:08435e73`) for both UDP datagrams and `.bin` records written via `--log`. Clients (`RxshLink` / `rxsh-gui`) extract the hash after `rtkd:` to display `RTKD GitCI`.
+- **Transport Delivery:** Broadcast to `--host` (default `255.255.255.255:16368`) plus an automatic `127.0.0.1:16368` loopback copy when `--host` is `255.255.255.255` so local host `rxsh-host`/`rxsh-gui` instances receive `0x19` alongside LAN listeners.
+- **Rover Input Path:** `l1ifrtkd` ingests `0x14 SYNC_OBS` and `0x16 RAW_NAV_FRAME` either passively from UDP `16370` (on-board/same-LAN) or over TCP `16367` by sending `STREAM ON\n` when invoked with `--nav <host>` (verifying CRC-32Q on each incoming TCP frame).
 
 | Offset | Type | Field | Units / Encoding |
 | :--- | :--- | :--- | :--- |
-| `0` | `uint8_t` | `rtk_state` | `0`=NONE, `1`=FLOAT, `2`=FIXED |
+| `0` | `uint8_t` | `rtk_state` | `0`=`L1IF_RTK_STATE_NONE`, `1`=`L1IF_RTK_STATE_FLOAT`, `2`=`L1IF_RTK_STATE_FIXED` |
 | `1` | `uint8_t` | `num_common_sv` | Common GPS L1 C/A SVs in double-difference solution |
 | `2` | `uint8_t` | `ref_prn` | Double-difference reference GPS PRN (`1..32`) |
 | `3` | `uint8_t` | `reserved` | Alignment padding |
 | `4` | `uint16_t` | `base_stid` | RTCMv3 reference station ID (DF003) |
-| `6` | `uint16_t` | `base_age_ms` | Absolute rover-to-base epoch time delta `|rover_tow - base_tow|` (ms) |
+| `6` | `uint16_t` | `base_age_ms` | Absolute rover-to-base epoch time delta `\|rover_tow - base_tow\|` (ms) |
 | `8` | `double` | `tow_sec` | GPS Time-of-Week (s) |
-| `16` | `double[3]` | `lat_deg`, `lon_deg`, `alt_m` | WGS-84 latitude (deg), longitude (deg), ellipsoidal height (m) |
-| `40` | `float[3]` | `enu_e_m`, `enu_n_m`, `enu_u_m` | Baseline East/North/Up relative to base ARP (m) |
+| `16` | `double` | `lat_deg` | WGS-84 latitude (deg) |
+| `24` | `double` | `lon_deg` | WGS-84 longitude (deg) |
+| `32` | `double` | `alt_m` | WGS-84 ellipsoidal height (m) |
+| `40` | `float` | `enu_e_m` | Baseline East relative to base ARP (m) |
+| `44` | `float` | `enu_n_m` | Baseline North relative to base ARP (m) |
+| `48` | `float` | `enu_u_m` | Baseline Up relative to base ARP (m) |
 | `52` | `float` | `ratio` | LAMBDA integer ambiguity ratio test (`d2 / d1`) |
 | `56` | `float` | `sigma_3d_m` | 3D position sigma (fixed sigma when `FIXED`, float sigma otherwise) (m) |
 
@@ -146,7 +153,7 @@ Binary-framed event and diagnostic text correlated by `RFE_Header_t`.
 ## 6. Command Port (TCP & UDP `16367`)
 
 ### Transport Behavior
-- **TCP `16367` (Primary C2 & Optional Telemetry Push):** Non-blocking listener accepting up to 4 concurrent clients (oldest evicted on 5th connection). Clients send newline-delimited (`\n`) ASCII commands (`\r`, trailing spaces/tabs stripped). Replies are newline-terminated `OK ...` or `ERR ...` lines; when `STREAM ON` is active on a client, `l1ifnavd` pushes `[RFE_Header_t | Payload | CRC-32Q]` frames (all telemetry except `0x10 TRK_SNAP`) over that TCP socket and encapsulates C2 replies inside `0x18 DEBUG_MSG` (`level=3`) frames.
+- **TCP `16367` (Primary C2 & Optional Telemetry Push):** Non-blocking listener accepting up to 4 concurrent clients (oldest evicted on 5th connection). Clients send newline-delimited (`\n`) ASCII commands (`\r`, trailing spaces/tabs stripped). Replies are newline-terminated `OK ...` or `ERR ...` lines; when `STREAM ON` is active on a client (used by `rxsh`, `rxsh-gui`, and `l1ifrtkd --nav`), `l1ifnavd` pushes `[RFE_Header_t | Payload | CRC-32Q]` frames (all telemetry except `0x10 TRK_SNAP`) over that TCP socket and encapsulates C2 replies inside `0x18 DEBUG_MSG` (`level=3`) frames.
 - **UDP `16367` (Binary Control & Fire-and-Forget ASCII):** Accepts `[RFE_Header_t | Payload]` datagrams for packet types `0x20`–`0x23`, plus raw unframed ASCII command datagrams (no reply socket).
 
 ### Binary Inbound Packet Types (UDP `16367`)

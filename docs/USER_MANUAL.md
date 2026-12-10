@@ -2,14 +2,15 @@
 
 ## 1. System Architecture & Binaries
 
-The receiver splits deterministic 1 kHz baseband loop closure from asynchronous 5 Hz navigation and thin remote visualization across five binaries:
+The receiver splits deterministic 1 kHz baseband loop closure from asynchronous 5 Hz navigation, isolated L1 RTK processing, and thin remote visualization across six binaries:
 
-| Binary | Install Path | Role |
+| Binary | Install / Output Path | Role |
 | :--- | :--- | :--- |
 | **`l1iftrkd`** | `/usr/local/sbin/l1iftrkd` | Pure-C 1 kHz hard-RT tracking daemon (`SCHED_FIFO` prio 90). Services `/dev/spc` 1 ms interrupts, closes 8 FLL/PLL/DLL channels, and publishes epochs to `/dev/shm/l1if_telemetry`. |
 | **`l1ifnavd`** | `/usr/local/sbin/l1ifnavd` | Headless C++17 5 Hz navigation and integrity daemon. Runs UIO FFT acquisition, GPS/WAAS subframe decoding, EKF/WLS PVT, DO-229E Beta-0..3 protection levels, 1PPS/RTC steering, TCP/UDP C2, and `.bin` logging. |
+| **`l1ifrtkd` / `l1ifrtkd-host`** | `bin/l1ifrtkd` (`bin/<HOST_TAG>/l1ifrtkd-host`) | Isolated Phase 4 L1 double-difference RTK sidecar. Consumes `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` (UDP `16370` or TCP `16367` `STREAM ON`) and NTRIP RTCMv3 (`ntrip.conf`), publishing 1 Hz `0x19 RTK_PVT` on UDP `16368` without touching DO-229E PVT or 1PPS steering. |
 | **`rxsh` / `rxsh-host`** | `/usr/local/bin/rxsh` (`bin/<HOST_TAG>/rxsh-host`) | Stateless 3-page `ncurses` terminal dashboard and C2 controller. Connects over UDP + TCP `16367` with zero `/dev/spc` or shared-memory dependencies. |
-| **`rxsh-gui`** | `bin/<HOST_TAG>/rxsh-gui` | Cross-platform Dear ImGui + SDL2 desktop telemetry monitor, skyplot, log drawer, and C2 controller. |
+| **`rxsh-gui`** | `bin/<HOST_TAG>/rxsh-gui` | Cross-platform Dear ImGui + SDL2 desktop telemetry monitor, RTK sidecar view, skyplot, log drawer, and C2 controller. |
 | **`seed_nvram`** | `/usr/local/bin/seed_nvram` | Seeds MAX31343 RTC NVRAM and 24CS256 EEPROM with initial time, position, and almanac state. |
 
 ---
@@ -46,17 +47,41 @@ The receiver splits deterministic 1 kHz baseband loop closure from asynchronous 
 
 | Flag | Effect |
 | :--- | :--- |
-| *(none)* | Enables both continuous `.bin` session logging and `nav_debug.log` in `$L1IF_LOG_DIR`. |
+| *(none)* | Local `.bin` logging is **off by default**; `nav_debug.log` is enabled in `$L1IF_LOG_DIR`. |
+| `--bin-log` | Enables local `.bin` session logging at startup (can also be toggled via `BINLOG ON\|OFF`). |
+| `--no-bin-log` | Forces startup `.bin` logging off even if `L1IF_BIN_LOG=1` is set. |
 | `--no-debug-log` | Suppresses `nav_debug.log` and redirects `stdout`/`stderr` to `/dev/null` (default in `systemd/l1ifnavd.service`). |
 | `--debug-log` | Forces `nav_debug.log` creation even if `L1IF_DEBUG_LOG=0` is set. |
-| `--no-bin-log` | Disables automatic `.bin` file creation at startup (can still be enabled later via `BINLOG ON`). |
+
+### `l1ifrtkd` / `l1ifrtkd-host` Command-Line Options
+
+| Flag | Effect |
+| :--- | :--- |
+| `--conf <ntrip.conf>` | Path to NTRIP RTCMv3 caster configuration file (default: `ntrip.conf`). |
+| `--nav <host>` | Connect to `l1ifnavd` over TCP `16367` (`STREAM ON`) to ingest `0x14`/`0x16` across routed networks (omit to listen passively on local UDP `16370`). |
+| `--host <ip>` | Destination IPv4 address for outgoing UDP `16368` `0x19 RTK_PVT` frames (default: `255.255.255.255`, which also sends a `127.0.0.1` loopback copy). |
+| `--log <out.bin>` | Write CRC-32Q-framed `0x19 RTK_PVT` records (`hdr.dev_tag = rtkd:<8-char-hash>`) to `<out.bin>`. |
+| `--replay <nav.bin> <base.rtcm3>` | Run deterministic offline replay from a captured `.bin` telemetry log and RTCMv3 base file (optional `--log <out.bin>`). |
+| `--diag` | Print per-SV drop diagnostics (`no_eph`, `no_base`, `low_el`, `half_cycle`, `outlier`) and epoch alignment (`dt_ms`) every 5 s. |
+| `-v`, `--version` | Print `=== l1ifrtkd v<M>.<m>.<p> Built: <date> GitTag:<8hex> GitCI:<hash> ===` and exit. |
+
+```bash
+# Live host RTK sidecar pulling rover stream from BeagleV via TCP 16367
+./bin/Linux_x86_64/l1ifrtkd-host --nav beaglev.local --conf ntrip.conf [--diag] [--log rtk.bin]
+
+# Offline deterministic replay
+./bin/Linux_x86_64/l1ifrtkd-host --replay logs/nav_sample.bin logs/base.rtcm3 --log rtk_out.bin
+
+# Print build version and GitCI
+./bin/Linux_x86_64/l1ifrtkd-host --version
+```
 
 ### Environment Variables
 
 | Variable | Default | Applies To | Description |
 | :--- | :--- | :--- | :--- |
 | **`L1IF_LOG_DIR`** | `/tmp/l1if` | `l1iftrkd`, `l1ifnavd` | Directory for `.bin`, `.log`, and on-demand `debug_prn*.csv` dumps. |
-| **`L1IF_BIN_LOG`** | `1` | `l1ifnavd` | Set to `0` to disable startup `.bin` logging. |
+| **`L1IF_BIN_LOG`** | `0` | `l1ifnavd` | Set to `1` to enable startup `.bin` logging. |
 | **`L1IF_DEBUG_LOG`** | `1` | `l1ifnavd` | Set to `0` to disable startup `nav_debug.log` output. |
 | **`L1IF_HOST`** | `127.0.0.1` | `rxsh`, `rxsh-host` | Default target hostname or IPv4 address when omitted on the CLI. |
 
@@ -91,7 +116,7 @@ Passing `--record` (or `-r`) without a path defaults to `./logs`.
 | Key | Action | C2 / Client Effect |
 | :--- | :--- | :--- |
 | **`1`** | Page 1: Main Dashboard | Time, ENU velocity, WGS-84 position, 8-channel table, stack GitCI revisions, rolling event log. |
-| **`2`** | Page 2: Integrity & Metrics | DO-229E `HPL` / `VPL`, `phase_of_flight`, WAAS mode/correction status, clock & DOP metrics. |
+| **`2`** | Page 2: Integrity, Metrics & RTK | DO-229E `HPL` / `VPL`, `phase_of_flight`, WAAS mode/correction status, clock & DOP metrics, and live `0x19 RTK_PVT` sidecar block (state, common SVs/ref PRN, ratio/sigma, ENU baseline, LLA). |
 | **`3`** | Page 3: Constellation Map | Queries `SKYMAP` (`0x23`) and plots tracked/predicted SV azimuth & elevation. |
 | **`w` / `W`** | Cycle WAAS Mode | Cycles `OFF` -> `BETA0` -> `BETA1` -> `BETA2` -> `BETA3` -> `OFF`. |
 | **`l` / `L`** | Toggle Local `.bin` Recording | Starts/stops client-side `.bin` recording into `./logs/` (or `--record` dir). |
@@ -104,11 +129,16 @@ Passing `--record` (or `-r`) without a path defaults to `./logs`.
 | **`9`** | Cold Reset | Sends `PURGE 3` (clears stored position, time, ephemeris, and almanac). |
 | **`q` / `Q`** | Quit Client | Exits `rxsh` cleanly; `l1iftrkd` and `l1ifnavd` continue running undisturbed. |
 
-### `rxsh-gui` Toolbar Controls
+### `rxsh-gui` Toolbar, Panels & Clipboard Support
 
 * **Row 1 (Connection & Display):** `Host` text box, `Connect` button, `Theme` (`Classic` Trimble / `Dark`), and `Scale` (`1.00x`–`1.50x`).
 * **Row 2 (Receiver Control):** `WAAS: <MODE>`, `Record .bin` (local host capture), `RAW 1kHz`, `Scan`, `Search: <N>ms`, `Purge 1`, `Purge 2`, `Purge 3`.
-* **Tabs & Drawer:** `Monitor` (3-column Time/Vel/Pos, Mode/Integrity/LEDs/Firmware, SV list), `Channels` (correlator & parity telemetry), `Skyplot` (polar Az/El plot), and collapsible `SYS LOG (0x18)` event drawer.
+* **Tabs & Panels:**
+  * `Monitor`: 3-column layout with Time/Velocity/Position (Col 1), Receiver Mode/DOPs & Integrity/Status LEDs/Firmware Info including **`RTKD GitCI`** (Col 2, showing `---` when `l1ifrtkd` is offline), and Satellite Data + **`RTK SIDECAR`** panel (Col 3, showing `FIXED`/`FLOAT`/`NONE`/`OFFLINE`, common SVs/ref PRN, ratio/3D sigma, Lat/Lon, Alt, and ENU baseline).
+  * `Channels`: Per-channel correlator, PLI, Doppler, and parity telemetry.
+  * `Skyplot`: Polar Az/El constellation plot.
+  * `SYS LOG (0x18)`: Collapsible event log drawer rendered as a read-only multi-line text view so log snippets can be highlighted and copied cleanly.
+* **Selectable & Copyable Telemetry:** Every value field in the `Monitor` tab supports mouse drag-selection, double-click word select, `Ctrl+C`/`Cmd+C` (pausing live updates on the active field while selecting), and right-click **`Copy`**. Right-clicking anywhere in the `POSITION (WGS-84)` or `RTK SIDECAR` panels also provides **`Copy Lat, Lon, Alt`**.
 
 ---
 
@@ -118,8 +148,8 @@ Passing `--record` (or `-r`) without a path defaults to `./logs`.
 
 | Port | Protocol | Direction | Purpose |
 | :--- | :--- | :--- | :--- |
-| **`16367`** | **TCP & UDP** | Client <-> `l1ifnavd` | Command & Control (`C2_CMD` text/binary + `0x23` queries; TCP `STREAM ON` pushes binary telemetry). |
-| **`16368`** | **UDP** | `l1ifnavd` -> Clients | **Navigation Interface (NI):** `0x11 PVT_JSON`, `0x12 NAV_PVT_BIN` (5 Hz), `0x13 SENSOR_STATUS` (1 Hz). |
+| **`16367`** | **TCP & UDP** | Client <-> `l1ifnavd` | Command & Control (`C2_CMD` text/binary + `0x23` queries; TCP `STREAM ON` pushes binary telemetry to `rxsh`, `rxsh-gui`, and `l1ifrtkd --nav`). |
+| **`16368`** | **UDP** | `l1ifnavd` / `l1ifrtkd` -> Clients | **Navigation Interface (NI):** `0x11 PVT_JSON`, `0x12 NAV_PVT_BIN` (5 Hz), `0x13 SENSOR_STATUS` (1 Hz), `0x19 RTK_PVT` (1 Hz sidecar, broadcast + `127.0.0.1` loopback copy). |
 | **`16369`** | **UDP** | `l1ifnavd` -> Clients | **Maintenance Raw:** `0x10 TRK_SNAP` (1 kHz correlator stream when `RAW ON` is active). |
 | **`16370`** | **UDP** | `l1ifnavd` -> Clients | **Maintenance Interface (MI):** `0x14 SYNC_OBS`, `0x15 UI_CHANNELS`, `0x16 RAW_NAV_FRAME`, `0x17 SKY_MAP`, `0x18 DEBUG_MSG`. |
 
@@ -179,6 +209,7 @@ Send commands over TCP (`nc beaglev.local 16367`) or UDP (`printf "CMD\n" | nc -
 | **`0x16`** | `RAW_NAV_FRAME` | Event | Raw 300-bit GPS subframes and 250-bit WAAS frames for replay and RTK. |
 | **`0x17`** | `SKY_MAP` | Query | Predicted/tracked SV azimuth, elevation, and health (`SKYMAP` command). |
 | **`0x18`** | `DEBUG_MSG` | Event | Timestamped ASCII diagnostic events correlated to exact `sample_tick` and `seq_num`. |
+| **`0x19`** | `RTK_PVT` | 1 Hz | Isolated Phase 4 RTK sidecar solution (`FIXED`/`FLOAT`/`NONE`, LLA, ENU baseline, LAMBDA ratio, 3D sigma; `dev_tag = rtkd:<8-char-hash>`). |
 
 ### Offline Audit & Plotting Scripts (`~/bvf/rx`)
 
@@ -193,10 +224,12 @@ python3 tools/plot_pvt_error.py /tmp/l1if/nav_<git>_<ts>.bin # 4-panel ENU/altit
 
 The repository lives on a shared NAS (`~/bvf/rx` on `p2p`, `~/lab/rx` on `BeagleV`) and isolates host objects/binaries by `HOST_TAG := $(shell uname -s)_$(shell uname -m)`:
 
-* **`make -j16`**: Cross-compiles RISC-V target binaries into `bin/` (`l1iftrkd`, `l1ifnavd`, `rxsh`, `seed_nvram`).
+* **`make -j16`**: Cross-compiles RISC-V target binaries into `bin/` (`l1iftrkd`, `l1ifnavd`, `l1ifrtkd`, `rxsh`, `seed_nvram`).
+* **`make l1ifrtkd`**: Cross-compiles the isolated RISC-V RTK sidecar into `bin/l1ifrtkd` (with `version_stamp.o`).
+* **`make l1ifrtkd-host`**: Builds the native host RTK sidecar into `bin/$(HOST_TAG)/l1ifrtkd-host` (with `build/host_rtkd_$(HOST_TAG)/version_stamp.o`).
 * **`make rxsh-host`**: Builds native host TUI client into `bin/$(HOST_TAG)/rxsh-host`.
 * **`make rxsh-gui`**: Builds native Dear ImGui + SDL2 client into `bin/$(HOST_TAG)/rxsh-gui`.
-* **`make test`**: Runs all 12 native host unit test suites under `-std=c++17 -Wall -Wextra -Werror`.
-* **`make test-riscv`**: Cross-compiles all 12 unit test suites into `bin/riscv64_test/` for on-target BeagleV execution.
+* **`make test`**: Runs all 15 native host unit test suites under `-std=c++17 -Wall -Wextra -Werror` (including `test_rtcm_decoder` and `test_rtk_solver`).
+* **`make test-riscv`**: Cross-compiles all 15 unit test suites into `bin/riscv64_test/` for on-target BeagleV execution.
 * **`make coverage`**: Builds host tests with `--coverage` and prints per-file line/branch coverage for `src/`.
 * **`make lint`**: Runs `cppcheck` static analysis across `src/` and `inc/`.

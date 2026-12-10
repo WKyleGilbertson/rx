@@ -10,20 +10,26 @@ The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigat
   * **Navigation & WAAS Class Beta-1/2/3 (`NavDecoder` / `WaasDecoder` / `WaasCorrections` / `WaasIntegrity` / `WaasProtection` / `ObsPreprocessor` / `ObsWaasWeighting`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 0/1/2–5/7/9/10/18/24/25/26/27/28 fast, long-term, degradation, MT 18/26 IPP bilinear slant ionospheric grid, MT 27 service regions, MT 28 covariance, and DO-229E GEO ranging with UDRE/GIVEI variance weighting), HPL/VPL gating for Class Beta-2 LNAV/VNAV (`HAL = 556 m`, `VAL = 50 m`) and Class Beta-3 LPV / LPV-200 (`HAL = 40 m`, `VAL = 35 m`) with automatic phase-of-flight fail-down, runtime-selectable `WAAS OFF|BETA0|BETA1|BETA2|BETA3` modes (POF=4 soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
   * **PVT & Time Discipline (`PvtSolver` / `NavEkf` / `l1if_hal_spc`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM FDE, SiT5155 I2C DCTCXO frequency + phase discipline, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
   * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `NavEngineC2` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), unified `CRC-32Q` binary wire & on-demand `.bin` disk logging (`inc/l1if_proto.h`, UDP `16368`–`16370`, TCP/UDP `16367` C2 with `OK`/`ERR` replies and optional TCP `STREAM ON` binary push), and optional NTRIP RTCMv3 ingest.
-* **`rxsh`, `rxsh-gui` & Off-Board Tools (Layer 4 — Stateless Clients via `RxshLink`):** Shared UDP/TCP C2 + revision-keyed `.bin` recorder powering both the 3-page `ncurses` dashboard (`rxsh` / `rxsh-host`) and the cross-platform Dear ImGui + SDL2 desktop GUI (`rxsh-gui`), plus Python monitor/analysis scripts (`tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
+* **`l1ifrtkd` / `l1ifrtkd-host` (Phase 4 Isolated RTK Sidecar — C++17, On-Board or Off-Board):** Standalone RTCMv3 NTRIP L1 double-difference RTK engine (`RtcmDecoder`, `RtkLambda`, `RtkSolver`/`RtkSolverEkf`) completely decoupled from `l1iftrkd`, `l1ifnavd`, 1PPS steering, and DO-229E integrity. Consumes `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` over UDP `16370` or TCP `16367` (`STREAM ON`), pairs with RTCMv3 MT 1005/1006 + MT 1074/1077 corrections, supports offline `.bin` + `.rtcm3` replay (`--replay`), `--diag` diagnostics, and `-v`/`--version` GitCI/GitTag reporting, and broadcasts 1 Hz `0x19 RTK_PVT` on UDP `16368` (`hdr.dev_tag = rtkd:<8-char-hash>`).
+* **`rxsh`, `rxsh-gui` & Off-Board Tools (Layer 4 — Stateless Clients via `RxshLink`):** Shared UDP/TCP C2 + revision-keyed `.bin` recorder powering both the 3-page `ncurses` dashboard (`rxsh` / `rxsh-host`, with Page 2 RTK telemetry) and the cross-platform Dear ImGui + SDL2 desktop GUI (`rxsh-gui`, with RTK Sidecar panel, `RTKD GitCI` in Firmware Info, drag-selectable/copyable telemetry fields & `SYS LOG (0x18)` drawer, and right-click `Copy Lat, Lon, Alt`), plus Python monitor/analysis scripts (`tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
 
 ### Build, Test & Run
 Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present). Host client targets isolate outputs per platform under `bin/<OS>_<ARCH>/` (e.g., `bin/Linux_x86_64/`, `bin/Darwin_arm64/`).
 
 ```bash
-# Host unit tests (13 suites, zero /dev/* deps) & RISC-V cross-compile
+# Host unit tests (15 suites, zero /dev/* deps) & RISC-V cross-compile (includes bin/l1ifrtkd)
 make test
 make -j16
 
-# Cross-compiled RISC-V unit tests (13 binaries -> bin/riscv64_test/), static analysis & coverage
+# Cross-compiled RISC-V unit tests (15 binaries -> bin/riscv64_test/), static analysis & coverage
 make test-riscv
 make lint
 make coverage
+
+# Isolated RTK sidecar (on-target bin/l1ifrtkd & native host bin/<OS>_<ARCH>/l1ifrtkd-host)
+make l1ifrtkd
+make l1ifrtkd-host
+./bin/$(uname -s)_$(uname -m)/l1ifrtkd-host --nav beaglev.local --conf ntrip.conf [--diag]
 
 # Native host TUI -> bin/<OS>_<ARCH>/rxsh-host
 make rxsh-host
@@ -45,6 +51,7 @@ rxsh
 Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `16367` (`WAAS OFF`, `WAAS BETA0`, `WAAS BETA1`, `WAAS BETA2`, `WAAS BETA3`, `WAAS STATUS`). Local on-board `.bin` logging in `l1ifnavd` is off by default and can be toggled with `--bin-log` or C2 `BINLOG ON|OFF` (or recorded remotely from `rxsh` / `rxsh-gui`).
 
 ### Documentation
+* **User Manual:** [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)
 * **Binary Wire & `.bin` Disk Log ICD:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`inc/l1if_proto.h`, `tools/l1if_proto.py`)
 * **Implementation Roadmap:** [`docs/ROADMAP.md`](docs/ROADMAP.md)
 * **Agent & Contributor Contract:** [`AGENTS.md`](AGENTS.md)
@@ -55,16 +62,25 @@ Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `1
 ===========================================================================
 
  [Layer 4: Thin Clients & Analysis Tools — rxsh / rxsh-gui (C++17) & Python]
-   src/RxshLink.cpp              Shared UDP/TCP 16367 C2 & .bin recorder
+   src/RxshLink.cpp              Shared UDP/TCP 16367 C2, 0x19 RTK & .bin recorder
    ├── src/rxsh.cpp              Stateless UDP/TCP/mDNS ncurses TUI
-   │    ├── NcursesDisplay       Pages 1–2 (Channels, PVT & Integrity)
+   │    ├── NcursesDisplay       Pages 1–2 (Channels, PVT, Integrity & RTK)
    │    └── NcursesSkyMap        Page 3 (On-demand 0x17 Sky Map)
    ├── src/rxsh_gui.cpp          Cross-platform Dear ImGui + SDL2 GUI
    │    └── Gui{Style,State,MonitorTab,MaintTabs} (+ third_party/imgui/)
    └── tools/l1if_proto.py       CRC-32Q parser, l1if_monitor.py, audit_soak.py
                                ▲
-                               │ UDP 16368 (Nav), 16369 (1kHz), 16370 (Obs/UI)
+                               │ UDP 16368 (Nav + 0x19 RTK), 16369 (1kHz), 16370 (Obs/UI)
                                ▼ TCP/UDP 16367 (C2 / STREAM) | logs/*.bin
+ [Phase 4 Isolated Sidecar: L1 Double-Difference RTK — l1ifrtkd / l1ifrtkd-host]
+   src/l1ifrtkd.cpp              Standalone RTK sidecar (--nav, --conf, --replay, --diag, --version)
+   ├── RtcmDecoder.hpp/.cpp      RTCMv3 MT 1005/1006 ARP & MT 1074/1077 GPS L1 MSM4/MSM7
+   ├── RtkLambda.hpp/.cpp        MLAMBDA LDL^T + Z-transform integer search & ratio test
+   ├── RtkSolver / RtkSolverEkf  L1 DD EKF, 1 ms slip heal, clock-wrap reset & innovation gate
+   └── RtkSidecar / RtkNavLink / RtkDiag / RtkReplay   NTRIP, TCP/UDP ingest & 0x19 TX
+                               ▲
+                               │ 0x14 SYNC_OBS + 0x16 RAW_NAV_FRAME (UDP 16370 or TCP 16367 STREAM ON)
+                               ▼ (Strictly isolated from DO-229E PvtSolver & 1PPS steering)
  [Layer 3: Headless Navigation, PVT & Networking — l1ifnavd (C++17, 5 Hz)]
    src/l1ifnavd.cpp              Headless systemd daemon (--no-debug-log)
    ├── NavEngine / NavEngineC2   50 Hz executive, C2 dispatch & 1 Hz status
