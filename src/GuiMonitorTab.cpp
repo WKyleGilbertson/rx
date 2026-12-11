@@ -1,4 +1,5 @@
 #include "RxshGuiState.hpp"
+#include "RxshFormat.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,11 +46,6 @@ bool begin_kv_table(const char* id, float k_weight = 0.44f) {
     return true;
 }
 
-void fmt_git(const char* src, size_t max_len, char* dst, size_t dst_len) {
-    const size_t n = strnlen(src, max_len);
-    std::snprintf(dst, dst_len, n == 0U ? "---" : "%.*s", static_cast<int>(n), src);
-}
-
 void render_col1_nav(const RxshGuiState& st, const GuiPalette& pal) {
     const bool fix_ok = st.has_pvt && st.pvt_fresh && st.pvt.nav_state >= L1IF_NAV_STATE_2D;
     const bool vel_ok = fix_ok && ((st.pvt.valid_mask & L1IF_PVT_VALID_HVEL) != 0U);
@@ -90,16 +86,16 @@ void render_col1_nav(const RxshGuiState& st, const GuiPalette& pal) {
 
     ImGui::BeginChild("mon_pos", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
     section_header("POSITION (WGS-84)", pal);
-    char lat_b[32] = "---", lon_b[32] = "---", alt_b[32] = "---", clk_b[32] = "---", lla_copy[64] = "---";
+    char lat_b[32] = "---", lon_b[32] = "---", alt_b[32] = "---", clk_b[48] = "---", lla_copy[64] = "---";
     if (fix_ok) {
-        std::snprintf(lat_b, sizeof(lat_b), "%.6f deg %c", std::fabs(st.pvt.lat_deg), st.pvt.lat_deg >= 0.0 ? 'N' : 'S');
-        std::snprintf(lon_b, sizeof(lon_b), "%.6f deg %c", std::fabs(st.pvt.lon_deg), st.pvt.lon_deg >= 0.0 ? 'E' : 'W');
+        rxsh_format_lat_ddm(st.pvt.lat_deg, lat_b, sizeof(lat_b));
+        rxsh_format_lon_ddm(st.pvt.lon_deg, lon_b, sizeof(lon_b));
         std::snprintf(alt_b, sizeof(alt_b), "%.2f m HAE", st.pvt.alt_m);
-        std::snprintf(clk_b, sizeof(clk_b), "%+.3f us", st.pvt.clock_bias_m / 299.792458);
+        rxsh_format_clock_bias_us_m(st.pvt.clock_bias_m, clk_b, sizeof(clk_b));
         std::snprintf(lla_copy, sizeof(lla_copy), "%.6f, %.6f, %.2f", st.pvt.lat_deg, st.pvt.lon_deg, st.pvt.alt_m);
     }
     const char* pos_xlbl = fix_ok ? "Copy Lat, Lon, Alt" : nullptr;
-    if (begin_kv_table("tbl_pos")) {
+    if (begin_kv_table("tbl_pos", 0.36f)) {
         kv_row("Latitude", lat_b, fix_ok ? &c_ok : nullptr, pos_xlbl, lla_copy);
         kv_row("Longitude", lon_b, fix_ok ? &c_ok : nullptr, pos_xlbl, lla_copy);
         kv_row("Altitude", alt_b, fix_ok ? &c_ok : nullptr, pos_xlbl, lla_copy);
@@ -193,13 +189,15 @@ void render_col2_status(const RxshGuiState& st, const GuiPalette& pal) {
 
     ImGui::BeginChild("mon_fw", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
     section_header("FIRMWARE INFO", pal);
-    char navd_ci[16] = "---", drv_ci[16] = "---", gw_ci[20] = "---";
+    char navd_ci[16] = "---", drv_ci[16] = "---", gw_ci[16] = "---", rtkd_ci[16] = "---";
     if (st.has_status) {
-        fmt_git(st.status.sw_git_ci, sizeof(st.status.sw_git_ci), navd_ci, sizeof(navd_ci));
-        fmt_git(st.status.drv_git_ci, sizeof(st.status.drv_git_ci), drv_ci, sizeof(drv_ci));
-        fmt_git(st.status.gw_git_ci, sizeof(st.status.gw_git_ci), gw_ci, sizeof(gw_ci));
+        rxsh_format_git_ci(st.status.sw_git_ci, sizeof(st.status.sw_git_ci), navd_ci, sizeof(navd_ci));
+        rxsh_format_git_ci(st.status.drv_git_ci, sizeof(st.status.drv_git_ci), drv_ci, sizeof(drv_ci));
+        rxsh_format_git_ci(st.status.gw_git_ci, sizeof(st.status.gw_git_ci), gw_ci, sizeof(gw_ci));
     }
-    const char* rtkd_ci = (st.has_rtk_pvt && st.rtk_fresh && !st.rtkd_git_ci.empty()) ? st.rtkd_git_ci.c_str() : "---";
+    if (st.has_rtk_pvt && st.rtk_fresh && !st.rtkd_git_ci.empty()) {
+        rxsh_format_git_ci(st.rtkd_git_ci.c_str(), st.rtkd_git_ci.size(), rtkd_ci, sizeof(rtkd_ci));
+    }
     if (begin_kv_table("tbl_fw")) {
         kv_row("NAVD GitCI", navd_ci); kv_row("DRV GitCI", drv_ci); kv_row("GW GitCI", gw_ci); kv_row("RTKD GitCI", rtkd_ci);
         ImGui::EndTable();

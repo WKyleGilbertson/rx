@@ -1,4 +1,5 @@
 #include "NcursesDisplay.hpp"
+#include "RxshFormat.hpp"
 #include <algorithm>
 #include <cmath>
 #include <clocale>
@@ -164,10 +165,12 @@ void NcursesDisplay::render(uint64_t epoch_ms,
                      (u.eph_locked || u.bit_synced || u.state_str == "SUBFRM" || u.state_str == "PLL-LK")
                          ? PAIR_TRACK_YELLOW : PAIR_INVALID_RED;
 
+        char mag_buf[16];
+        rxsh_format_mag_angle(u.smooth_mag, u.smooth_angle_deg, mag_buf, sizeof(mag_buf));
         attron(COLOR_PAIR(pair) | A_BOLD);
-        mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %2.0f < %3.0f | %s |%2d/%-2d",
+        mvprintw(7 + c, 2, "%2d | %3d | %-6s | %4.1f | %5.2f | %8.1f | %8.3f | %s | %s |%2d/%-2d",
                  c, u.prn, u.state_str.c_str(), u.cn0, u.pli, u.doppler,
-                 u.code_phase, log(u.smooth_mag), u.smooth_angle_deg, u.sf_str.c_str(),
+                 u.code_phase, mag_buf, u.sf_str.c_str(),
                  u.parity_pass % 100, u.parity_fail % 100);
         attroff(COLOR_PAIR(pair) | A_BOLD);
         clrtoeol();
@@ -219,8 +222,11 @@ void NcursesDisplay::render_page2(uint64_t epoch_ms, const PvtSolution& pvt,
     mvprintw(3, 2, "NAV State : %-26s | WAAS: %s",
              is_current_fix ? "3D Nav (RAIM Active)" : (pvt.valid ? "Seed Position (Unvalidated)" : "Acquiring / Unvalidated"),
              waas_buf);
-    mvprintw(4, 2, "Position  : Lat: %11.6f deg | Lon: %12.6f deg | Alt: %7.1f m",
-             pvt.lat_deg, pvt.lon_deg, pvt.alt_m);
+    char lat_ddm[32], lon_ddm[32];
+    rxsh_format_lat_ddm(pvt.lat_deg, lat_ddm, sizeof(lat_ddm));
+    rxsh_format_lon_ddm(pvt.lon_deg, lon_ddm, sizeof(lon_ddm));
+    mvprintw(4, 2, "Position  : %s | %s | Alt: %.1f m",
+             lat_ddm, lon_ddm, pvt.alt_m);
     mvprintw(5, 2, "Velocity  : Spd: %7.2f m/s     | Hdg: %6.1f deg | V_Up: %+6.2f m/s",
              pvt.speed_mps, pvt.heading_deg, pvt.v_up_mps);
     mvprintw(6, 2, "ENU Vector: V_N: %+7.2f m/s     | V_E: %+7.2f m/s| SVs : %-2d (%d WAAS)",

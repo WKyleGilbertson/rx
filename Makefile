@@ -86,6 +86,7 @@ NAVD_OBJ  = $(BUILD_DIR)/l1ifnavd.o $(NAV_CORE_OBJ)
 
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/RxshLink.o \
+            $(BUILD_DIR)/RxshFormat.o \
             $(BUILD_DIR)/NcursesDisplay.o \
             $(BUILD_DIR)/NcursesSkyMap.o \
             $(NAV_CORE_OBJ)
@@ -211,7 +212,8 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_nav_decoder \
                   $(HOST_TEST_DIR)/test_channel_sync \
                   $(HOST_TEST_DIR)/test_rtcm_decoder \
-                  $(HOST_TEST_DIR)/test_rtk_solver
+                  $(HOST_TEST_DIR)/test_rtk_solver \
+                  $(HOST_TEST_DIR)/test_rxsh_format
 RISCV_TEST_DIR := $(BIN_DIR)/riscv64_test
 
 ifeq ($(shell uname -s),Darwin)
@@ -249,7 +251,8 @@ GUI_APP_OBJ   := $(GUI_BUILD_DIR)/rxsh_gui.o \
                  $(GUI_BUILD_DIR)/GuiStyle.o \
                  $(GUI_BUILD_DIR)/GuiState.o \
                  $(GUI_BUILD_DIR)/GuiMonitorTab.o \
-                 $(GUI_BUILD_DIR)/GuiMaintTabs.o
+                 $(GUI_BUILD_DIR)/GuiMaintTabs.o \
+                 $(GUI_BUILD_DIR)/RxshFormat.o
 GUI_LINK_OBJ  := $(GUI_BUILD_DIR)/RxshLink.o
 
 $(GUI_BUILD_DIR) $(HOST_BIN_DIR):
@@ -264,7 +267,7 @@ $(GUI_BUILD_DIR)/%.o: $(IMGUI_DIR)/backends/%.cpp | $(GUI_BUILD_DIR)
 $(GUI_LINK_OBJ): src/RxshLink.cpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
 	$(GUI_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -c $< -o $@
 
-$(GUI_APP_OBJ): $(GUI_BUILD_DIR)/%.o: src/%.cpp inc/GuiStyle.hpp inc/RxshGuiState.hpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
+$(GUI_APP_OBJ): $(GUI_BUILD_DIR)/%.o: src/%.cpp inc/GuiStyle.hpp inc/RxshGuiState.hpp inc/RxshLink.hpp inc/RxshFormat.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
 	$(GUI_CXX) -std=c++17 -Wall -Wextra -Werror -O2 $(INC_FLAGS) -isystem $(IMGUI_DIR) -isystem $(IMGUI_DIR)/backends $(GUI_SDL_CFLAGS) -c $< -o $@
 
 rxsh-gui: $(HOST_BIN_DIR)/rxsh-gui
@@ -280,7 +283,7 @@ rxsh-host: | $(HOST_BIN_DIR)
 	$(RXSH_HOST_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -pthread $(RXSH_HOST_GC) \
 		-DL1IF_STATIC_VERSION -DCURRENT_HASH=\"$(GIT_HASH)\" \
 		-DCURRENT_DATE=\"$(shell date +%Y-%m-%d)\" -DAPP_NAME=\"rxsh\" \
-		src/rxsh.cpp src/RxshLink.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
+		src/rxsh.cpp src/RxshLink.cpp src/RxshFormat.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
 		$(HOST_RXSH_DIR)/l1if_hal_net.o $(HOST_RXSH_DIR)/l1ifutil.o \
 		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
 	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
@@ -468,6 +471,10 @@ $(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.
 $(HOST_TEST_DIR)/test_rtk_solver: tests/test_rtk_solver.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkLambda.cpp src/EphemerisMath.cpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/EphemerisMath.hpp inc/Ephemeris.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtk_solver.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkLambda.cpp src/EphemerisMath.cpp -lm -o $@
+
+$(HOST_TEST_DIR)/test_rxsh_format: tests/test_rxsh_format.cpp src/RxshFormat.cpp inc/RxshFormat.hpp
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rxsh_format.cpp src/RxshFormat.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d
