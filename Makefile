@@ -135,7 +135,7 @@ $(BIN_DIR)/l1ifnavd: $(NAVD_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
 
 $(BIN_DIR)/rxsh: $(NAV_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lncurses -lstdc++
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lncursesw -lstdc++
 
 $(BIN_DIR)/seed_nvram: $(SEED_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
@@ -218,7 +218,7 @@ ifeq ($(shell uname -s),Darwin)
 RXSH_HOST_CC      := clang
 RXSH_HOST_CXX     := clang++
 RXSH_HOST_GC      := -Wl,-dead_strip
-RXSH_HOST_LIBS    := -lncurses -lm -lpthread
+RXSH_HOST_LIBS    := -lncursesw -lm -lpthread
 GUI_CXX            = clang++
 GUI_SDL_PREFIX     = $(shell brew --prefix sdl2 2>/dev/null)
 GUI_SDL_CFLAGS     = $(shell sdl2-config --cflags 2>/dev/null || pkg-config --cflags sdl2 2>/dev/null || echo "-I$(GUI_SDL_PREFIX)/include/SDL2 -I$(GUI_SDL_PREFIX)/include")

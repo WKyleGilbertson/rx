@@ -144,6 +144,7 @@ void NcursesDisplay::render(uint64_t epoch_ms,
     attroff(COLOR_PAIR(PAIR_HEADER_CYAN));
     clrtoeol();
 
+    //mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  | Code Phs | Mag < A° |  SF | P/F ");
     mvprintw(5, 2, "CH | PRN | State  | C/N0 |  PLI  | Doppler  | Code Phs | Mag < A° |  SF | P/F ");
     mvprintw(6, 2, "---+-----+--------+------+-------+----------+----------+----------+-----+-----");
 
