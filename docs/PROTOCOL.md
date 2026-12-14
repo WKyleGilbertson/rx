@@ -71,9 +71,10 @@ Built-In Test (BIT), latched boot provenance (`start_mode`), fault flags, WAAS m
 
 ### `0x19 RTK_PVT` (`l1if_rtk_pvt_t`, 60 Bytes, 1 Hz Isolated Sidecar)
 Published by the isolated Phase 4 RTK sidecar (`l1ifrtkd` / `l1ifrtkd-host`) on UDP `16368` without modifying the primary DO-229E navigation or 1PPS steering path.
-- **Header Tag (`hdr.dev_tag`):** Formatted as `rtkd:<8-char-hash>` (null-terminated inside the 16-byte `dev_tag` field, e.g., `rtkd:08435e73`) for both UDP datagrams and `.bin` records written via `--log`. Clients (`RxshLink` / `rxsh-gui`) extract the hash after `rtkd:` to display `RTKD GitCI`.
-- **Transport Delivery:** Broadcast to `--host` (default `255.255.255.255:16368`) plus an automatic `127.0.0.1:16368` loopback copy when `--host` is `255.255.255.255` so local host `rxsh-host`/`rxsh-gui` instances receive `0x19` alongside LAN listeners.
+- **Header Tag (`hdr.dev_tag`):** Formatted as `rtkd:<8-char-hash>` (null-terminated inside the 16-byte `dev_tag` field, e.g., `rtkd:08435e73`) for both UDP datagrams and `.bin` records written via `--log` or client recording. Clients (`RxshLink` / `rxsh-gui`) extract the hash after `rtkd:` to display `RTKD GitCI`.
+- **Transport Delivery & Client Deduplication:** Broadcast to `--host` (default `255.255.255.255:16368`) plus an automatic `127.0.0.1:16368` loopback copy when `--host` is `255.255.255.255` so local host `rxsh-host`/`rxsh-gui` instances receive `0x19` alongside LAN listeners. `RxshLink::ingest_rtk_frame()` validates `payload_len == 60`, deduplicates broadcast + loopback copies carrying the same `hdr.seq_num` and payload within 500 ms, and writes accepted `0x19` frames into active client `.bin` recordings (`[RFE_Header_t (35 B) | l1if_rtk_pvt_t (60 B) | CRC-32Q (4 B)]`, 99 B total) even while `l1ifnavd` telemetry arrives over TCP `16367` `STREAM ON`.
 - **Rover Input Path:** `l1ifrtkd` ingests `0x14 SYNC_OBS` and `0x16 RAW_NAV_FRAME` either passively from UDP `16370` (on-board/same-LAN) or over TCP `16367` by sending `STREAM ON\n` when invoked with `--nav <host>` (verifying CRC-32Q on each incoming TCP frame).
+- **Python Wire/Log Mirror (`tools/l1if_proto.py`):** Exact struct mirror `FMT_RTK_PVT = "<BBBBHH4d5f"` (60 B), `RTK_STATE_NAMES = {0: "NONE", 1: "FLOAT", 2: "FIXED"}`, `decode_payload(PKT_TYPE_RTK_PVT, payload)`, and `pack_bin_record()`, verified with CRC-32Q round-trip and bit-flip tests in `python3 tools/l1if_proto.py`.
 
 | Offset | Type | Field | Units / Encoding |
 | :--- | :--- | :--- | :--- |

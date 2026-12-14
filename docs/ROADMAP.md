@@ -37,25 +37,27 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ---
 
-## Phase 4 (Milestones 4.1–4.3): Isolated RTK Sidecar (`l1ifrtkd`), Versioning & GUI Usability [COMPLETE]
+## Phase 4 (Milestones 4.1–4.4): Isolated RTK Sidecar (`l1ifrtkd`), Packaging, UI Polish & Combined WAAS+RTK Analysis [COMPLETE]
 - **Milestone 4.1 — RTCMv3 Decoder (`RtcmDecoder`, `test_rtcm_decoder`):** Pure-C++17 CRC-24Q framing and decoding for RTCMv3 **MT 1005/1006** base station ARP ECEF/antenna height and **MT 1074/1077** GPS L1 C/A MSM4/MSM7 pseudorange, carrier-phase, Doppler, lock-time, and half-cycle flags, verified against live `BLDR` caster captures.
 - **Milestone 4.2 — L1 Double-Difference EKF & Integer Ambiguity Resolution (`RtkLambda`, `RtkSolver`, `RtkSolverEkf`, `test_rtk_solver`):**
   - MLAMBDA $LDL^T$ decorrelation, Z-transform, integer search, and `d2/d1` ratio test (`RtkLambda`).
   - L1 double-difference EKF with cluster-anchored 1 ms integer slip healing (even-$N$ split safe), `base_pr` satellite transmit-time and Sagnac velocity alignment, `> 150 km` rover clock-wrap ambiguity reset, and `1.0 m` DD carrier-phase innovation gating.
   - Standalone `l1ifrtkd` (RISC-V) and `l1ifrtkd-host` (host) binaries strictly isolated from `l1iftrkd`, `l1ifnavd`, 1PPS steering, and DO-229E integrity (`RtkSidecar`, `RtkNavLink`, `RtkDiag`, `RtkReplay`), supporting live UDP `16370` / TCP `16367` `STREAM ON` ingest (`--nav`), NTRIP RTCMv3 (`--conf`), `--diag` per-SV drop diagnostics, and offline `.bin` + `.rtcm3` `--replay`.
-  - Expanded DO-178B verification harness to **15/15 host & RISC-V unit tests** (`make test`, `make test-riscv`, adding `test_rtcm_decoder` and `test_rtk_solver`).
 - **Milestone 4.3 — `0x19 RTK_PVT` Telemetry, Sidecar Versioning & `rxsh-gui` Usability:**
   - Added 60 B `0x19 RTK_PVT` (`l1if_rtk_pvt_t`) wire/disk packet broadcast on UDP `16368` (+ `127.0.0.1` loopback copy) and consumed by `RxshLink`, `rxsh` Page 2, and the `rxsh-gui` `RTK SIDECAR` panel.
   - Added `version_stamp.o` GitCI / GitTag versioning (`-v`/`--version`, startup banner, and `hdr.dev_tag = rtkd:<8-char-hash>`) to `l1ifrtkd` and `l1ifrtkd-host`, surfacing `RTKD GitCI` in `rxsh-gui` `FIRMWARE INFO`.
   - Made `rxsh-gui` Monitor tab telemetry values and `SYS LOG (0x18)` drawer drag-selectable and copyable (`Ctrl+C`/`Cmd+C`, right-click `Copy`, and `Copy Lat, Lon, Alt` on Position and RTK Sidecar panels).
+- **Milestone 4.4 — Systemd Packaging, `RxshFormat` UI Polish, Combined WAAS + RTK `.bin` Analysis & 17-Suite Test Gate:**
+  - Added isolated `systemd/l1ifrtkd.service` (`After=l1ifnavd.service network-online.target`, `WorkingDirectory=-/etc/l1if`, `journald` logging) plus `install-l1ifrtkd` and `install-rtk-service` Makefile targets.
+  - Added `RxshLink` `.bin` recording and broadcast+loopback deduplication for `0x19 RTK_PVT` alongside `0x12 NAV_PVT_BIN`, exact `0x19` CRC-32Q round-trip support in `tools/l1if_proto.py`, combined WAAS + RTK FLOAT/FIX ENU scatter & time-series overlay in `plot_pvt_error.py`, and `[RTK SIDECAR]` summary reporting in `audit_soak.py`.
+  - Added shared `RxshFormat` (`inc/RxshFormat.hpp`, `src/RxshFormat.cpp`, `test_rxsh_format`) for aviation DDM coordinates, `us (m)` clock bias, 8-char GitCI normalization, and `Mag < A°` + right-justified `Prompt_I`/`Prompt_Q` on `rxsh-gui` Page 2; switched `rxsh`/`rxsh-host` to wide-character `-lncursesw` with `setlocale(LC_ALL, "")` for UTF-8 `°` rendering.
+  - Expanded DO-178B verification harness to **17/17 passing host & RISC-V unit test suites** (`make test`, `make test-riscv`, adding `test_lpv_hysteresis`, `test_rtcm_decoder`, `test_rtk_solver`, and `test_rxsh_format`).
 
 ---
 
 ## Active Next Priorities
 
-### Priority 1: Phase 4 Packaging & Offline Analysis Completion
-- Add `systemd/l1ifrtkd.service` and `install-l1ifrtkd` target for persistent on-board sidecar deployment alongside `l1ifnavd.service`.
-- Add `0x19 RTK_PVT` overlay support to `plot_pvt_error.py` (comparing WAAS `0x12` vs. RTK `0x19` ENU residuals).
+### Priority 1: Golden Deterministic Replay Gate
 - Add `l1ifnavd --replay soak.bin` to `make test` as a golden deterministic regression gate.
 
 ### Priority 2: Closed-Loop GEM0 TSU 1588 PTP Servo (`spc.c`)

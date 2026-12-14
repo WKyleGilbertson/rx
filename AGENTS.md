@@ -10,7 +10,7 @@
 
 ## 2. Host (`p2p`) vs. Target (`BeagleV`) Execution Boundaries
 - **Host (`kyle@p2p:~/bvf/rx`):** All code edits, unit tests (`make test`), RISC-V cross-compilation (`make -j16`), native host TUI (`make rxsh-host`), cross-platform desktop GUI (`make rxsh-gui`), host RTK sidecar (`make l1ifrtkd-host`), remote `.bin` recording (`rxsh --record logs` or `rxsh-gui`), and offline analysis (`audit_soak.py`, `plot_pvt_error.py`).
-- **Target (`beagle@BeagleV:~/lab/rx`):** Deploy-only (`git pull`, native build, `sudo make install-l1ifnavd`, `sudo systemctl restart l1ifnavd`).
+- **Target (`beagle@BeagleV:~/lab/rx`):** Deploy-only (`git pull`, native build, `sudo make install-l1ifnavd`, `sudo make install-l1ifrtkd` / `install-rtk-service`, `sudo systemctl restart l1ifnavd`).
 - **Agent Guardrail:** Never SSH to `BeagleV`, never restart `l1iftrkd.service`, and never modify `/dev/shm/l1if_telemetry` or `inc/tracking_ipc.h` unless explicitly instructed.
 
 ## 3. Layer Boundaries & Ownership ("Where Things Live")
@@ -25,15 +25,16 @@
   - Acquisition & channel management: `AcqEng`, `Search{Manager,Scanner,Eviction,Handoff}`, `Channel{Manager,Sync,Ui,Obs}`, `NavDecoder`, `NavAlmanac`, `WaasDecoder`, `WaasCorrections`, `WaasIntegrity`, `WaasProtection`, `ConstellationManager`, `EepromStorage`, `NvramStorage`, `StartupManager`.
   - PVT, EKF, and telemetry: `EphemerisMath`, `ObsPreprocessor`, `ObsWaasWeighting`, `VelocitySolver`, `NavEkf`, `PvtSolver`, `NavEngine`, `NavEngineC2`, `NavPvtLoop`, `NetworkInterface`, `NtripClient`, `BinaryLogger`.
   - Streams UDP `16368` (Nav), `16369` (1 kHz Accum, off by default), `16370` (Obs/Maint) and serves TCP/UDP `16367` C2 (`OK`/`ERR` replies, `STREAM ON|OFF` TCP telemetry push, `WAAS`, `VERSION`, `BINLOG ON|OFF`, etc.). Local `.bin` logging is **OFF by default** (on-demand via `--bin-log` or `BINLOG ON`).
-- **Phase 4 Isolated RTK Sidecar (`l1ifrtkd` / `l1ifrtkd-host`, `src/l1ifrtkd.cpp`, C++17):**
-  - Strictly isolated from `l1iftrkd`, `l1ifnavd`, `/dev/shm/l1if_telemetry`, 1PPS steering, and DO-229E protection levels (uses a no-op `EepromStorage` stub; never writes EEPROM/NVRAM).
+- **Phase 4 Isolated RTK Sidecar (`l1ifrtkd` / `l1ifrtkd-host`, `src/l1ifrtkd.cpp`, C++17, `systemd/l1ifrtkd.service`):**
+  - Strictly isolated from `l1iftrkd`, `l1ifnavd`, `/dev/shm/l1if_telemetry`, 1PPS steering, and DO-229E protection levels (uses a no-op `EepromStorage` stub; never writes EEPROM/NVRAM; systemd unit uses `After=l1ifnavd.service network-online.target` without `Requires=`, `WorkingDirectory=-/etc/l1if`, and `journald` logging).
   - Modules: `RtcmDecoder` (MT 1005/1006 ARP, MT 1074/1077 GPS L1 MSM4/MSM7), `RtkLambda` (MLAMBDA integer ambiguity resolution + ratio test), `RtkSolver` + `RtkSolverEkf` (L1 double-difference EKF with cluster-anchored 1 ms slip healing, `base_pr` ephemeris alignment, clock-wrap ambiguity reset, and 1.0 m DD carrier innovation gate), `RtkSidecar`, `RtkNavLink`, `RtkDiag`, `RtkReplay` (reuses `EphemerisMath`, `NavDecoder`, `NavAlmanac`).
   - Ingests `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` via UDP `16370` or TCP `16367` `STREAM ON` (`--nav <host>`), pairs with NTRIP RTCMv3 (`--conf ntrip.conf`), and broadcasts 1 Hz `0x19 RTK_PVT` (`hdr.dev_tag = rtkd:<8-char-hash>`) on UDP `16368` (+ `127.0.0.1` loopback copy when broadcasting).
-- **Layer 4 — Thin Clients & Offline Tooling (`RxshLink`, `rxsh`, `rxsh-gui`, `tools/l1if_proto.py`, `tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`):**
-  - `RxshLink` (`inc/RxshLink.hpp`, `src/RxshLink.cpp`): Shared UDP/TCP `16367` C2 transport, optional TCP `STREAM ON` binary ingest, `0x19 RTK_PVT` / `rtkd:` GitCI capture, and revision-keyed `.bin` recorder (auto-rotating on `NAVD` GitCI change).
-  - `rxsh` (`src/rxsh.cpp`, `Ncurses{Display,SkyMap}`): Stateless local/remote `ncurses` TUI + C2 client + `.bin` recorder (`--record [dir]` or live `l` key), including Page 2 RTK sidecar telemetry.
-  - `rxsh-gui` (`src/rxsh_gui.cpp`, `Gui{Style,State,MonitorTab,MaintTabs}`, `inc/RxshGuiState.hpp`, `third_party/imgui/`): Cross-platform desktop GUI built on Dear ImGui + SDL2/SDLRenderer2 with RTK Sidecar panel, `RTKD GitCI`, and selectable/copyable telemetry and logs.
-  - Offline analysis: `tools/l1if_proto.py`, `tools/l1if_monitor.py`, `audit_soak.py`, and `plot_pvt_error.py` (consumes `.bin` directly with multi-file `.bin` stitching).
+- **Layer 4 — Thin Clients & Offline Tooling (`RxshLink`, `RxshFormat`, `rxsh`, `rxsh-gui`, `l1ifrtkd`, `tools/l1if_proto.py`, `tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`):**
+  - `RxshLink` (`inc/RxshLink.hpp`, `src/RxshLink.cpp`): Shared UDP/TCP `16367` C2 transport, optional TCP `STREAM ON` binary ingest, `0x19 RTK_PVT` / `rtkd:` GitCI capture with broadcast+loopback deduplication, and revision-keyed `.bin` recorder (auto-rotating on `NAVD` GitCI change and capturing both `0x12` and `0x19` records).
+  - `RxshFormat` (`inc/RxshFormat.hpp`, `src/RxshFormat.cpp`): Shared UI formatting helpers (aviation DDM coordinates, clock bias `us (m)`, 8-char GitCI normalization, `Mag < A°`).
+  - `rxsh` (`src/rxsh.cpp`, `Ncurses{Display,SkyMap}`, linked with `-lncursesw`): Stateless local/remote wide-character `ncursesw` TUI + C2 client + `.bin` recorder (`--record [dir]` or live `l` key), including Page 2 aviation DDM & RTK sidecar telemetry.
+  - `rxsh-gui` (`src/rxsh_gui.cpp`, `Gui{Style,State,MonitorTab,MaintTabs}`, `inc/RxshGuiState.hpp`, `third_party/imgui/`): Cross-platform desktop GUI built on Dear ImGui + SDL2/SDLRenderer2 with RTK Sidecar panel, `RTKD GitCI`, right-justified `Prompt_I`/`Prompt_Q` + `Mag < A°`, and selectable/copyable telemetry and logs.
+  - Offline analysis: `tools/l1if_proto.py` (with `0x19 RTK_PVT` unpacker & CRC-32Q self-test), `tools/l1if_monitor.py`, `audit_soak.py` (with `[RTK SIDECAR]` summary), and `plot_pvt_error.py` (consumes `.bin` directly with multi-file stitching and WAAS + RTK FLOAT/FIX ENU overlay).
 
 ## 4. Code Structure & Wire-Compatibility Rules
 - **300-Line Cap:** Keep every `.c`, `.cpp`, `.h`, and `.hpp` file at or under **300 lines**. Decompose oversized modules before adding new features.
@@ -51,14 +52,15 @@
 
 ## 6. Build & Verification Gate
 - Per-host NAS output isolation uses `HOST_TAG := $(uname -s)_$(uname -m)` (e.g., `Linux_x86_64`, `Darwin_arm64`): host binaries land in `bin/$(HOST_TAG)/` and host build artifacts live in `build/host_*_$(HOST_TAG)`.
-- Native host unit tests (all 15 suites, zero `/dev/*` deps, built in `build/host_test_$(HOST_TAG)`): `make test` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_waas_beta2`, `test_waas_beta3`, `test_waas_sbas_geo`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`, `test_nav_ekf`, `test_pvt_solver`, `test_nav_decoder`, `test_channel_sync`, `test_rtcm_decoder`, `test_rtk_solver`).
-- Cross-compiled RISC-V unit tests (all 15 binaries in `bin/riscv64_test/`): `make test-riscv`
+- Native host unit tests (all 17 suites, zero `/dev/*` deps, built in `build/host_test_$(HOST_TAG)`): `make test` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_waas_beta2`, `test_waas_beta3`, `test_lpv_hysteresis`, `test_waas_sbas_geo`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`, `test_nav_ekf`, `test_pvt_solver`, `test_nav_decoder`, `test_channel_sync`, `test_rtcm_decoder`, `test_rtk_solver`, `test_rxsh_format`).
+- Cross-compiled RISC-V unit tests (all 17 binaries in `bin/riscv64_test/`): `make test-riscv`
 - Static analysis (`cppcheck --enable=warning,style,performance,portability --error-exitcode=1` on `src/` and `inc/`): `make lint`
 - Host coverage (GCC `--coverage` + `-fcondition-coverage` when supported, built in `build/host_cov_$(HOST_TAG)`): `make coverage`
-- Cross-compile (`p2p` -> `riscv64`, includes `bin/l1ifrtkd`): `make -j16` (or `make l1ifrtkd` individually)
+- Cross-compile (`p2p` -> `riscv64`, includes `bin/l1ifrtkd` and `-lncursesw` `bin/rxsh`): `make -j16` (or `make l1ifrtkd` individually)
 - Host RTK sidecar (`bin/$(HOST_TAG)/l1ifrtkd-host`, `version_stamp.o` in `build/host_rtkd_$(HOST_TAG)`): `make l1ifrtkd-host`
-- Host `ncurses` TUI (`bin/$(HOST_TAG)/rxsh-host`, intermediates in `build/host_rxsh_$(HOST_TAG)`): `make rxsh-host`
+- Host `ncursesw` TUI (`bin/$(HOST_TAG)/rxsh-host`, intermediates in `build/host_rxsh_$(HOST_TAG)`): `make rxsh-host`
 - Cross-platform ImGui/SDL2 GUI (`bin/$(HOST_TAG)/rxsh-gui`, intermediates in `build/host_gui_$(HOST_TAG)`): `make rxsh-gui`
+- Target RTK sidecar install: `sudo make install-l1ifrtkd` / `sudo make install-rtk-service` (`systemd/l1ifrtkd.service`)
 - Every task must pass `make test`, `make test-riscv`, and `make -j16` (or `make l1ifrtkd` + `make l1ifrtkd-host` for RTK sidecar work) before committing (plus `make lint`, `make coverage`, and `make rxsh-host` / `make rxsh-gui` when modifying Layer 4 clients).
 
 ## 7. Reference Specs
