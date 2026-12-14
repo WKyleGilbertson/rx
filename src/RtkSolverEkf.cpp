@@ -183,7 +183,8 @@ void RtkSolver::reconcile_states(const std::vector<MatchedSat>& sats, size_t ref
 }
 
 bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_idx,
-                              const RtcmBaseStation& base_arp) {
+                              const RtcmBaseStation& base_arp, bool& had_slip, double max_code_rms) {
+    had_slip = false;
     const size_t m = active_prns_.size();
     const size_t n = 3 + m;
     const size_t p = 2 * m;
@@ -200,7 +201,7 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
     const double vl_ref = sd_var(cfg_.carrier_sigma_m, ref.el_deg);
     const double p_amb  = cfg_.init_amb_sigma_cyc * cfg_.init_amb_sigma_cyc;
 
-    size_t k = 0;
+    size_t k = 0; double code_ss = 0.0;
     for (size_t i = 0; i < sats.size(); ++i) {
         if (i == ref_idx) continue;
         const auto& s = sats[i];
@@ -214,17 +215,20 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
 
         H[k * n + 0] = h0; H[k * n + 1] = h1; H[k * n + 2] = h2;
         v[k] = (s.sd_pr_m - ref.sd_pr_m) - dd_geom;
+        if (!std::isfinite(v[k]) || std::fabs(v[k]) > cfg_.max_dd_code_innov_m) return false;
+        code_ss += v[k] * v[k];
 
         const size_t rk = m + k;
         H[rk * n + 0] = h0; H[rk * n + 1] = h1; H[rk * n + 2] = h2;
         H[rk * n + (3 + k)] = L1_LAMBDA_M;
         double cp_v = L1_LAMBDA_M * (s.sd_cp_cyc - ref.sd_cp_cyc) - (dd_geom + L1_LAMBDA_M * x_[3 + k]);
+        if (!std::isfinite(cp_v)) return false;
         if (std::fabs(cp_v) > 1.0) {
             const size_t idx = 3 + k;
             x_[idx] = (s.sd_cp_cyc - ref.sd_cp_cyc) - dd_geom / L1_LAMBDA_M;
             for (size_t j = 0; j < n; ++j) { P_[idx * n + j] = 0.0; P_[j * n + idx] = 0.0; }
             P_[idx * n + idx] = p_amb;
-            cp_v = 0.0;
+            cp_v = 0.0; had_slip = true;
         }
         v[rk] = cp_v;
 
@@ -233,6 +237,7 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
         R[rk * p + rk] += sd_var(cfg_.carrier_sigma_m, s.el_deg);
         ++k;
     }
+    if (m > 0U && std::sqrt(code_ss / static_cast<double>(m)) > max_code_rms) return false;
 
     std::vector<double> HP(p * n, 0.0), S = R;
     for (size_t r = 0; r < p; ++r) {

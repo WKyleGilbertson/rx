@@ -33,11 +33,14 @@ struct RtkConfig {
     double init_pos_sigma_m      = 50.0;  // Initial position sigma after WLS seed (m)
     double init_amb_sigma_cyc    = 50.0;  // Initial DD ambiguity sigma (cycles)
     double ratio_threshold       = 3.0;      // LAMBDA acceptance ratio
-    int    min_sats_fix          = 5;        // Min common SVs for integer fix
+    int    min_sats_fix          = 6;        // Min common SVs for integer fix (>=5 DDs)
+    int    min_fix_hold_epochs   = 3;        // Consecutive valid epochs >= ratio to enter FIX
     bool   reject_half_cycle     = true;     // Exclude half-cycle ambiguous obs
     double max_baseline_m        = 100000.0; // Max 3D baseline from base ARP (m)
     double max_dd_code_res_m     = 100000.0; // Max pre-fit SD/DD code residual (m)
     double max_seed_code_rms_m   = 15.0;     // Max post-fit WLS DD code RMS for seeding (m)
+    double max_float_jump_m      = 10.0;     // Max single-epoch float jump / code innov RMS (m)
+    double max_dd_code_innov_m   = 25.0;     // Max pre-update single-SV DD code innovation (m)
 };
 
 struct RtkRoverObs {
@@ -139,7 +142,7 @@ private:
                            const RtcmBaseStation& base_arp);
     void reconcile_states(const std::vector<MatchedSat>& sats, size_t ref_idx, double dt_sec);
     bool ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_idx,
-                       const RtcmBaseStation& base_arp);
+                       const RtcmBaseStation& base_arp, bool& had_slip, double max_code_rms);
 
     RtkConfig cfg_;
     bool      initialized_     = false;
@@ -147,6 +150,8 @@ private:
     double    prev_sd_clk_m_   = 0.0;
     bool      has_prev_sd_clk_ = false;
     uint8_t   ref_prn_         = 0;
+    int       fix_confirm_cnt_ = 0;
+    bool      in_fixed_        = false;
 
     std::vector<uint8_t> active_prns_; // Non-ref PRNs matching state indices 3..3+m-1
     std::vector<double>  x_;           // [rx_x, rx_y, rx_z, N_dd_0..N_dd_{m-1}]
