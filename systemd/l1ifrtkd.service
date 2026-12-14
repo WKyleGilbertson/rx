@@ -1,0 +1,16 @@
+[Unit]
+Description=L1IFCape Phase 4 RTK Sidecar Daemon
+After=l1ifnavd.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=beagle
+Group=l1if
+WorkingDirectory=-/etc/l1if
+ExecStart=/usr/local/sbin/l1ifrtkd
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

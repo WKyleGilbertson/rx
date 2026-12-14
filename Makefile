@@ -110,7 +110,7 @@ RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
             $(BUILD_DIR)/NavAlmanac.o
 
 .PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd l1ifrtkd l1ifrtkd-host seed_nvram clean test test-build test-riscv lint coverage \
-        install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-seed_nvram install-service
+        install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-l1ifrtkd install-seed_nvram install-service install-rtk-service
 
 all: rxsh l1iftrkd l1ifnavd l1ifrtkd seed_nvram
 
@@ -167,6 +167,13 @@ install-l1ifnavd: $(BIN_DIR)/l1ifnavd
 	install -m 0755 $(BIN_DIR)/l1ifnavd $(DESTDIR)$(PREFIX)/sbin/l1ifnavd
 	-systemctl start l1ifnavd.service 2>/dev/null || true
 
+install-l1ifrtkd: $(BIN_DIR)/l1ifrtkd
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	-systemctl stop l1ifrtkd.service 2>/dev/null || true
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1ifrtkd $(DESTDIR)$(PREFIX)/sbin/l1ifrtkd
+	-systemctl start l1ifrtkd.service 2>/dev/null || true
+
 install-rxsh: $(BIN_DIR)/rxsh
 	install -d $(DESTDIR)$(PREFIX)/bin
 	install -m 0755 $(BIN_DIR)/rxsh $(DESTDIR)$(PREFIX)/bin/rxsh
@@ -187,6 +194,22 @@ install-service: $(BIN_DIR)/l1iftrkd $(BIN_DIR)/l1ifnavd
 	systemctl daemon-reload
 	systemctl enable --now l1iftrkd.service
 	systemctl enable --now l1ifnavd.service
+
+install-rtk-service: $(BIN_DIR)/l1ifrtkd
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	-systemctl stop l1ifrtkd.service 2>/dev/null || true
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1ifrtkd $(DESTDIR)$(PREFIX)/sbin/l1ifrtkd
+	install -d /etc/l1if
+	@if [ -f ntrip.conf ] && [ ! -f /etc/l1if/ntrip.conf ]; then \
+		install -m 0644 ntrip.conf /etc/l1if/ntrip.conf; \
+		if chown beagle:l1if /etc/l1if/ntrip.conf 2>/dev/null; then \
+			chmod 0640 /etc/l1if/ntrip.conf; \
+		fi; \
+	fi
+	install -m 0644 systemd/l1ifrtkd.service /etc/systemd/system/l1ifrtkd.service
+	systemctl daemon-reload
+	systemctl enable --now l1ifrtkd.service
 
 clean:
 	rm -rf build $(BIN_DIR)
