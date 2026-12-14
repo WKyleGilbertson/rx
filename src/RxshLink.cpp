@@ -55,12 +55,8 @@ bool RxshLink::resolve_ipv4_host(const std::string& host, uint16_t port, sockadd
 
 bool RxshLink::init(const std::string& target_host, bool explicit_host,
                     bool record_enabled, const std::string& record_dir, LogCallback log_cb) {
-    target_host_    = target_host;
-    explicit_host_  = explicit_host;
-    record_enabled_ = record_enabled;
-    record_dir_     = record_dir;
-    log_cb_         = std::move(log_cb);
-
+    target_host_ = target_host; explicit_host_ = explicit_host;
+    record_enabled_ = record_enabled; record_dir_ = record_dir; log_cb_ = std::move(log_cb);
     ni_fd_ = open_udp_rx_socket(L1IF_PORT_PVT_NI);
     mi_fd_ = open_udp_rx_socket(L1IF_PORT_MI_OBS);
     tx_fd_ = socket(AF_INET, SOCK_DGRAM, 0);
@@ -71,38 +67,38 @@ bool RxshLink::init(const std::string& target_host, bool explicit_host,
 }
 
 void RxshLink::shutdown() {
-    close_recorder();
-    drop_c2_tcp(nullptr);
+    close_recorder(); drop_c2_tcp(nullptr);
     if (ni_fd_ >= 0) { close(ni_fd_); ni_fd_ = -1; }
     if (mi_fd_ >= 0) { close(mi_fd_); mi_fd_ = -1; }
     if (tx_fd_ >= 0) { close(tx_fd_); tx_fd_ = -1; }
-    has_rtk_pvt_ = false;
-    last_rtkd_git_ci_.clear();
+    has_rtk_pvt_ = false; last_rtk_seq_ = 0; last_rtkd_git_ci_.clear();
 }
 
 bool RxshLink::has_fresh_rtk_pvt() const {
     if (!has_rtk_pvt_) return false;
-    const auto age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now() - last_rtk_rx_time_).count();
-    return age_ms <= kRtkStaleMs;
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - last_rtk_rx_time_).count() <= kRtkStaleMs;
 }
 
 bool RxshLink::get_fresh_rtk_pvt(l1if_rtk_pvt_t& out) const {
     if (!has_fresh_rtk_pvt()) return false;
-    out = last_rtk_pvt_;
-    return true;
+    out = last_rtk_pvt_; return true;
 }
 
-void RxshLink::ingest_rtk_frame(const RFE_Header_t& hdr, const uint8_t* payload) {
-    if (hdr.pkt_type == PKT_TYPE_RTK_PVT && hdr.payload_len == sizeof(l1if_rtk_pvt_t)) {
-        std::memcpy(&last_rtk_pvt_, payload, sizeof(last_rtk_pvt_));
-        has_rtk_pvt_      = true;
-        last_rtk_rx_time_ = std::chrono::steady_clock::now();
-        const size_t n = strnlen(hdr.dev_tag, sizeof(hdr.dev_tag));
-        if (n > 5U && std::strncmp(hdr.dev_tag, "rtkd:", 5) == 0) {
-            last_rtkd_git_ci_.assign(hdr.dev_tag + 5, n - 5U);
-        }
+bool RxshLink::ingest_rtk_frame(const RFE_Header_t& hdr, const uint8_t* payload) {
+    if (hdr.pkt_type != PKT_TYPE_RTK_PVT) return true;
+    if (hdr.payload_len != sizeof(l1if_rtk_pvt_t)) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (has_rtk_pvt_ && hdr.seq_num == last_rtk_seq_ &&
+        std::memcmp(&last_rtk_pvt_, payload, sizeof(last_rtk_pvt_)) == 0 &&
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - last_rtk_rx_time_).count() < 500) {
+        return false;
     }
+    std::memcpy(&last_rtk_pvt_, payload, sizeof(last_rtk_pvt_));
+    has_rtk_pvt_ = true; last_rtk_seq_ = hdr.seq_num; last_rtk_rx_time_ = now;
+    const size_t n = strnlen(hdr.dev_tag, sizeof(hdr.dev_tag));
+    if (n > 5U && std::strncmp(hdr.dev_tag, "rtkd:", 5) == 0) last_rtkd_git_ci_.assign(hdr.dev_tag + 5, n - 5U);
+    return true;
 }
 
 void RxshLink::drop_c2_tcp(const char* reason) {
@@ -150,10 +146,7 @@ void RxshLink::send_c2(const std::string& cmd) {
         drop_c2_tcp(nullptr);
     }
     if (!c2_resolved_) c2_resolved_ = resolve_ipv4_host(target_host_, L1IF_PORT_C2_CMD, c2_addr_);
-    if (!c2_resolved_) {
-        log("[-] Unresolved C2 target: " + target_host_);
-        return;
-    }
+    if (!c2_resolved_) { log("[-] Unresolved C2 target: " + target_host_); return; }
     ssize_t sent = sendto(tx_fd_, cmd.data(), cmd.size(), 0,
                           reinterpret_cast<const sockaddr*>(&c2_addr_), sizeof(c2_addr_));
     if (sent > 0) log("[C2/UDP -> " + target_host_ + "] " + cmd);
@@ -237,7 +230,7 @@ void RxshLink::poll_udp_socket(int fd, const FrameCallback& on_frame) {
             }
         }
         const uint8_t* pl = buf + sizeof(RFE_Header_t);
-        ingest_rtk_frame(hdr, pl);
+        if (!ingest_rtk_frame(hdr, pl)) continue;
         if (!tcp_streaming_ || hdr.pkt_type == PKT_TYPE_RTK_PVT) {
             record_packet(buf, sizeof(RFE_Header_t) + hdr.payload_len);
             if (on_frame) on_frame(buf, hdr, pl);
@@ -282,9 +275,11 @@ void RxshLink::poll_c2_tcp(const FrameCallback& on_frame) {
             c2_tcp_rx_.erase(c2_tcp_rx_.begin());
             continue;
         }
-        ingest_rtk_frame(hdr, c2_tcp_rx_.data() + sizeof(RFE_Header_t));
-        record_packet(c2_tcp_rx_.data(), sizeof(RFE_Header_t) + hdr.payload_len);
-        if (on_frame) on_frame(c2_tcp_rx_.data(), hdr, c2_tcp_rx_.data() + sizeof(RFE_Header_t));
+        const uint8_t* pl = c2_tcp_rx_.data() + sizeof(RFE_Header_t);
+        if (ingest_rtk_frame(hdr, pl)) {
+            record_packet(c2_tcp_rx_.data(), sizeof(RFE_Header_t) + hdr.payload_len);
+            if (on_frame) on_frame(c2_tcp_rx_.data(), hdr, pl);
+        }
         c2_tcp_rx_.erase(c2_tcp_rx_.begin(), c2_tcp_rx_.begin() + static_cast<ptrdiff_t>(total_len));
     }
 }

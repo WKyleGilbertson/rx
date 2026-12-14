@@ -104,6 +104,17 @@ def audit_logs(nav_arg=None, trkd_path=None):
     ts_list, e_errs, n_errs, v_errs = [], [], [], []
     sv_counts, pdops, clk_ms_list = [], [], []
     waas_epochs = 0
+    # RTK sidecar (0x19) series
+    rtk_total = 0
+    rtk_fix_cnt = 0
+    rtk_flt_cnt = 0
+    rtk_sgl_cnt = 0
+    rtk_ratios, rtk_svs = [], []
+    rtk_fix_e, rtk_fix_n, rtk_fix_v = [], [], []
+    rtk_flt_e, rtk_flt_n, rtk_flt_v = [], [], []
+    rtk_all_e, rtk_all_n, rtk_all_v = [], [], []
+    rtk_git_ci = None
+    rtk_base_stid = None
     bin_stats = None
     source_label = nav_log_path
 
@@ -172,6 +183,40 @@ def audit_logs(nav_arg=None, trkd_path=None):
                     stack_rev_banner = msg["text"].strip()
                 if not os.path.exists(nav_log_path):
                     classify_event_line(msg["text"], None)
+            elif hdr.pkt_type == proto.PKT_TYPE_RTK_PVT:
+                rtk_total += 1
+                if rtk_git_ci is None and hdr.dev_tag.startswith("rtkd:"):
+                    rtk_git_ci = hdr.dev_tag
+                if rtk_base_stid is None and msg["base_stid"] > 0:
+                    rtk_base_stid = msg["base_stid"]
+                rtk_svs.append(msg["num_common_sv"])
+                ratio = msg["ratio"]
+                if math.isfinite(ratio) and ratio > 0.0:
+                    rtk_ratios.append(ratio)
+                state = msg["rtk_state"]
+                valid_pos = (
+                    math.isfinite(msg["lat_deg"]) and math.isfinite(msg["lon_deg"]) and
+                    math.isfinite(msg["alt_m"]) and
+                    (abs(msg["lat_deg"]) > 1e-6 or abs(msg["lon_deg"]) > 1e-6)
+                )
+                if state == 2:
+                    rtk_fix_cnt += 1
+                    if valid_pos:
+                        re_m = (msg["lon_deg"] - REF_LON) * DEG_TO_M_LON
+                        rn_m = (msg["lat_deg"] - REF_LAT) * DEG_TO_M_LAT
+                        ru_m = msg["alt_m"] - REF_ALT
+                        rtk_fix_e.append(re_m); rtk_fix_n.append(rn_m); rtk_fix_v.append(ru_m)
+                        rtk_all_e.append(re_m); rtk_all_n.append(rn_m); rtk_all_v.append(ru_m)
+                elif state == 1:
+                    rtk_flt_cnt += 1
+                    if valid_pos:
+                        re_m = (msg["lon_deg"] - REF_LON) * DEG_TO_M_LON
+                        rn_m = (msg["lat_deg"] - REF_LAT) * DEG_TO_M_LAT
+                        ru_m = msg["alt_m"] - REF_ALT
+                        rtk_flt_e.append(re_m); rtk_flt_n.append(rn_m); rtk_flt_v.append(ru_m)
+                        rtk_all_e.append(re_m); rtk_all_n.append(rn_m); rtk_all_v.append(ru_m)
+                else:
+                    rtk_sgl_cnt += 1
         if stack_rev_banner:
             nav_banners.append(stack_rev_banner)
         elif not nav_banners and status_sw:
@@ -274,6 +319,42 @@ def audit_logs(nav_arg=None, trkd_path=None):
     print(f"    EKF Resets    : {len(ekf_resets)}")
     print(f"    Outliers Drop : {len(outliers)}")
     print(f"    Evictions     : Lost Lock={evictions['Lost Lock']} | No Subframe Sync={evictions['No Subframe Sync']}")
+
+    if rtk_total > 0:
+        def fmt_enu_row(label, es, ns, us):
+            em, esd = mean_std(es)
+            nm, nsd = mean_std(ns)
+            um, usd = mean_std(us)
+            drms2 = 2.0 * math.sqrt(sum(e * e + n * n for e, n in zip(es, ns)) / len(es))
+            print(f"    {label:<14}: E={em:+.3f}±{esd:.3f} m | N={nm:+.3f}±{nsd:.3f} m | "
+                  f"U={um:+.3f}±{usd:.3f} m | 2DRMS={drms2:.3f} m")
+
+        p_fix = 100.0 * rtk_fix_cnt / rtk_total
+        p_flt = 100.0 * rtk_flt_cnt / rtk_total
+        p_sgl = 100.0 * rtk_sgl_cnt / rtk_total
+        print("\n[RTK SIDECAR] (0x19 RTK_PVT vs. Surveyed Reference)")
+        tag_str = rtk_git_ci if rtk_git_ci else "unknown"
+        stid_str = str(rtk_base_stid) if rtk_base_stid is not None else "N/A"
+        sv_str = f"{min(rtk_svs)}..{max(rtk_svs)}" if rtk_svs else "N/A"
+        print(f"    Sidecar Info  : {tag_str} | Base STID={stid_str} | Common SVs={sv_str}")
+        print(f"    RTK Epochs    : {rtk_total:,} total | FIX={rtk_fix_cnt:,} ({p_fix:.1f}%) | "
+              f"FLOAT={rtk_flt_cnt:,} ({p_flt:.1f}%) | SINGLE={rtk_sgl_cnt:,} ({p_sgl:.1f}%)")
+        if rtk_ratios:
+            sr = sorted(rtk_ratios)
+            mid = len(sr) // 2
+            med = sr[mid] if (len(sr) % 2 == 1) else 0.5 * (sr[mid - 1] + sr[mid])
+            print(f"    AR Ratio      : min={sr[0]:.2f} | med={med:.2f} | max={sr[-1]:.2f}")
+        else:
+            print("    AR Ratio      : N/A")
+        if rtk_fix_e:
+            fmt_enu_row("RTK FIX ENU", rtk_fix_e, rtk_fix_n, rtk_fix_v)
+        if rtk_flt_e:
+            fmt_enu_row("RTK FLOAT ENU", rtk_flt_e, rtk_flt_n, rtk_flt_v)
+        if rtk_all_e and (rtk_fix_e and rtk_flt_e):
+            fmt_enu_row("RTK ALL ENU", rtk_all_e, rtk_all_n, rtk_all_v)
+        elif not rtk_all_e:
+            print("    RTK ENU       : N/A (no FLOAT/FIX solutions)")
+
     print("=" * 76)
 
 

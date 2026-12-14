@@ -124,6 +124,17 @@ def pack_req_query(req_pkt_type: int, sub_id: int = 0, flags: int = 0, seq_num: 
     return pack_header(PKT_TYPE_REQ_QUERY, len(payload), seq_num=seq_num) + payload
 
 
+def pack_bin_record(pkt_type: int, payload: bytes, seq_num: int = 0,
+                    unix_time: Optional[int] = None, sample_tick: int = 0,
+                    dev_tag: str = "L1IF-CLIENT") -> bytes:
+    tag_b = dev_tag.encode("ascii")[:16].ljust(16, b"\x00")
+    ut = int(time.time()) if unix_time is None else int(unix_time)
+    hdr = struct.pack(FMT_HDR, pkt_type, 16368000, ut & 0xFFFFFFFF,
+                      sample_tick & 0xFFFFFFFF, seq_num & 0xFFFFFFFF, tag_b, len(payload))
+    frame = hdr + payload
+    return frame + struct.pack("<I", crc32q(frame))
+
+
 def decode_payload(pkt_type: int, payload: bytes) -> Optional[dict]:
     if pkt_type == PKT_TYPE_NAV_PVT_BIN and len(payload) == EXPECTED_SIZES[pkt_type]:
         v = struct.unpack(FMT_NAV_PVT, payload)
@@ -305,26 +316,41 @@ def _self_test() -> None:
     rtk_raw = struct.pack(FMT_RTK_PVT, 2, 7, 1, 0, 42, 50, 339230.0, 40.0, -105.2, 1674.5,
                           -7500.0, -10600.0, 120.0, 12.5, 0.005)
     rtk_dec = decode_payload(PKT_TYPE_RTK_PVT, rtk_raw)
-    assert rtk_dec is not None and rtk_dec["rtk_state"] == 2 and rtk_dec["num_common_sv"] == 7
+    assert rtk_dec is not None
+    assert rtk_dec["rtk_state"] == 2 and rtk_dec["num_common_sv"] == 7 and rtk_dec["ref_prn"] == 1
+    assert rtk_dec["base_stid"] == 42 and rtk_dec["base_age_ms"] == 50
+    assert abs(rtk_dec["tow_sec"] - 339230.0) < 1e-9
+    assert abs(rtk_dec["lat_deg"] - 40.0) < 1e-9 and abs(rtk_dec["lon_deg"] - (-105.2)) < 1e-9
+    assert abs(rtk_dec["alt_m"] - 1674.5) < 1e-9
+    assert abs(rtk_dec["enu_e_m"] - (-7500.0)) < 1e-3 and abs(rtk_dec["enu_n_m"] - (-10600.0)) < 1e-3
+    assert abs(rtk_dec["enu_u_m"] - 120.0) < 1e-3
+    assert abs(rtk_dec["ratio"] - 12.5) < 1e-5 and abs(rtk_dec["sigma_3d_m"] - 0.005) < 1e-6
     assert crc32q(b"123456789") == 0x3010BF7F
 
-    # Mid-file resync round-trip test
+    # Mid-file resync & framed 0x19 RTK_PVT CRC-32Q round-trip test
     p1 = struct.pack(FMT_DEBUG_MSG, 3, 0, 4, b"BOOT".ljust(160, b"\x00"))
-    h1 = pack_header(PKT_TYPE_DEBUG_MSG, len(p1), seq_num=1)
-    f1 = h1 + p1 + struct.pack("<I", crc32q(h1 + p1))
+    f1 = pack_bin_record(PKT_TYPE_DEBUG_MSG, p1, seq_num=1)
 
     p2 = struct.pack(FMT_DEBUG_MSG, 1, 0, 4, b"SYNC".ljust(160, b"\x00"))
-    h2 = pack_header(PKT_TYPE_DEBUG_MSG, len(p2), seq_num=2)
-    f2 = h2 + p2 + struct.pack("<I", crc32q(h2 + p2))
+    f2 = pack_bin_record(PKT_TYPE_DEBUG_MSG, p2, seq_num=2)
 
-    stream = f1 + b"\xDE\xAD\xBE\xEF\x18\x00\xFF" + f2 + b"\x12\x34"
+    f3 = pack_bin_record(PKT_TYPE_RTK_PVT, rtk_raw, seq_num=3, dev_tag="rtkd:deadbeef")
+    assert len(f3) == HDR_SIZE + 60 + 4
+
+    stream = f1 + b"\xDE\xAD\xBE\xEF\x18\x00\xFF" + f2 + f3 + b"\x12\x34"
     st: dict = {}
     out = list(iter_bin_bytes(stream, stats=st))
-    assert len(out) == 2
+    assert len(out) == 3
     assert decode_payload(out[0][0].pkt_type, out[0][1])["text"] == "BOOT"
     assert decode_payload(out[1][0].pkt_type, out[1][1])["text"] == "SYNC"
+    assert out[2][0].pkt_type == PKT_TYPE_RTK_PVT and out[2][0].dev_tag == "rtkd:deadbeef"
+    assert decode_payload(out[2][0].pkt_type, out[2][1])["ratio"] == rtk_dec["ratio"]
+    # Corrupting 1 byte inside 0x19 payload must fail CRC-32Q check
+    bad_f3 = bytearray(f3)
+    bad_f3[HDR_SIZE] ^= 0x01
+    assert len(list(iter_bin_bytes(bytes(bad_f3)))) == 0
     assert st["resync_events"] >= 1 and st["resync_bytes"] == 7
-    print(f"[PASS] l1if_proto.py (sizes verified, CRC-32Q=0x3010BF7F, mid-file resync OK)")
+    print(f"[PASS] l1if_proto.py (sizes verified, 0x19 RTK_PVT CRC-32Q OK, CRC-32Q=0x3010BF7F, mid-file resync OK)")
 
 
 if __name__ == "__main__":

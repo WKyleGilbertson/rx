@@ -57,7 +57,7 @@ private:
     void poll_c2_tcp(const FrameCallback& on_frame);
     void open_recorder(const std::string& rev_tag);
     void record_packet(const uint8_t* frame, size_t frame_len);
-    void ingest_rtk_frame(const RFE_Header_t& hdr, const uint8_t* payload);
+    bool ingest_rtk_frame(const RFE_Header_t& hdr, const uint8_t* payload);
 
     int ni_fd_ = -1;
     int mi_fd_ = -1;
@@ -82,6 +82,7 @@ private:
 
     l1if_rtk_pvt_t last_rtk_pvt_{};
     bool has_rtk_pvt_ = false;
+    uint32_t last_rtk_seq_ = 0;
     std::string last_rtkd_git_ci_;
     std::chrono::steady_clock::time_point last_rtk_rx_time_{};
 
