@@ -161,6 +161,8 @@ int main(int argc, char* argv[]) {
     };
 
     auto last_ntrip_try = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+    int ntrip_backoff_s = 5;
+    uint64_t ntrip_start_rtcm = 0;
     auto last_nav_try   = std::chrono::steady_clock::now() - std::chrono::seconds(10);
     auto last_status    = std::chrono::steady_clock::now();
     auto last_diag      = std::chrono::steady_clock::now() - std::chrono::seconds(5);
@@ -179,18 +181,30 @@ int main(int argc, char* argv[]) {
     while (g_running) {
         const auto now = std::chrono::steady_clock::now();
         if (has_conf && ntrip_cfg.enabled && !ntrip.is_connected() &&
-            std::chrono::duration_cast<std::chrono::seconds>(now - last_ntrip_try).count() >= 5) {
+            std::chrono::duration_cast<std::chrono::seconds>(now - last_ntrip_try).count() >= ntrip_backoff_s) {
             last_ntrip_try = now;
             if (ntrip.connect_caster(ntrip_cfg)) {
+                ntrip_start_rtcm = rtcm.stats().frames_ok;
                 std::printf("[+] NTRIP connected: %s:%d/%s\n",
                             ntrip_cfg.host.c_str(), ntrip_cfg.port, ntrip_cfg.mountpoint.c_str());
+                std::fflush(stdout);
+            } else {
+                ntrip_backoff_s = (ntrip_backoff_s < 150) ? (ntrip_backoff_s * 2) : 300;
+                std::printf("[-] NTRIP connect failed; retrying in %ds...\n", ntrip_backoff_s);
                 std::fflush(stdout);
             }
         }
         if (ntrip.is_connected()) {
             (void)ntrip.poll(rtcm);
+            if (rtcm.stats().frames_ok > ntrip_start_rtcm) {
+                ntrip_backoff_s = 5;
+            }
             if (!ntrip.is_connected()) {
-                std::printf("[-] NTRIP disconnected; retrying in 5s...\n");
+                last_ntrip_try = now;
+                if (rtcm.stats().frames_ok == ntrip_start_rtcm) {
+                    ntrip_backoff_s = (ntrip_backoff_s < 150) ? (ntrip_backoff_s * 2) : 300;
+                }
+                std::printf("[-] NTRIP disconnected; retrying in %ds...\n", ntrip_backoff_s);
                 std::fflush(stdout);
             }
         }
