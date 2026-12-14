@@ -9,8 +9,8 @@
   3. **Commit:** Run git commit only after the build/tests pass.
 
 ## 2. Host (`p2p`) vs. Target (`BeagleV`) Execution Boundaries
-- **Host (`kyle@p2p:~/bvf/rx`):** All code edits, unit tests (`make test`), RISC-V cross-compilation (`make -j16`), native host TUI (`make rxsh-host`), cross-platform desktop GUI (`make rxsh-gui`), host RTK sidecar (`make l1ifrtkd-host`), remote `.bin` recording (`rxsh --record logs` or `rxsh-gui`), and offline analysis (`audit_soak.py`, `plot_pvt_error.py`).
-- **Target (`beagle@BeagleV:~/lab/rx`):** Deploy-only (`git pull`, native build, `sudo make install-l1ifnavd`, `sudo make install-l1ifrtkd` / `install-rtk-service`, `sudo systemctl restart l1ifnavd`).
+- **Host (`kyle@p2p:~/bvf/rx`):** All code edits, unit tests (`make test`), RISC-V cross-compilation (`make -j16`), fast cross-build push (`make push-bvf`), native host TUI (`make rxsh-host`), cross-platform desktop GUI (`make rxsh-gui`), host RTK sidecar (`make l1ifrtkd-host`), remote `.bin` recording (`rxsh --record logs` or `rxsh-gui`), and offline analysis (`audit_soak.py`, `plot_pvt_error.py`).
+- **Target (`beagle@BeagleV:~/lab/rx`):** Deploy-only (`sudo make deploy-all` or `sudo make deploy-<target>` for compile-free install after `make push-bvf`, or `git pull` + native build + `sudo make install-*` / `install-rtk-service` fallback).
 - **Agent Guardrail:** Never SSH to `BeagleV`, never restart `l1iftrkd.service`, and never modify `/dev/shm/l1if_telemetry` or `inc/tracking_ipc.h` unless explicitly instructed.
 
 ## 3. Layer Boundaries & Ownership ("Where Things Live")
@@ -24,9 +24,9 @@
 - **Layers 2–3 — Headless Navigation Daemon (`l1ifnavd`, `src/l1ifnavd.cpp`, C++17, `systemd/l1ifnavd.service`):**
   - Acquisition & channel management: `AcqEng`, `Search{Manager,Scanner,Eviction,Handoff}`, `Channel{Manager,Sync,Ui,Obs}`, `NavDecoder`, `NavAlmanac`, `WaasDecoder`, `WaasCorrections`, `WaasIntegrity`, `WaasProtection`, `ConstellationManager`, `EepromStorage`, `NvramStorage`, `StartupManager`.
   - PVT, EKF, and telemetry: `EphemerisMath`, `ObsPreprocessor`, `ObsWaasWeighting`, `VelocitySolver`, `NavEkf`, `PvtSolver`, `NavEngine`, `NavEngineC2`, `NavPvtLoop`, `NetworkInterface`, `NtripClient`, `BinaryLogger`.
-  - Streams UDP `16368` (Nav), `16369` (1 kHz Accum, off by default), `16370` (Obs/Maint) and serves TCP/UDP `16367` C2 (`OK`/`ERR` replies, `STREAM ON|OFF` TCP telemetry push, `WAAS`, `VERSION`, `BINLOG ON|OFF`, etc.). Local `.bin` logging is **OFF by default** (on-demand via `--bin-log` or `BINLOG ON`).
+  - Streams UDP `16368` (Nav), `16369` (1 kHz Accum, off by default), `16370` (Obs/Maint) and serves TCP/UDP `16367` C2 (`OK`/`ERR` replies, `STREAM ON|OFF` TCP telemetry push, `WAAS`, `VERSION`, `BINLOG ON|OFF`, etc.). Local `.bin` logging is **OFF by default** (on-demand via `--bin-log` or `BINLOG ON`). Does **not** connect to NTRIP casters (`l1ifrtkd` is the sole NTRIP client).
 - **Phase 4 Isolated RTK Sidecar (`l1ifrtkd` / `l1ifrtkd-host`, `src/l1ifrtkd.cpp`, C++17, `systemd/l1ifrtkd.service`):**
-  - Strictly isolated from `l1iftrkd`, `l1ifnavd`, `/dev/shm/l1if_telemetry`, 1PPS steering, and DO-229E protection levels (uses a no-op `EepromStorage` stub; never writes EEPROM/NVRAM; systemd unit uses `After=l1ifnavd.service network-online.target` without `Requires=`, `WorkingDirectory=-/etc/l1if`, and `journald` logging).
+  - Strictly isolated from `l1iftrkd`, `l1ifnavd`, `/dev/shm/l1if_telemetry`, 1PPS steering, and DO-229E protection levels (uses a no-op `EepromStorage` stub; never writes EEPROM/NVRAM; systemd unit uses `After=l1ifnavd.service network-online.target` without `Requires=`, `WorkingDirectory=-/etc/l1if`, and `journald` logging). Sole NTRIP RTCMv3 client (with exponential reconnect backoff).
   - Modules: `RtcmDecoder` (MT 1005/1006 ARP, MT 1074/1077 GPS L1 MSM4/MSM7), `RtkLambda` (MLAMBDA integer ambiguity resolution + ratio test), `RtkSolver` + `RtkSolverEkf` (L1 double-difference EKF with cluster-anchored 1 ms slip healing, `base_pr` ephemeris alignment, clock-wrap ambiguity reset, and 1.0 m DD carrier innovation gate), `RtkSidecar`, `RtkNavLink`, `RtkDiag`, `RtkReplay` (reuses `EphemerisMath`, `NavDecoder`, `NavAlmanac`).
   - Ingests `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` via UDP `16370` or TCP `16367` `STREAM ON` (`--nav <host>`), pairs with NTRIP RTCMv3 (`--conf ntrip.conf`), and broadcasts 1 Hz `0x19 RTK_PVT` (`hdr.dev_tag = rtkd:<8-char-hash>`) on UDP `16368` (+ `127.0.0.1` loopback copy when broadcasting).
 - **Layer 4 — Thin Clients & Offline Tooling (`RxshLink`, `RxshFormat`, `rxsh`, `rxsh-gui`, `l1ifrtkd`, `tools/l1if_proto.py`, `tools/l1if_monitor.py`, `audit_soak.py`, `plot_pvt_error.py`):**
@@ -57,10 +57,12 @@
 - Static analysis (`cppcheck --enable=warning,style,performance,portability --error-exitcode=1` on `src/` and `inc/`): `make lint`
 - Host coverage (GCC `--coverage` + `-fcondition-coverage` when supported, built in `build/host_cov_$(HOST_TAG)`): `make coverage`
 - Cross-compile (`p2p` -> `riscv64`, includes `bin/l1ifrtkd` and `-lncursesw` `bin/rxsh`): `make -j16` (or `make l1ifrtkd` individually)
+- Cross-build & push to BeagleV (`p2p` -> target): `make push-bvf` cross-compiles all 5 RISC-V binaries (`l1iftrkd`, `l1ifnavd`, `l1ifrtkd`, `rxsh`, `seed_nvram`) and `rsync`s them to `$(BVF_USER)@$(BVF_HOST):$(BVF_DIR)/bin/` (defaults: `beagle@192.168.50.5:~/lab/rx/bin/`).
+- Compile-free BeagleV deploy (`BeagleV` only, zero compilation, `_STAMP_UPDATE` skipped for `deploy-%`): `sudo make deploy-<target>` (`deploy-l1iftrkd`, `deploy-l1ifnavd`, `deploy-l1ifrtkd`, `deploy-rxsh`, `deploy-seed_nvram`, `deploy-all`) verifies the executable in `bin/`, stops the corresponding systemd service, installs the binary, runs `daemon-reload`, and restarts the service.
 - Host RTK sidecar (`bin/$(HOST_TAG)/l1ifrtkd-host`, `version_stamp.o` in `build/host_rtkd_$(HOST_TAG)`): `make l1ifrtkd-host`
 - Host `ncursesw` TUI (`bin/$(HOST_TAG)/rxsh-host`, intermediates in `build/host_rxsh_$(HOST_TAG)`): `make rxsh-host`
 - Cross-platform ImGui/SDL2 GUI (`bin/$(HOST_TAG)/rxsh-gui`, intermediates in `build/host_gui_$(HOST_TAG)`): `make rxsh-gui`
-- Target RTK sidecar install: `sudo make install-l1ifrtkd` / `sudo make install-rtk-service` (`systemd/l1ifrtkd.service`)
+- Native target install fallback: `sudo make install-l1ifnavd` / `install-l1ifrtkd` / `install-rtk-service` (`systemd/l1ifrtkd.service`)
 - Every task must pass `make test`, `make test-riscv`, and `make -j16` (or `make l1ifrtkd` + `make l1ifrtkd-host` for RTK sidecar work) before committing (plus `make lint`, `make coverage`, and `make rxsh-host` / `make rxsh-gui` when modifying Layer 4 clients).
 
 ## 7. Reference Specs

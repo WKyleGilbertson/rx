@@ -9,8 +9,8 @@ The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigat
   * **Acquisition (`AcqEng` / `SearchManager`):** Hardware-accelerated UIO 16K FFT parallel code-phase search, Almanac-targeted single-bin channel mining, and automatic 20 s open-sky fallback when channels are idle.
   * **Navigation & WAAS Class Beta-1/2/3 (`NavDecoder` / `WaasDecoder` / `WaasCorrections` / `WaasIntegrity` / `WaasProtection` / `ObsPreprocessor` / `ObsWaasWeighting`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 0/1/2–5/7/9/10/18/24/25/26/27/28 fast, long-term, degradation, MT 18/26 IPP bilinear slant ionospheric grid, MT 27 service regions, MT 28 covariance, and DO-229E GEO ranging with UDRE/GIVEI variance weighting), HPL/VPL gating for Class Beta-2 LNAV/VNAV (`HAL = 556 m`, `VAL = 50 m`) and Class Beta-3 LPV / LPV-200 (`HAL = 40 m`, `VAL = 35 m`) with automatic phase-of-flight fail-down, runtime-selectable `WAAS OFF|BETA0|BETA1|BETA2|BETA3` modes (POF=4 soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
   * **PVT & Time Discipline (`PvtSolver` / `NavEkf` / `l1if_hal_spc`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM FDE, SiT5155 I2C DCTCXO frequency + phase discipline, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
-  * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `NavEngineC2` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), unified `CRC-32Q` binary wire & on-demand `.bin` disk logging (`inc/l1if_proto.h`, UDP `16368`–`16370`, TCP/UDP `16367` C2 with `OK`/`ERR` replies and optional TCP `STREAM ON` binary push), and optional NTRIP RTCMv3 ingest.
-* **`l1ifrtkd` / `l1ifrtkd-host` (Phase 4 Isolated RTK Sidecar — C++17, `systemd/l1ifrtkd.service` On-Board or Off-Board):** Standalone RTCMv3 NTRIP L1 double-difference RTK engine (`RtcmDecoder`, `RtkLambda`, `RtkSolver`/`RtkSolverEkf`) completely decoupled from `l1iftrkd`, `l1ifnavd`, 1PPS steering, and DO-229E integrity (`After=l1ifnavd.service network-online.target`, no `Requires=`, `WorkingDirectory=-/etc/l1if`, `journald` logging). Consumes `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` over UDP `16370` or TCP `16367` (`STREAM ON`), pairs with RTCMv3 MT 1005/1006 + MT 1074/1077 corrections, supports offline `.bin` + `.rtcm3` replay (`--replay`), `--diag` diagnostics, and `-v`/`--version` GitCI/GitTag reporting, and broadcasts 1 Hz `0x19 RTK_PVT` on UDP `16368` (`hdr.dev_tag = rtkd:<8-char-hash>`).
+  * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `NavEngineC2` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM) and unified `CRC-32Q` binary wire & on-demand `.bin` disk logging (`inc/l1if_proto.h`, UDP `16368`–`16370`, TCP/UDP `16367` C2 with `OK`/`ERR` replies and optional TCP `STREAM ON` binary push). Does not connect to NTRIP casters (`l1ifrtkd` is the sole NTRIP client).
+* **`l1ifrtkd` / `l1ifrtkd-host` (Phase 4 Isolated RTK Sidecar — C++17, `systemd/l1ifrtkd.service` On-Board or Off-Board):** Standalone RTCMv3 NTRIP L1 double-difference RTK engine (`RtcmDecoder`, `RtkLambda`, `RtkSolver`/`RtkSolverEkf`) completely decoupled from `l1iftrkd`, `l1ifnavd`, 1PPS steering, and DO-229E integrity (`After=l1ifnavd.service network-online.target`, no `Requires=`, `WorkingDirectory=-/etc/l1if`, `journald` logging; sole NTRIP client with exponential reconnect backoff). Consumes `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` over UDP `16370` or TCP `16367` (`STREAM ON`), pairs with RTCMv3 MT 1005/1006 + MT 1074/1077 corrections, supports offline `.bin` + `.rtcm3` replay (`--replay`), `--diag` diagnostics, and `-v`/`--version` GitCI/GitTag reporting, and broadcasts 1 Hz `0x19 RTK_PVT` on UDP `16368` (`hdr.dev_tag = rtkd:<8-char-hash>`).
 * **`rxsh`, `rxsh-gui` & Off-Board Tools (Layer 4 — Stateless Clients via `RxshLink` & `RxshFormat`):** Shared UDP/TCP C2 + revision-keyed `.bin` recorder (capturing both `0x12 NAV_PVT_BIN` and deduplicated `0x19 RTK_PVT` into the same `.bin` file) powering both the 3-page wide-character `ncursesw` dashboard (`rxsh` / `rxsh-host`, with aviation DDM coords & Page 2 RTK telemetry) and the cross-platform Dear ImGui + SDL2 desktop GUI (`rxsh-gui`, with aviation DDM coords, `us (m)` clock bias, 8-char GitCI hashes, `RTK SIDECAR` panel, right-justified `Prompt_I`/`Prompt_Q` + `Mag < A°`, and selectable/copyable telemetry & `SYS LOG (0x18)`), plus Python monitor/analysis scripts (`tools/l1if_proto.py`, `tools/l1if_monitor.py`, `audit_soak.py` with `[RTK SIDECAR]`, and `plot_pvt_error.py` with WAAS + RTK FLOAT/FIX ENU overlay) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
 
 ### Build, Test & Run
@@ -44,10 +44,17 @@ make rxsh-gui
 ./audit_soak.py logs/nav_<git>_<timestamp>.bin
 python3 plot_pvt_error.py logs/nav_<git>_<timestamp>.bin
 
-# Install systemd services & binaries on BeagleV-Fire
+# Fast cross-build & deploy workflow (recommended):
+# 1) On x86_64 host (p2p): cross-compile all 5 RISC-V binaries and rsync to BeagleV
+make push-bvf                    # Override target via BVF_USER / BVF_HOST / BVF_DIR
+
+# 2) On BeagleV-Fire (~/lab/rx): compile-free binary install & service restart
+sudo make deploy-all             # Or deploy-<l1iftrkd|l1ifnavd|l1ifrtkd|rxsh|seed_nvram>
+systemctl status l1iftrkd.service l1ifnavd.service l1ifrtkd.service
+
+# Native build & systemd unit install fallback on BeagleV-Fire
 sudo make install-service install-rxsh install-seed_nvram
 sudo make install-rtk-service   # Optional isolated RTK sidecar (systemd/l1ifrtkd.service + /etc/l1if/ntrip.conf)
-systemctl status l1iftrkd.service l1ifnavd.service l1ifrtkd.service
 
 # Local TUI on BeagleV-Fire (zero impact on running daemons)
 rxsh

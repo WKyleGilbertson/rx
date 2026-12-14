@@ -1,4 +1,7 @@
 HOST_ARCH := $(shell uname -m)
+BVF_USER  ?= beagle
+BVF_HOST  ?= 192.168.50.5
+BVF_DIR   ?= ~/lab/rx
 ifneq ($(HOST_ARCH),riscv64)
     CROSS_COMPILE ?= riscv64-linux-gnu-
     SYSROOT       ?= $(HOME)/bvf/sysroot
@@ -36,7 +39,7 @@ PREFIX   ?= /usr/local
 VERSION_SRC = $(BUILD_DIR)/version_stamp.c
 VERSION_OBJ = $(BUILD_DIR)/version_stamp.o
 
-ifneq ($(MAKECMDGOALS),clean)
+ifeq ($(filter clean deploy-%,$(firstword $(MAKECMDGOALS))),)
 _STAMP_UPDATE := $(shell mkdir -p $(BUILD_DIR); \
     printf 'const char L1IF_BUILD_GIT_HASH[] = "%s";\nconst char L1IF_BUILD_DATE[] = "%s";\n' \
         "$(GIT_HASH)" "$(BUILD_DATE)" > $(VERSION_SRC).tmp; \
@@ -110,7 +113,8 @@ RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
             $(BUILD_DIR)/NavAlmanac.o
 
 .PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd l1ifrtkd l1ifrtkd-host seed_nvram clean test test-build test-riscv lint coverage \
-        install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-l1ifrtkd install-seed_nvram install-service install-rtk-service
+        install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-l1ifrtkd install-seed_nvram install-service install-rtk-service \
+        push-bvf deploy-l1iftrkd deploy-l1ifnavd deploy-l1ifrtkd deploy-rxsh deploy-seed_nvram deploy-all
 
 all: rxsh l1iftrkd l1ifnavd l1ifrtkd seed_nvram
 
@@ -210,6 +214,52 @@ install-rtk-service: $(BIN_DIR)/l1ifrtkd
 	install -m 0644 systemd/l1ifrtkd.service /etc/systemd/system/l1ifrtkd.service
 	systemctl daemon-reload
 	systemctl enable --now l1ifrtkd.service
+
+push-bvf: all
+	ssh $(BVF_USER)@$(BVF_HOST) "mkdir -p $(BVF_DIR)/bin"
+	rsync -avz $(BIN_DIR)/l1iftrkd $(BIN_DIR)/l1ifnavd $(BIN_DIR)/l1ifrtkd $(BIN_DIR)/rxsh $(BIN_DIR)/seed_nvram \
+		$(BVF_USER)@$(BVF_HOST):$(BVF_DIR)/bin/
+
+deploy-l1iftrkd:
+	@test -x $(BIN_DIR)/l1iftrkd || { echo "[-] Missing executable $(BIN_DIR)/l1iftrkd (run 'make push-bvf' from host first)"; exit 1; }
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	-systemctl stop l1iftrkd.service 2>/dev/null || true
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1iftrkd $(DESTDIR)$(PREFIX)/sbin/l1iftrkd
+	-systemctl daemon-reload 2>/dev/null || true
+	-systemctl start l1iftrkd.service 2>/dev/null || true
+
+deploy-l1ifnavd:
+	@test -x $(BIN_DIR)/l1ifnavd || { echo "[-] Missing executable $(BIN_DIR)/l1ifnavd (run 'make push-bvf' from host first)"; exit 1; }
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	-systemctl stop l1ifnavd.service 2>/dev/null || true
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1ifnavd $(DESTDIR)$(PREFIX)/sbin/l1ifnavd
+	-systemctl daemon-reload 2>/dev/null || true
+	-systemctl start l1ifnavd.service 2>/dev/null || true
+
+deploy-l1ifrtkd:
+	@test -x $(BIN_DIR)/l1ifrtkd || { echo "[-] Missing executable $(BIN_DIR)/l1ifrtkd (run 'make push-bvf' from host first)"; exit 1; }
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	-systemctl stop l1ifrtkd.service 2>/dev/null || true
+	install -d $(DESTDIR)$(PREFIX)/sbin
+	install -m 0755 $(BIN_DIR)/l1ifrtkd $(DESTDIR)$(PREFIX)/sbin/l1ifrtkd
+	-systemctl daemon-reload 2>/dev/null || true
+	-systemctl start l1ifrtkd.service 2>/dev/null || true
+
+deploy-rxsh:
+	@test -x $(BIN_DIR)/rxsh || { echo "[-] Missing executable $(BIN_DIR)/rxsh (run 'make push-bvf' from host first)"; exit 1; }
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BIN_DIR)/rxsh $(DESTDIR)$(PREFIX)/bin/rxsh
+
+deploy-seed_nvram:
+	@test -x $(BIN_DIR)/seed_nvram || { echo "[-] Missing executable $(BIN_DIR)/seed_nvram (run 'make push-bvf' from host first)"; exit 1; }
+	@test $$(id -u) -eq 0 || { echo "Run with sudo: sudo make $@"; exit 1; }
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 0755 $(BIN_DIR)/seed_nvram $(DESTDIR)$(PREFIX)/bin/seed_nvram
+
+deploy-all: deploy-l1iftrkd deploy-l1ifnavd deploy-l1ifrtkd deploy-rxsh deploy-seed_nvram
 
 clean:
 	rm -rf build $(BIN_DIR)
