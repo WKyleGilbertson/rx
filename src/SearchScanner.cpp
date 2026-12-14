@@ -98,9 +98,11 @@ void SearchManager::trigger_open_sky_scan(std::function<void(const std::string&)
             });
         }
 
-        for (int w_prn : {131, 133, 135, 138}) {
-            if (!currently_tracked.count((uint8_t)w_prn)) {
-                scan_list.push_back({w_prn, -3, 3, 45.0});
+        if (waas_mode_.load() != WaasMode::OFF) {
+            for (int w_prn : {131, 133, 135, 138}) {
+                if (!currently_tracked.count((uint8_t)w_prn)) {
+                    scan_list.push_back({w_prn, -3, 3, 45.0});
+                }
             }
         }
 

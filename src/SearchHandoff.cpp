@@ -71,14 +71,16 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         for (const auto& mc : mined) {
             targets.push_back({mc.prn, mc.doppler_hz, 0.0, 12.0});
         }
-        double tcxo_dop = -mine_pvt.clock_drift_ppb * 1.57542;
-        for (uint8_t w_prn : {131, 133, 135}) {
-            bool in_targets = false;
-            for (const auto& existing : targets) {
-                if (existing.prn == w_prn) { in_targets = true; break; }
-            }
-            if (!in_targets) {
-                targets.push_back({w_prn, tcxo_dop, 0.0, 12.0});
+        if (waas_mode_.load() != WaasMode::OFF) {
+            double tcxo_dop = -mine_pvt.clock_drift_ppb * 1.57542;
+            for (uint8_t w_prn : {131, 133, 135}) {
+                bool in_targets = false;
+                for (const auto& existing : targets) {
+                    if (existing.prn == w_prn) { in_targets = true; break; }
+                }
+                if (!in_targets) {
+                    targets.push_back({w_prn, tcxo_dop, 0.0, 12.0});
+                }
             }
         }
     }
