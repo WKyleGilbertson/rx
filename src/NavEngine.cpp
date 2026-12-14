@@ -91,11 +91,6 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
     hal_pps_init(&pps_disc_);
     search_mgr_.set_receiver_state(last_pvt_);
 
-    std::string ntrip_status;
-    net_if_.load_and_connect_ntrip("ntrip.conf", ntrip_status);
-    if (ui_log_cb_) ui_log_cb_(ntrip_status);
-    if (debug_log_cb_) debug_log_cb_(ntrip_status);
-
     return true;
 }
 
@@ -118,17 +113,6 @@ void NavEngine::shutdown() {
 }
 
 bool NavEngine::step() {
-    std::vector<uint16_t> rtcm_msgs;
-    int ntrip_bytes = net_if_.poll_ntrip(rtcm_msgs);
-    if (ntrip_bytes > 0) {
-        for (uint16_t mt : rtcm_msgs) {
-            if (net_if_.get_rtcm_frame_count() <= 15 && ui_log_cb_) {
-                ui_log_cb_("[RTCM] Valid RTCMv3 Message Type " + std::to_string(mt) +
-                           " (Total: " + std::to_string(net_if_.get_rtcm_frame_count()) + ")");
-            }
-        }
-    }
-
     std::set<uint8_t> currently_tracked;
     for (int c = 0; c < NUM_CHANNELS; c++) {
         if (snap_.channels[c].state != TrackingState::IDLE && snap_.channels[c].prn > 0) {
