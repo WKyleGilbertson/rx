@@ -115,7 +115,8 @@ struct RxshUiState {
                 d.i_prompt = s.i_prompt; d.q_prompt = s.q_prompt;
                 d.smooth_mag = s.smooth_mag; d.smooth_angle_deg = s.smooth_angle_deg;
                 d.parity_pass = s.parity_pass; d.parity_fail = s.parity_fail;
-                if (d.prn > 0 && d.eph_locked) pvt.used_prns.push_back(d.prn);
+                if (d.prn > 0 && d.eph_locked && RxshLink::is_active_channel_state(d.state_str))
+                    pvt.used_prns.push_back(d.prn);
             }
             got_telemetry = true;
         } else if (hdr.pkt_type == PKT_TYPE_SYNC_OBS &&
@@ -125,6 +126,7 @@ struct RxshUiState {
             sky_targets.clear();
             int cnt = std::min<int>(obs.num_svs, L1IF_PROTO_MAX_CH);
             for (int i = 0; i < cnt; ++i) {
+                if (obs.svs[i].prn == 0) continue;
                 SeedTarget t{};
                 t.prn = obs.svs[i].prn; t.doppler_hz = obs.svs[i].doppler_hz; t.snr = obs.svs[i].cn0_dbhz;
                 sky_targets.push_back(t);
@@ -256,6 +258,7 @@ int main(int argc, char* argv[]) {
             if (pvt_age_ms > 3000) {
                 st.pvt.valid = false; st.pvt.vel_valid = false; st.pvt.provisional = true;
                 st.pvt.num_sats = static_cast<int>(st.pvt.used_prns.size());
+                st.sky_targets.clear();
                 st.got_telemetry = true;
             }
         }
@@ -271,7 +274,7 @@ int main(int argc, char* argv[]) {
             } else if (st.current_page == 3) {
                 int active_gps = 0, active_waas = 0;
                 for (int c = 0; c < NUM_CHANNELS; ++c) {
-                    if (st.ui_chans[c].state_str != "IDLE" && st.ui_chans[c].prn > 0) {
+                    if (RxshLink::is_active_channel_state(st.ui_chans[c].state_str) && st.ui_chans[c].prn > 0) {
                         if (st.ui_chans[c].prn <= 32) active_gps++; else active_waas++;
                     }
                 }

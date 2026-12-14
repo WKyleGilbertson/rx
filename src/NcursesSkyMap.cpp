@@ -1,4 +1,5 @@
 #include "NcursesDisplay.hpp"
+#include "RxshLink.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -52,7 +53,7 @@ void NcursesDisplay::render_page3(const std::vector<SeedTarget>& targets,
         std::string status = "SKY VIS";
         short color = PAIR_NEUTRAL;
         for (const auto& ch : chans) {
-            if (ch.state_str != "IDLE  " && ch.state_str != "IDLE" && (int)ch.prn == p) {
+            if (RxshLink::is_active_channel_state(ch.state_str) && (int)ch.prn == p) {
                 snr = ch.cn0;
                 doppler_hz = ch.doppler;
                 if (is_sbas && ch.eph_locked) has_eph = true;

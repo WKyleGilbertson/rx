@@ -23,6 +23,13 @@ constexpr int kTcpSendFlags = 0;
 RxshLink::~RxshLink() { shutdown(); }
 void RxshLink::log(const std::string& msg) { if (log_cb_) log_cb_(msg); }
 
+bool RxshLink::is_active_channel_state(const std::string& state_str) {
+    size_t first = 0, last = state_str.size();
+    while (first < last && std::isspace(static_cast<unsigned char>(state_str[first]))) ++first;
+    while (last > first && std::isspace(static_cast<unsigned char>(state_str[last - 1]))) --last;
+    return (first < last) && (state_str.compare(first, last - first, "IDLE") != 0);
+}
+
 int RxshLink::open_udp_rx_socket(uint16_t port) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) return -1;

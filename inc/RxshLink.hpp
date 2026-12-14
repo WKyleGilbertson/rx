@@ -38,6 +38,7 @@ public:
     void close_recorder();
 
     static constexpr int64_t kRtkStaleMs = 5000;
+    static bool is_active_channel_state(const std::string& state_str);
 
     bool is_resolved() const { return c2_resolved_; }
     const std::string& target_host() const { return target_host_; }
