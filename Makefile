@@ -108,6 +108,7 @@ RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
             $(BUILD_DIR)/RtkLambda.o \
             $(BUILD_DIR)/RtkSolver.o \
             $(BUILD_DIR)/RtkSolverEkf.o \
+            $(BUILD_DIR)/RtkSolverUtil.o \
             $(BUILD_DIR)/EphemerisMath.o \
             $(BUILD_DIR)/NavDecoder.o \
             $(BUILD_DIR)/NavAlmanac.o
@@ -365,7 +366,7 @@ HOST_RTKD_DIR     := build/host_rtkd_$(HOST_TAG)
 HOST_RTKD_VER_OBJ := $(HOST_RTKD_DIR)/version_stamp.o
 RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkDiag.cpp src/RtkNavLink.cpp src/RtkReplay.cpp \
                   src/RtcmDecoder.cpp src/RtkLambda.cpp src/RtkSolver.cpp \
-                  src/RtkSolverEkf.cpp src/EphemerisMath.cpp \
+                  src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/EphemerisMath.cpp \
                   src/NavDecoder.cpp src/NavAlmanac.cpp
 
 $(HOST_RTKD_DIR):
@@ -541,9 +542,9 @@ $(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_rtk_solver: tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp tests/RtkSimWorld.hpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkLambda.cpp src/EphemerisMath.cpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/EphemerisMath.hpp inc/Ephemeris.h
+$(HOST_TEST_DIR)/test_rtk_solver: tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp tests/RtkSimWorld.hpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/EphemerisMath.hpp inc/Ephemeris.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkLambda.cpp src/EphemerisMath.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_rxsh_format: tests/test_rxsh_format.cpp src/RxshFormat.cpp inc/RxshFormat.hpp
 	mkdir -p $(HOST_TEST_DIR)

@@ -88,6 +88,8 @@ public:
     void reset();
     void set_config(const RtkConfig& cfg) { cfg_ = cfg; }
     const RtkConfig& config() const { return cfg_; }
+    void set_iono_params(const IonoParams& iono) { iono_ = iono; }
+    const IonoParams& iono_params() const { return iono_; }
     bool is_initialized() const { return initialized_; }
     uint8_t ref_prn() const { return ref_prn_; }
     RtkSvDrop last_sv_status(uint8_t prn) const {
@@ -96,6 +98,12 @@ public:
     bool last_sv_slip(uint8_t prn) const {
         return (prn >= 1U && prn <= 32U) ? last_sv_slip_[prn] : false;
     }
+    bool last_sv_fixed(uint8_t prn) const {
+        return (prn >= 1U && prn <= 32U) ? sv_fixed_[prn] : false;
+    }
+
+    // Standard-atmosphere Saastamoinen slant tropospheric delay (meters).
+    static double saastamoinen_tropo_m(double el_deg, double h_m);
 
     // Helper: compute satellite ECEF positions (Sagnac-corrected) & elevations via EphemerisMath.
     static std::vector<RtkSatState> compute_sat_states(
@@ -128,12 +136,30 @@ private:
         bool    slip      = false;
     };
 
+    struct AtmoRef {
+        double r_lat        = 0.0;
+        double r_lon        = 0.0;
+        double r_alt        = 0.0;
+        double b_lat        = 0.0;
+        double b_lon        = 0.0;
+        double b_alt        = 0.0;
+        double sd_tropo_ref = 0.0;
+        double sd_iono_ref  = 0.0;
+    };
+
     static bool chol_factor(size_t n, const std::vector<double>& A, std::vector<double>& L);
     static void chol_solve_vec(size_t n, const std::vector<double>& L,
                                const std::vector<double>& b, std::vector<double>& x);
     static double geom_range(double sx, double sy, double sz, double rx, double ry, double rz);
     static double sd_var(double sigma0, double el_deg);
     static size_t select_ref_idx(const std::vector<MatchedSat>& sats);
+    size_t select_ref_idx_for_epoch(const std::vector<MatchedSat>& sats) const;
+
+    AtmoRef make_atmo_ref(const MatchedSat& ref, const double rx[3],
+                          const RtcmBaseStation& base_arp) const;
+    void compute_dd_atmo(const MatchedSat& s, const double rx[3],
+                         const RtcmBaseStation& base_arp, const AtmoRef& aref,
+                         double& dd_tropo, double& dd_iono) const;
 
     bool solve_dd_code_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
                            const RtcmBaseStation& base_arp, double rx[3]) const;
@@ -141,18 +167,22 @@ private:
                               const RtcmBaseStation& base_arp) const;
     bool seed_position_wls(const std::vector<MatchedSat>& sats, size_t ref_idx,
                            const RtcmBaseStation& base_arp);
-    void reconcile_states(const std::vector<MatchedSat>& sats, size_t ref_idx, double dt_sec);
+    void reconcile_states(const std::vector<MatchedSat>& sats, size_t ref_idx, double dt_sec,
+                          std::vector<bool>& is_fresh, bool& ref_lost);
     bool ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_idx,
-                       const RtcmBaseStation& base_arp, bool& had_slip, double max_code_rms);
+                       const RtcmBaseStation& base_arp, std::vector<bool>& ekf_slipped,
+                       double max_code_rms);
 
-    RtkConfig cfg_;
-    bool      initialized_     = false;
-    double    last_tow_sec_    = -1.0;
-    double    prev_sd_clk_m_   = 0.0;
-    bool      has_prev_sd_clk_ = false;
-    uint8_t   ref_prn_         = 0;
-    int       fix_confirm_cnt_ = 0;
-    bool      in_fixed_        = false;
+    RtkConfig  cfg_;
+    IonoParams iono_{};
+    bool       initialized_     = false;
+    double     last_tow_sec_    = -1.0;
+    double     cur_tow_sec_     = 0.0;
+    double     prev_sd_clk_m_   = 0.0;
+    bool       has_prev_sd_clk_ = false;
+    uint8_t    ref_prn_         = 0;
+    int        fix_confirm_cnt_ = 0;
+    bool       in_fixed_        = false;
 
     std::vector<uint8_t> active_prns_; // Non-ref PRNs matching state indices 3..3+m-1
     std::vector<double>  x_;           // [rx_x, rx_y, rx_z, N_dd_0..N_dd_{m-1}]
@@ -162,4 +192,5 @@ private:
     std::array<bool, 33>      has_prev_base_lock_{};
     std::array<RtkSvDrop, 33> last_sv_status_{};
     std::array<bool, 33>      last_sv_slip_{};
+    std::array<bool, 33>      sv_fixed_{};
 };

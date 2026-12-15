@@ -76,7 +76,10 @@ void test_cycle_slip_and_ref_handoff() {
         assert(sol.valid && sol.num_common_sv == 7);
         if (ep == 0) initial_ref = sol.ref_prn;
         if (ep == 19) assert(sol.status == RtkStatus::FIXED);
-        if (ep == 20) assert(sol.status == RtkStatus::FLOAT);
+        if (ep == 20) {
+            assert(sol.status == RtkStatus::FIXED && !solver.last_sv_fixed(14U));
+            for (int i = 0; i < 3; ++i) assert(std::fabs(sol.baseline_enu_m[i] - world.true_enu[i]) < 0.02);
+        }
         if (ep == 27) assert(sol.status == RtkStatus::FIXED);
         if (ep >= 28) {
             assert(sol.ref_prn == 3U && sol.ref_prn != initial_ref && sol.status == RtkStatus::FIXED && sol.ratio >= 3.0);
@@ -279,9 +282,7 @@ void test_outage_and_float_jump_reset() {
     assert(!bad.valid && bad.status == RtkStatus::NONE && !solver.is_initialized());
     std::printf("  [Outage & Jump Guard] <4-SV reset, +25m re-seed -> FIXED, 200m blowup rejected\n");
 }
-
 } // namespace
-
 int main() {
     test_rtk_lambda();
     test_synthetic_l1_rtk();
@@ -292,6 +293,7 @@ int main() {
     test_drifting_tcxo();
     test_fix_gate_5sv_and_3epoch_hold();
     test_outage_and_float_jump_reset();
+    test_diff_tropo_iono_and_slip_retention();
     std::printf("[PASS] test_rtk_solver\n");
     return 0;
 }

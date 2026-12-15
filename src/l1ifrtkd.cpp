@@ -96,25 +96,19 @@ int main(int argc, char* argv[]) {
     sockaddr_in tx_addr{};
     const int tx_fd = open_rtk_udp_tx(tx_host, L1IF_PORT_PVT_NI, &tx_addr);
     if ((!use_tcp_nav && rx_fd < 0) || tx_fd < 0) {
-        std::fprintf(stderr, "[-] Failed to open UDP sockets (RX:%u TX:%u)\n",
-                     L1IF_PORT_MI_OBS, L1IF_PORT_PVT_NI);
+        std::fprintf(stderr, "[-] Failed to open UDP sockets (RX:%u TX:%u)\n", L1IF_PORT_MI_OBS, L1IF_PORT_PVT_NI);
         if (rx_fd >= 0) close(rx_fd);
         if (tx_fd >= 0) close(tx_fd);
         return 1;
     }
-
     const bool send_loopback = (tx_host == "255.255.255.255");
     sockaddr_in lo_addr{};
     if (send_loopback) {
-        lo_addr.sin_family = AF_INET;
-        lo_addr.sin_port   = htons(L1IF_PORT_PVT_NI);
+        lo_addr.sin_family = AF_INET; lo_addr.sin_port = htons(L1IF_PORT_PVT_NI);
         inet_pton(AF_INET, "127.0.0.1", &lo_addr.sin_addr);
     }
-
     FILE* log_fp = log_path.empty() ? nullptr : std::fopen(log_path.c_str(), "wb");
-    if (!log_path.empty() && !log_fp) {
-        std::fprintf(stderr, "[-] Failed to open log file %s\n", log_path.c_str());
-    }
+    if (!log_path.empty() && !log_fp) std::fprintf(stderr, "[-] Failed to open log file %s\n", log_path.c_str());
 
     RtkNtripStream ntrip;
     RtkNavTcpStream nav_tcp;
@@ -247,6 +241,8 @@ int main(int argc, char* argv[]) {
                 if (dt < best_dt) { best_dt = dt; best_obs = &o; }
             }
             if (best_obs) {
+                const IonoParams iono = eph_bank.iono_params();
+                if (iono.isValid) solver.set_iono_params(iono);
                 const auto ephs = eph_bank.snapshot();
                 const auto robs = sync_obs_to_rover_obs(*best_obs);
                 const auto svs  = RtkSolver::compute_sat_states(best_obs->rx_tow_sec, ephs, base_arp, base_ep);
@@ -282,18 +278,12 @@ int main(int argc, char* argv[]) {
                         static_cast<unsigned long long>(obs_rx_count),
                         static_cast<unsigned long long>(rtcm.stats().frames_ok));
             if (last_sol.valid) {
-                const double sig = (last_sol.status == RtkStatus::FIXED)
-                                       ? last_sol.fixed_sigma_3d_m
-                                       : last_sol.float_sigma_3d_m;
+                const double sig = (last_sol.status == RtkStatus::FIXED) ? last_sol.fixed_sigma_3d_m : last_sol.float_sigma_3d_m;
                 std::printf(" | enu=(%+.2f,%+.2f,%+.2f)m sig=%.3fm",
-                            last_sol.baseline_enu_m[0], last_sol.baseline_enu_m[1],
-                            last_sol.baseline_enu_m[2], sig);
+                            last_sol.baseline_enu_m[0], last_sol.baseline_enu_m[1], last_sol.baseline_enu_m[2], sig);
             }
-            if (diag_mode) {
-                print_rtk_diag_status(base_arp.valid, base_ep.valid, eph_bank.valid_count(), rtcm.stats());
-            }
-            std::printf("\n");
-            std::fflush(stdout);
+            if (diag_mode) print_rtk_diag_status(base_arp.valid, base_ep.valid, eph_bank.valid_count(), rtcm.stats());
+            std::printf("\n"); std::fflush(stdout);
         }
         usleep(20000);
     }

@@ -79,6 +79,8 @@ int run_rtk_replay(const std::string& nav_bin_path, const std::string& rtcm_path
                             if (dt < best_dt) { best_dt = dt; best_b = &be; }
                         }
                         if (best_b && std::fabs(best_b->tow_sec - last_base_tow) > 1e-3) {
+                            const IonoParams iono = eph_bank.iono_params();
+                            if (iono.isValid) solver.set_iono_params(iono);
                             const auto robs = sync_obs_to_rover_obs(obs);
                             const auto svs  = RtkSolver::compute_sat_states(obs.rx_tow_sec, eph_bank.snapshot(), base_arp, *best_b);
                             const RtkSolution sol = solver.process_epoch(obs.rx_tow_sec, robs, *best_b, base_arp, svs);

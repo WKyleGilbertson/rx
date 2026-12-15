@@ -76,6 +76,7 @@ public:
     void ingest_raw_nav(const l1if_raw_nav_frame_t& raw);
     std::vector<Ephemeris> snapshot() const;
     size_t valid_count() const;
+    IonoParams iono_params() const;
 
 private:
     std::array<std::unique_ptr<NavDecoder>, 33> decoders_;

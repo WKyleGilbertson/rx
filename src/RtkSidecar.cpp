@@ -1,5 +1,6 @@
 #include "RtkSidecar.hpp"
 #include "version.h"
+#include "ConstellationManager.hpp"
 #include "EphemerisMath.hpp"
 #include <algorithm>
 #include <cerrno>
@@ -235,6 +236,10 @@ size_t RtkEphemerisBank::valid_count() const {
         if (decoders_[static_cast<size_t>(prn)] && decoders_[static_cast<size_t>(prn)]->has_ephemeris()) ++cnt;
     }
     return cnt;
+}
+
+IonoParams RtkEphemerisBank::iono_params() const {
+    return ConstellationManager::getInstance().getIono();
 }
 
 std::vector<RtkRoverObs> sync_obs_to_rover_obs(const l1if_sync_obs_t& obs) {
