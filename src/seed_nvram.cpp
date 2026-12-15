@@ -1,17 +1,15 @@
 #include <iostream>
-#include <fstream>
+#include <iomanip>
 #include <chrono>
-#include <fcntl.h>
-#include <unistd.h>
-#include <cstring>
 #include "NvramStorage.h"
 
 int main() {
     HotStartNavState state = {};
     state.magic = 0x484F5453; // "HOTS"
-    state.last_lat_deg = 39.983378321868884;
-    state.last_lon_deg = -105.13598495162547;
-    state.last_alt_m = 1625.0f;
+    // 9.78-hour RTK-surveyed antenna phase center (Louisville, CO; WGS-84)
+    state.last_lat_deg = 39.98337652;
+    state.last_lon_deg = -105.13598834;
+    state.last_alt_m = 1629.707f;
 
     // Grab live system epoch time (synced to RTC)
     auto now = std::chrono::system_clock::now();
@@ -21,8 +19,11 @@ int main() {
 
     if (hal_nvram_save(state)) {
         std::cout << "[+] Successfully wrote Louisville test fix to MAX31343 SRAM." << std::endl;
-        std::cout << "    Lat:  " << state.last_lat_deg << std::endl;
-        std::cout << "    Lon:  " << state.last_lon_deg << std::endl;
+        std::cout << std::fixed << std::setprecision(8)
+                  << "    Lat:  " << state.last_lat_deg << std::endl
+                  << "    Lon:  " << state.last_lon_deg << std::endl
+                  << std::setprecision(3)
+                  << "    Alt:  " << state.last_alt_m << " m" << std::endl;
         std::cout << "    Time: " << state.rtc_unix_sec << " (Unix s)" << std::endl;
         return 0;
     } else {

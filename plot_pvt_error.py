@@ -21,10 +21,10 @@ try:
 except ImportError:
     proto = None
 
-# RTK-surveyed antenna phase center (Louisville, CO)
-REF_LAT = 39.98337976
-REF_LON = -105.13598915
-REF_ALT = 1632.799
+# 9.78-hour RTK-surveyed antenna phase center (Louisville, CO; WGS-84)
+REF_LAT = 39.98337652
+REF_LON = -105.13598834
+REF_ALT = 1629.707
 DEG_TO_M_LAT = 111034.6
 DEG_TO_M_LON = 111319.5 * math.cos(math.radians(REF_LAT))
 C_MPS = 299792458.0
