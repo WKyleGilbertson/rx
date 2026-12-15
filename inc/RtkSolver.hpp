@@ -26,9 +26,10 @@ enum class RtkSvDrop : uint8_t {
 
 struct RtkConfig {
     double max_age_diff_sec      = 0.25;  // Max |rover_tow - base_tow|
-    double el_mask_deg           = 10.0;  // Elevation cutoff (deg)
+    double el_mask_deg           = 15.0;  // Elevation cutoff (deg)
     double code_sigma_m          = 0.5;   // Zenith SD code noise (m)
     double carrier_sigma_m       = 0.005; // Zenith SD carrier noise (m)
+    double baseline_iono_ppm     = 1.5;   // Zenith L1 diff iono/tropo 1-sigma (mm/km)
     double pos_process_noise_mps = 0.0;   // Rover position RW (0 = static)
     double init_pos_sigma_m      = 50.0;  // Initial position sigma after WLS seed (m)
     double init_amb_sigma_cyc    = 50.0;  // Initial DD ambiguity sigma (cycles)

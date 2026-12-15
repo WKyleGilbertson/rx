@@ -99,9 +99,8 @@ void RtkSolver::reconcile_states(const std::vector<MatchedSat>& sats, size_t ref
     const size_t n_new = 3 + m_new;
 
     auto find_old_col = [&](uint8_t prn) -> int {
-        for (size_t i = 0; i < active_prns_.size(); ++i) {
+        for (size_t i = 0; i < active_prns_.size(); ++i)
             if (active_prns_[i] == prn) return static_cast<int>(3 + i);
-        }
         return -1;
     };
 
@@ -135,16 +134,10 @@ void RtkSolver::reconcile_states(const std::vector<MatchedSat>& sats, size_t ref
                 if (oc >= 0) {
                     T[row * n_old + static_cast<size_t>(oc)]              =  1.0;
                     T[row * n_old + static_cast<size_t>(new_ref_old_col)] = -1.0;
-                } else {
-                    is_fresh[k] = true;
-                }
+                } else is_fresh[k] = true;
             }
-        } else {
-            is_fresh[k] = true;
-        }
-        if (is_fresh[k]) {
-            fresh_val[k] = (s.sd_cp_cyc - ref.sd_cp_cyc) - (s.sd_pr_m - ref.sd_pr_m) / L1_LAMBDA_M;
-        }
+        } else is_fresh[k] = true;
+        if (is_fresh[k]) fresh_val[k] = (s.sd_cp_cyc - ref.sd_cp_cyc) - (s.sd_pr_m - ref.sd_pr_m) / L1_LAMBDA_M;
         ++k;
     }
 
@@ -197,6 +190,13 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
     const double ur[3]  = { (ref.svr_x - x_[0]) / rr_ref,
                             (ref.svr_y - x_[1]) / rr_ref,
                             (ref.svr_z - x_[2]) / rr_ref };
+    const double bl_km  = std::min(50.0, std::max(0.0,
+        geom_range(x_[0], x_[1], x_[2], base_arp.ecef_x_m, base_arp.ecef_y_m, base_arp.ecef_z_m) * 1e-3));
+    auto iono_var = [&](double el_deg) {
+        constexpr double D2R = 3.14159265358979323846 / 180.0;
+        const double sig = cfg_.baseline_iono_ppm * 1e-3 * bl_km / std::max(std::sin(el_deg * D2R), 0.25);
+        return sig * sig;
+    };
     const double vp_ref = sd_var(cfg_.code_sigma_m, ref.el_deg);
     const double vl_ref = sd_var(cfg_.carrier_sigma_m, ref.el_deg);
     const double p_amb  = cfg_.init_amb_sigma_cyc * cfg_.init_amb_sigma_cyc;
@@ -223,7 +223,7 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
         H[rk * n + (3 + k)] = L1_LAMBDA_M;
         double cp_v = L1_LAMBDA_M * (s.sd_cp_cyc - ref.sd_cp_cyc) - (dd_geom + L1_LAMBDA_M * x_[3 + k]);
         if (!std::isfinite(cp_v)) return false;
-        if (std::fabs(cp_v) > 1.0) {
+        if (std::fabs(cp_v) > 2.5) {
             const size_t idx = 3 + k;
             x_[idx] = (s.sd_cp_cyc - ref.sd_cp_cyc) - dd_geom / L1_LAMBDA_M;
             for (size_t j = 0; j < n; ++j) { P_[idx * n + j] = 0.0; P_[j * n + idx] = 0.0; }
@@ -232,9 +232,10 @@ bool RtkSolver::ekf_dd_update(const std::vector<MatchedSat>& sats, size_t ref_id
         }
         v[rk] = cp_v;
 
+        const double vi_s = iono_var(s.el_deg);
         for (size_t j = 0; j < m; ++j) { R[k * p + j] = vp_ref; R[rk * p + (m + j)] = vl_ref; }
-        R[k * p + k]   += sd_var(cfg_.code_sigma_m, s.el_deg);
-        R[rk * p + rk] += sd_var(cfg_.carrier_sigma_m, s.el_deg);
+        R[k * p + k]   += sd_var(cfg_.code_sigma_m, s.el_deg) + 4.0 * vi_s;
+        R[rk * p + rk] += sd_var(cfg_.carrier_sigma_m, s.el_deg) + vi_s;
         ++k;
     }
     if (m > 0U && std::sqrt(code_ss / static_cast<double>(m)) > max_code_rms) return false;
