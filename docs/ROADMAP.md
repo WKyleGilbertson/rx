@@ -56,15 +56,19 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ---
 
+## Phase 4.5: Closed-Loop GEM0 TSU IEEE 1588v2 PTP Grandmaster & Stratum 1 NTP [COMPLETE]
+- **Closed-Loop GEM0 TSU Hardware PTP Servo (`2a576b99` Gateware + `spc.ko` `HW-SYNC`):** Latched the 16.368 MHz DCTCXO-clocked GEM0 TSU (`/dev/ptp0`) on the FPGA GPS 1PPS edge (`spc.v`) and closed the hardware servo in `spc.ko` to **±1 ns** (eliminating the ~50–60 us 1 Hz sawtooth).
+- **IEEE 1588v2 Layer-2 Hardware PTP Grandmaster (`ptp4l-gm.service`):** Serving Layer-2 hardware-timestamped PTP on `eth0` (`ClockClass 6`, `clockAccuracy 0x21`, `currentUtcOffset 37`, `timeSource 0x20`), with **sub-microsecond slave lock verified** on hardware-PTP LAN clients (`ptp4l-slave.service` + `phc2sys-shm.service` -> `chrony` `SHM 0`).
+- **Simultaneous Stratum 1 NTP Distribution (`chrony` PHC `/dev/ptp0`):** Serving Stratum 1 NTP (`refclock PHC /dev/ptp0 poll 2 dpoll -2 offset -37 refid GPS precision 1e-7 prefer`, software timestamps without `hwtimestamp eth0` contention) concurrently alongside `ptp4l -H`, with automatic upstream NTP fallback on both hardware-PTP and standard LAN NTP clients.
+
+---
+
 ## Active Next Priorities
 
 ### Priority 1: Golden Deterministic Replay Gate
 - Add `l1ifnavd --replay soak.bin` to `make test` as a golden deterministic regression gate.
 
-### Priority 2: Closed-Loop GEM0 TSU 1588 PTP Servo (`spc.c`)
-- Latch FPGA `GEM_TN` on the 1PPS edge in `spc.c` to close the 1588 PTP hardware clock servo loop and eliminate the ~50–60 us 1 Hz sawtooth.
-
-### Priority 3: RS-422 Hardware Interface (COBS / CRC-32Q)
+### Priority 2: RS-422 Hardware Interface (COBS / CRC-32Q)
 - Wrap `[RFE_Header_t | Payload | CRC-32Q]` in COBS (`0x00` delimiter) over BeagleV MMUART + RS-422 level shifters.
 
 ---

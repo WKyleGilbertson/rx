@@ -249,3 +249,97 @@ The repository lives on a shared NAS (`~/bvf/rx` on `p2p`, `~/lab/rx` on `Beagle
 * **`make test-riscv`**: Cross-compiles all 17 unit test suites into `bin/riscv64_test/` for on-target BeagleV execution.
 * **`make coverage`**: Builds host tests with `--coverage` and prints per-file line/branch coverage for `src/`.
 * **`make lint`**: Runs `cppcheck` static analysis across `src/` and `inc/`.
+
+---
+
+## 10. Network Time Distribution (IEEE 1588v2 PTP & Stratum 1 NTP)
+
+BeagleV-Fire (`192.168.50.5`) operates simultaneously as an **IEEE 1588v2 Layer-2 Hardware PTP Grandmaster (`ClockClass 6`)** and a **Stratum 1 NTP Server**, distributing GPS-traceable time across the LAN at sub-microsecond accuracy for hardware-PTP clients and low-microsecond accuracy for standard NTP clients.
+
+### Hardware Timing Chain (`2a576b99` Gateware + `spc.ko` HW-SYNC)
+
+```
+GPS 1PPS (spc.v, 2a576b99) ──► 16.368 MHz DCTCXO-clocked GEM0 TSU (/dev/ptp0)
+                                  ▲ disciplined to ±1 ns by spc.ko (HW-SYNC)
+                                  ├──► ptp4l-gm.service (Layer-2 HW PTP Grandmaster, eth0)
+                                  └──► chrony (Stratum 1 NTP, PHC /dev/ptp0 refclock)
+```
+
+1. `l1ifnavd` disciplines the 16.368 MHz SiT5155 DCTCXO and aligns the FPGA hardware 1PPS (`spc.v`, gateware `2a576b99`) to GPS time.
+2. The PolarFire SoC GEM0 Time Stamp Unit (`/dev/ptp0`) is clocked directly from the 16.368 MHz DCTCXO and latched on every 1PPS edge.
+3. `spc.ko` (`HW-SYNC`) closes the hardware servo loop directly on `/dev/ptp0` to **±1 ns** in TAI timescale.
+
+> **Important:** Because `spc.ko` (`HW-SYNC`) exclusively disciplines `/dev/ptp0`, **never run `phc2sys` writing to `/dev/ptp0` on `BeagleV`**.
+
+### Simultaneous Grandmaster & Stratum 1 NTP on `BeagleV` (`192.168.50.5`)
+
+#### IEEE 1588v2 Layer-2 Hardware PTP Grandmaster (`ptp4l-gm.service`)
+* Runs hardware-timestamped Layer-2 PTP on `eth0`:
+  ```bash
+  ptp4l -i eth0 -f /etc/linuxptp/gmaster.cfg -H
+  ```
+* Advertises locked GPS Grandmaster properties via `pmc`:
+  ```bash
+  sudo pmc -u -b 0 "SET GRANDMASTER_SETTINGS_NP \
+    clockClass 6 \
+    clockAccuracy 0x21 \
+    offsetScaledLogVariance 0xffff \
+    currentUtcOffset 37 \
+    leap61 0 leap59 0 \
+    currentUtcOffsetValid 1 \
+    ptpTimescale 1 \
+    timeTraceable 1 frequencyTraceable 1 \
+    timeSource 0x20"
+  ```
+  (`clockClass 6` = primary GPS-locked reference, `clockAccuracy 0x21` = within 100 ns, `currentUtcOffset 37` = TAI–UTC leap-second offset, `timeSource 0x20` = GPS).
+
+#### Stratum 1 NTP Server (`chrony`)
+* Reads `/dev/ptp0` directly as a read-only PHC reference clock (`TAI - 37 s = UTC`) while serving the `192.168.50.0/24` subnet in `/etc/chrony/chrony.conf`:
+  ```conf
+  refclock PHC /dev/ptp0 poll 2 dpoll -2 offset -37 refid GPS precision 1e-7 prefer
+  allow 192.168.50.0/24
+  local stratum 10
+  ```
+* **Do not enable `hwtimestamp eth0` in `chrony.conf` while `ptp4l -H` is active.** Both daemons contend for the single GEM0 MAC hardware timestamping configuration (`SIOCSHWTSTAMP`) on `eth0`; `chrony` must stay on software packet timestamps while `ptp4l -H` owns hardware timestamping.
+
+### Client Auto-Sync with Automatic Upstream NTP Fallback
+
+#### Hardware-PTP Linux Clients (e.g., `p2pcm` on `eno1`)
+Hardware-PTP clients lock their local NIC PHC to BeagleV's Layer-2 Grandmaster for sub-microsecond synchronization and inject that PHC into `chrony` via `SHM 0`, preserving seamless automatic fallback to BeagleV Stratum 1 NTP (`192.168.50.5`) and upstream NTP pools if PTP is interrupted:
+
+1. **Disable Energy-Efficient Ethernet (EEE)** on the client NIC (e.g., `sudo ethtool --set-eee eno1 eee off`) so link sleep transitions do not inject asymmetric PTP path delay.
+2. **`ptp4l-slave.service`:** Runs Layer-2 hardware-timestamped slave mode on `eno1`:
+   ```bash
+   ptp4l -i eno1 -H -2 -s --clock_servo=linreg --delay_filter=moving_median --delay_filter_length=10
+   ```
+3. **`phc2sys-shm.service`:** Bridges the synchronized NIC PHC (`/dev/ptp0`) into `chrony` `SHM 0` (waits for `ptp4l` lock via `-w` without slewing the system clock directly):
+   ```bash
+   phc2sys -s /dev/ptp0 -E ntpshm -M 0 -w
+   ```
+4. **`chrony` configuration:** Prefer `SHM 0` (PTP) with BeagleV Stratum 1 NTP (`192.168.50.5`) and upstream pools retained for automatic fallback:
+   ```conf
+   refclock SHM 0 refid PTP precision 1e-7 prefer
+   server 192.168.50.5 iburst minpoll 3 maxpoll 4
+   ```
+5. **Ubuntu AppArmor Note (`usr.sbin.ptp4l`):** On Ubuntu clients, the default `/etc/apparmor.d/usr.sbin.ptp4l` profile can block `ptp4l` from replying over Unix Domain Sockets (`UDS`), causing `pmc -u` queries and `phc2sys -w` startup to time out. Adjust the AppArmor profile to allow UDS client replies (or set `usr.sbin.ptp4l` to complain/disable mode with `aa-complain` / `aa-disable`) and reload AppArmor before starting `ptp4l-slave.service` and `phc2sys-shm.service`.
+
+#### Standard LAN NTP Clients (e.g., `mba2011`, `p2p`)
+Non-PTP LAN hosts synchronize directly to BeagleV's Stratum 1 NTP server with automatic fallback to their configured upstream NTP pools by adding `/etc/chrony/conf.d/beaglev-ntp.conf`:
+
+```conf
+server 192.168.50.5 iburst prefer minpoll 3 maxpoll 4
+```
+
+### Verification Commands
+
+```bash
+# On BeagleV: verify spc.ko HW-SYNC ±1 ns PPS-to-TSU lock
+dmesg | grep PPS-TSU
+
+# On BeagleV or any LAN client: inspect active time sources and offset/stratum
+chronyc sources
+chronyc tracking
+
+# On BeagleV (GM) or PTP slave clients: verify IEEE 1588v2 datasets (clockClass 6, offset, GM identity)
+sudo pmc -u -b 0 'GET CURRENT_DATA_SET' 'GET TIME_PROPERTIES_DATA_SET' 'GET PARENT_DATA_SET'
+```

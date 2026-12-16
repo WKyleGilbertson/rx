@@ -11,7 +11,7 @@
 ## 2. Host (`p2p`) vs. Target (`BeagleV`) Execution Boundaries
 - **Host (`kyle@p2p:~/bvf/rx`):** All code edits, unit tests (`make test`), RISC-V cross-compilation (`make -j16`), fast cross-build push (`make push-bvf`), native host TUI (`make rxsh-host`), cross-platform desktop GUI (`make rxsh-gui`), host RTK sidecar (`make l1ifrtkd-host`), remote `.bin` recording (`rxsh --record logs` or `rxsh-gui`), and offline analysis (`audit_soak.py`, `plot_pvt_error.py`).
 - **Target (`beagle@BeagleV:~/lab/rx`):** Deploy-only (`sudo make deploy-all` or `sudo make deploy-<target>` for compile-free install after `make push-bvf`, or `git pull` + native build + `sudo make install-*` / `install-rtk-service` fallback).
-- **Agent Guardrail:** Never SSH to `BeagleV`, never restart `l1iftrkd.service`, and never modify `/dev/shm/l1if_telemetry` or `inc/tracking_ipc.h` unless explicitly instructed.
+- **Agent Guardrail:** Never SSH to `BeagleV`, never restart `l1iftrkd.service`, and never modify `/dev/shm/l1if_telemetry` or `inc/tracking_ipc.h` unless explicitly instructed. Never run `phc2sys` writing to `/dev/ptp0` on `BeagleV` (which is exclusively disciplined by `spc.ko` `HW-SYNC`) and never enable `hwtimestamp eth0` in `chrony.conf` alongside `ptp4l -H`.
 
 ## 3. Layer Boundaries & Ownership ("Where Things Live")
 - **Layer 0 — HAL & IPC (`inc/spc.h`, `inc/l1if_hal.h`, `src/l1if_hal_{spc,i2c,fft,net}.c`, `inc/l1if_proto.h`, `inc/tracking_ipc.h`, `inc/g2init.h/.c`, `inc/l1ifutil.h/.c`):**
@@ -48,6 +48,7 @@
 - C/A Code Rate: `1.023 MHz` (`dphase = 0x10000000` on 32-bit Code NCO).
 - Fractional chip phase: `(timestamps & 0xFFFF) / 16.0f`.
 - Correlator pipeline latency: 2 ms (requires 3-epoch flush on channel assignment).
+- Hardware timing chain (`2a576b99` gateware + `spc.ko` `HW-SYNC`): GPS 1PPS (`spc.v`) -> `spc.ko` `HW-SYNC` (±1 ns) -> 16.368 MHz DCTCXO-clocked GEM0 TSU (`/dev/ptp0`) -> simultaneous `ptp4l-gm.service` (IEEE 1588v2 Layer-2 `ClockClass 6`, `ptp4l -H`) + `chrony` PHC `/dev/ptp0` (`offset -37 refid GPS`, Stratum 1 NTP). Never write to `/dev/ptp0` via `phc2sys` on `BeagleV` or enable `hwtimestamp eth0` in `chrony.conf` while `ptp4l -H` is active.
 - On-board runtime logs live on tmpfs at `/tmp/l1if`; host recordings live in `logs/`.
 
 ## 6. Build & Verification Gate
