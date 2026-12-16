@@ -321,7 +321,12 @@ Hardware-PTP clients lock their local NIC PHC to BeagleV's Layer-2 Grandmaster f
    refclock SHM 0 refid PTP precision 1e-7 prefer
    server 192.168.50.5 iburst minpoll 3 maxpoll 4
    ```
-5. **Ubuntu AppArmor Note (`usr.sbin.ptp4l`):** On Ubuntu clients, the default `/etc/apparmor.d/usr.sbin.ptp4l` profile can block `ptp4l` from replying over Unix Domain Sockets (`UDS`), causing `pmc -u` queries and `phc2sys -w` startup to time out. Adjust the AppArmor profile to allow UDS client replies (or set `usr.sbin.ptp4l` to complain/disable mode with `aa-complain` / `aa-disable`) and reload AppArmor before starting `ptp4l-slave.service` and `phc2sys-shm.service`.
+5. **Ubuntu AppArmor Note (`usr.sbin.ptp4l` & `usr.sbin.phc2sys`):** On Ubuntu clients, the default `/etc/apparmor.d/usr.sbin.ptp4l` and `/etc/apparmor.d/usr.sbin.phc2sys` profiles block Unix Domain Socket (`UDS`) communication—leaving `pmc -u` queries timing out and `phc2sys` blocked from sending UDS requests to `/run/ptp4l` (so `phc2sys-shm.service` stays stuck on `Waiting for ptp4l...`). Disable **both** profiles before starting `ptp4l-slave.service` and `phc2sys-shm.service`:
+   ```bash
+   sudo apparmor_parser -R /etc/apparmor.d/usr.sbin.ptp4l /etc/apparmor.d/usr.sbin.phc2sys
+   sudo ln -sf /etc/apparmor.d/usr.sbin.ptp4l /etc/apparmor.d/disable/
+   sudo ln -sf /etc/apparmor.d/usr.sbin.phc2sys /etc/apparmor.d/disable/
+   ```
 
 #### Standard LAN NTP Clients (e.g., `mba2011`, `p2p`)
 Non-PTP LAN hosts synchronize directly to BeagleV's Stratum 1 NTP server with automatic fallback to their configured upstream NTP pools by adding `/etc/chrony/conf.d/beaglev-ntp.conf`:
@@ -329,6 +334,14 @@ Non-PTP LAN hosts synchronize directly to BeagleV's Stratum 1 NTP server with au
 ```conf
 server 192.168.50.5 iburst prefer minpoll 3 maxpoll 4
 ```
+
+* **Windows / WSL2 Clients (e.g., `p2p`):** WSL2 automatically inherits the Windows host clock via Hyper-V `PHC0`, so **do not run `chrony` inside WSL2**. Instead, configure the Windows Time service (`w32time`) from an **Administrator PowerShell** to prefer BeagleV (`192.168.50.5`) with automatic fallback to `time.windows.com`:
+  ```powershell
+  w32tm /config /manualpeerlist:"192.168.50.5,0x9 time.windows.com,0xa" /syncfromflags:manual /reliable:YES /update
+  Restart-Service w32time
+  w32tm /resync /rediscover
+  w32tm /query /status
+  ```
 
 ### Verification Commands
 
