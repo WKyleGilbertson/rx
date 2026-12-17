@@ -5,13 +5,13 @@
 #include <cstdio>
 
 void NavDecoder::decode_almanac_iono_utc() {
-    uint8_t data_id = (uint8_t)((_subframeWords[2] >> 22) & 0x03U);
-    uint8_t sv_id   = (uint8_t)((_subframeWords[2] >> 16) & 0x3FU);
-    uint32_t wk     = _staging_eph.weekNumber ? _staging_eph.weekNumber
-                                              : _ephemeris.weekNumber;
+    uint8_t data_id = (uint8_t)((_c_dec.subframe_words[2] >> 22) & 0x03U);
+    uint8_t sv_id   = (uint8_t)((_c_dec.subframe_words[2] >> 16) & 0x3FU);
+    uint32_t wk     = _c_dec.staging_eph.week_number ? _c_dec.staging_eph.week_number
+                                                     : _c_dec.ephemeris.week_number;
 
     l1if_c_almanac_t c_alm{};
-    if (l1if_c_decode_almanac_word(_subframeWords, wk, &c_alm) && c_alm.is_valid) {
+    if (l1if_c_decode_almanac_word(_c_dec.subframe_words, wk, &c_alm) && c_alm.is_valid) {
         AlmanacEntry alm{};
         alm.prn      = c_alm.prn;
         alm.isValid  = true;
@@ -31,12 +31,12 @@ void NavDecoder::decode_almanac_iono_utc() {
         if (ConstellationManager::getInstance().commitAlmanac(alm.prn, alm)) {
             int total = ConstellationManager::getInstance().getAlmanacCount();
             printf("[ALM] Decoded Almanac for PRN %02d (via PRN %02d) | Toa:%u Health:0x%02X | Collected: %d/32\n",
-                   alm.prn, _prn, alm.toa, alm.health, total);
+                   alm.prn, _c_dec.prn, alm.toa, alm.health, total);
         }
     } else if (data_id == 1U && sv_id == 56U) {
         l1if_c_iono_page_t c_iono{};
         l1if_c_utc_page_t c_utc{};
-        l1if_c_decode_iono_utc_words(_subframeWords, &c_iono, &c_utc);
+        l1if_c_decode_iono_utc_words(_c_dec.subframe_words, &c_iono, &c_utc);
 
         IonoParams iono{};
         iono.isValid = c_iono.is_valid;
@@ -58,11 +58,11 @@ void NavDecoder::decode_almanac_iono_utc() {
 
         ConstellationManager::getInstance().commitUtc(utc);
         if (EepromStorage::writes_enabled()) {
-            EepromStorage::getInstance().queue_subframe(_prn, 4, 18, _subframeWords);
+            EepromStorage::getInstance().queue_subframe(_c_dec.prn, 4, 18, _c_dec.subframe_words);
         }
         if (ConstellationManager::getInstance().commitIono(iono)) {
             printf("[IONO] Decoded Klobuchar Iono & UTC (via PRN %02d): a0=%.2e b0=%.2e dTls=%ds\n",
-                   _prn, iono.alpha[0], iono.beta[0], (int)utc.dt_ls);
+                   _c_dec.prn, iono.alpha[0], iono.beta[0], (int)utc.dt_ls);
         }
     }
 }

@@ -56,9 +56,9 @@ HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
             $(BUILD_DIR)/l1if_hal_spc.o $(BUILD_DIR)/l1if_hal_i2c.o $(BUILD_DIR)/l1if_hal_fft.o $(BUILD_DIR)/l1if_hal_net.o
 
 NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
-               $(BUILD_DIR)/NavDecoder.o \
+               $(BUILD_DIR)/NavDecoder.o $(BUILD_DIR)/nav_decoder_c.o \
                $(BUILD_DIR)/NavAlmanac.o $(BUILD_DIR)/nav_almanac_c.o \
-               $(BUILD_DIR)/WaasDecoder.o \
+               $(BUILD_DIR)/WaasDecoder.o $(BUILD_DIR)/waas_decoder_c.o \
                $(BUILD_DIR)/WaasCorrections.o \
                $(BUILD_DIR)/WaasIntegrity.o \
                $(BUILD_DIR)/WaasProtection.o \
@@ -110,9 +110,9 @@ RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
             $(BUILD_DIR)/RtkSolver.o \
             $(BUILD_DIR)/RtkSolverEkf.o \
             $(BUILD_DIR)/RtkSolverUtil.o \
-            $(BUILD_DIR)/EphemerisMath.o \
-            $(BUILD_DIR)/NavDecoder.o \
-            $(BUILD_DIR)/NavAlmanac.o
+            $(BUILD_DIR)/EphemerisMath.o $(BUILD_DIR)/ephemeris_math_c.o \
+            $(BUILD_DIR)/NavDecoder.o $(BUILD_DIR)/nav_decoder_c.o \
+            $(BUILD_DIR)/NavAlmanac.o $(BUILD_DIR)/nav_almanac_c.o
 
 .PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd l1ifrtkd l1ifrtkd-host seed_nvram clean test test-build test-riscv lint coverage \
         install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-l1ifrtkd install-seed_nvram install-service install-rtk-service \
@@ -369,7 +369,7 @@ HOST_RTKD_VER_OBJ := $(HOST_RTKD_DIR)/version_stamp.o
 RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkDiag.cpp src/RtkNavLink.cpp src/RtkReplay.cpp \
                   src/RtcmDecoder.cpp src/RtkLambda.cpp src/RtkSolver.cpp \
                   src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c \
-                  src/NavDecoder.cpp src/NavAlmanac.cpp src/nav_almanac_c.c
+                  src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c
 
 $(HOST_RTKD_DIR):
 	mkdir -p $@
@@ -492,9 +492,9 @@ $(HOST_TEST_DIR)/test_l1if_proto: tests/test_l1if_proto.cpp inc/l1if_proto.h inc
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_l1if_proto.cpp -o $@
 
-$(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h
+$(HOST_TEST_DIR)/test_waas_decoder: tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_decoder.cpp src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_waas_corrections: tests/test_waas_corrections.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp
 	mkdir -p $(HOST_TEST_DIR)
@@ -532,13 +532,13 @@ $(HOST_TEST_DIR)/test_pvt_solver: tests/test_pvt_solver.cpp src/PvtSolver.cpp sr
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_pvt_solver.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/nav_almanac_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/NavDecoder.h inc/ChannelManager.hpp inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/NavDecoder.h inc/nav_decoder_c.h inc/ChannelManager.hpp inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_decoder.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/nav_almanac_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_decoder.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/ChannelManager.hpp inc/NavDecoder.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/ChannelManager.hpp inc/NavDecoder.h inc/nav_decoder_c.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
 $(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp inc/RtcmDecoder.hpp
 	mkdir -p $(HOST_TEST_DIR)
@@ -552,9 +552,9 @@ $(HOST_TEST_DIR)/test_rxsh_format: tests/test_rxsh_format.cpp src/RxshFormat.cpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rxsh_format.cpp src/RxshFormat.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_nav_replay: tests/test_nav_replay.cpp tests/NavReplayFixture.cpp tests/NavReplayFixture.hpp src/NavReplay.cpp src/NavLpvHysteresis.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/NavReplay.hpp inc/NavPvtLoop.hpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/ChannelManager.hpp inc/NavDecoder.h inc/WaasDecoder.hpp inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/ConstellationManager.hpp inc/EepromStorage.hpp inc/l1if_proto.h inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_nav_replay: tests/test_nav_replay.cpp tests/NavReplayFixture.cpp tests/NavReplayFixture.hpp src/NavReplay.cpp src/NavLpvHysteresis.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp inc/NavReplay.hpp inc/NavPvtLoop.hpp inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/ChannelManager.hpp inc/NavDecoder.h inc/nav_decoder_c.h inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/WaasIntegrity.hpp inc/ConstellationManager.hpp inc/EepromStorage.hpp inc/l1if_proto.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_replay.cpp tests/NavReplayFixture.cpp src/NavReplay.cpp src/NavLpvHysteresis.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_replay.cpp tests/NavReplayFixture.cpp src/NavReplay.cpp src/NavLpvHysteresis.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/ChannelUi.cpp src/ChannelObs.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/WaasIntegrity.cpp src/WaasProtection.cpp -lm -o $@
 
 
 -include $(BUILD_DIR)/*.d
