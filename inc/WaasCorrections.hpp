@@ -41,11 +41,6 @@ public:
     static double udrei_to_var_m2(uint8_t udrei) { return WaasIntegrity::udrei_to_var_m2(udrei); }
 
 private:
-    static void parse_ltc_half(WaasGeoState& geo, const uint8_t* bits, uint8_t inv,
-                               int start_bit, double rx_tow_sec);
-    static void update_fast_slot(WaasGeoState& geo, int slot, double prc_m,
-                                 uint8_t udrei, uint8_t iodf, double rx_tow_sec);
-
     mutable std::mutex mtx_;
     double ref_tow_sec_ = 0.0;
     uint32_t mt1_cnt_ = 0;

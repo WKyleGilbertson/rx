@@ -2,63 +2,28 @@
 #include <cmath>
 
 void LpvHysteresisFilter::reset() {
-    prev_phase_     = WaasIntegrity::PHASE_ENROUTE;
-    promote_epochs_ = 0;
-    prev_waas_mode_ = WaasMode::OFF;
-    has_waas_mode_  = false;
+    l1if_c_lpv_hysteresis_reset(&c_filt_);
 }
 
 void LpvHysteresisFilter::reset_hold() {
-    promote_epochs_ = 0;
+    l1if_c_lpv_hysteresis_reset_hold(&c_filt_);
 }
 
 void LpvHysteresisFilter::apply(WaasProtectionLevels& pl, WaasMode waas_mode) {
-    if (!has_waas_mode_ || waas_mode != prev_waas_mode_) {
-        promote_epochs_ = 0;
-        prev_waas_mode_ = waas_mode;
-        has_waas_mode_  = true;
-    }
+    l1if_c_waas_pl_t c_pl{};
+    c_pl.valid           = pl.valid;
+    c_pl.hpl_sbas_m      = pl.hpl_sbas_m;
+    c_pl.vpl_sbas_m      = pl.vpl_sbas_m;
+    c_pl.hpl_sbas_valid  = pl.hpl_sbas_valid;
+    c_pl.vpl_sbas_valid  = pl.vpl_sbas_valid;
+    c_pl.beta2_valid     = pl.beta2_valid;
+    c_pl.beta3_valid     = pl.beta3_valid;
+    c_pl.phase_of_flight = pl.phase_of_flight;
 
-    if (waas_mode != WaasMode::BETA3 && pl.phase_of_flight == WaasIntegrity::PHASE_LPV) {
-        pl.phase_of_flight = WaasIntegrity::PHASE_LNAV_VNAV;
-        pl.beta3_valid     = false;
-    }
+    l1if_c_lpv_hysteresis_apply(&c_filt_, &c_pl, static_cast<uint8_t>(waas_mode));
 
-    // Fail-down from PHASE_LPV (4) to PHASE_LNAV_VNAV (3) or lower is always instant.
-    // Any phase below PHASE_LPV (including < PHASE_LNAV_VNAV) resets the hold counter.
-    if (pl.phase_of_flight < WaasIntegrity::PHASE_LPV) {
-        promote_epochs_ = 0;
-        pl.beta3_valid  = false;
-        prev_phase_     = pl.phase_of_flight;
-        return;
-    }
-
-    // Already in PHASE_LPV: hold LPV up to DO-229E alert limits (HAL=40 m, VAL=35 m).
-    if (prev_phase_ == WaasIntegrity::PHASE_LPV) {
-        promote_epochs_ = 0;
-        prev_phase_     = WaasIntegrity::PHASE_LPV;
-        return;
-    }
-
-    // Promotion into PHASE_LPV from a lower phase requires tighter margins continuously for 15 epochs.
-    const bool qualifies = pl.valid &&
-                           std::isfinite(pl.hpl_sbas_m) && std::isfinite(pl.vpl_sbas_m) &&
-                           (pl.hpl_sbas_m <= HPL_PROMOTE_MAX_M) &&
-                           (pl.vpl_sbas_m <= VPL_PROMOTE_MAX_M);
-    if (qualifies) {
-        promote_epochs_++;
-        if (promote_epochs_ >= PROMOTE_HOLD_EPOCHS) {
-            promote_epochs_ = 0;
-            prev_phase_     = WaasIntegrity::PHASE_LPV;
-            return;
-        }
-    } else {
-        promote_epochs_ = 0;
-    }
-
-    pl.phase_of_flight = WaasIntegrity::PHASE_LNAV_VNAV;
-    pl.beta3_valid     = false;
-    prev_phase_        = WaasIntegrity::PHASE_LNAV_VNAV;
+    pl.beta3_valid     = c_pl.beta3_valid;
+    pl.phase_of_flight = c_pl.phase_of_flight;
 }
 
 void LpvHysteresisFilter::apply(PvtSolution& sol, WaasMode waas_mode) {

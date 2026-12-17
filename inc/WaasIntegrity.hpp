@@ -1,8 +1,8 @@
 #pragma once
 #include <array>
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
+#include "waas_integrity_c.h"
 
 struct WaasFastCorr {
     bool    valid   = false;
@@ -33,19 +33,19 @@ struct WaasLongTermCorr {
 
 struct WaasDegradationParams {
     bool   valid        = false;
-    double b_rrc        = 0.0; // B_rc / B_rrc (m/s)
-    double c_ltc_lsb    = 0.0; // (m)
-    double c_ltc_v1     = 0.0; // (m/s)
-    double i_ltc_v1     = 0.0; // (s)
-    double c_ltc_v0     = 0.0; // (m)
-    double tau_ltc      = 0.0; // I_ltc_v0 (s)
-    double c_geo_lsb    = 0.0; // (m)
-    double c_geo_v      = 0.0; // (m/s)
-    double i_geo        = 0.0; // (s)
-    double c_er         = 0.0; // (m)
-    double c_iono_step  = 0.0; // (m)
-    double i_iono       = 0.0; // (s)
-    double c_iono_ramp  = 0.0; // (m/s)
+    double b_rrc        = 0.0;
+    double c_ltc_lsb    = 0.0;
+    double c_ltc_v1     = 0.0;
+    double i_ltc_v1     = 0.0;
+    double c_ltc_v0     = 0.0;
+    double tau_ltc      = 0.0;
+    double c_geo_lsb    = 0.0;
+    double c_geo_v      = 0.0;
+    double i_geo        = 0.0;
+    double c_er         = 0.0;
+    double c_iono_step  = 0.0;
+    double i_iono       = 0.0;
+    double c_iono_ramp  = 0.0;
     bool   rss_udre     = false;
     bool   rss_iono     = false;
     double c_covariance = 0.0;
@@ -65,7 +65,7 @@ struct WaasServiceRegion {
     int16_t lon1_deg = 0;
     int16_t lat2_deg = 0;
     int16_t lon2_deg = 0;
-    uint8_t shape    = 1; // 0=Triangle, 1=Rectangle
+    uint8_t shape    = 1;
 };
 
 struct WaasServiceMsg {
@@ -101,19 +101,8 @@ struct WaasIonoBlock {
 };
 
 struct WaasGeoState {
-    double  mt0_tow   = -1e9;
-    double  mt7_tow   = -1e9;
-    uint8_t iodp      = 0;
-    uint8_t t_lat     = 0;
-    bool    has_mask  = false;
-    std::array<uint8_t, 52>      slot_to_prn{};
-    std::array<WaasFastCorr, 52> fast{};
-    std::unordered_map<uint8_t, WaasLongTermCorr> ltc;
-    WaasDegradationParams        mt10{};
-    std::array<WaasCovMatrix, 52> mt28{};
-    std::vector<WaasServiceMsg>  mt27;
-    std::array<WaasIonoBandMask, 11> mt18{};
-    std::unordered_map<uint16_t, WaasIonoBlock> mt26;
+    l1if_c_waas_geo_state_t c;
+    WaasGeoState() { l1if_c_waas_geo_state_init(&c); }
 };
 
 struct WaasBeta2Eval {
@@ -136,30 +125,30 @@ struct WaasProtectionLevels {
     bool    vpl_sbas_valid  = false;
     bool    beta2_valid     = false;
     bool    beta3_valid     = false;
-    uint8_t phase_of_flight = 0; // 0=En-Route, 2=LNAV, 3=LNAV/VNAV, 4=LPV
+    uint8_t phase_of_flight = 0;
 };
 
 class WaasIntegrity {
 public:
-    static constexpr double  HAL_BETA2_M       = 556.0; // 0.3 NM LNAV/VNAV & LNAV
-    static constexpr double  VAL_BETA2_M       = 50.0;  // LNAV/VNAV vertical alert limit
-    static constexpr double  HAL_BETA3_M       = 40.0;  // LPV / LPV-200 horizontal alert limit
-    static constexpr double  VAL_BETA3_M       = 35.0;  // LPV-200 vertical alert limit
-    static constexpr uint8_t PHASE_ENROUTE     = 0U;
-    static constexpr uint8_t PHASE_LNAV        = 2U;
-    static constexpr uint8_t PHASE_LNAV_VNAV   = 3U;
-    static constexpr uint8_t PHASE_LPV         = 4U;
-    static constexpr double  KH_PA             = 6.0;   // DO-229E §J.1 PA/VNAV K_H
-    static constexpr double  KV_PA             = 5.33;  // DO-229E §J.2 PA/VNAV K_V
-    static constexpr double  TTA_SEC           = 6.2;   // DO-229E PA Time-to-Alert
-    static constexpr double PA_LTC_TIMEOUT_S  = 240.0;
-    static constexpr double PA_MT18_TIMEOUT_S = 1200.0;
-    static constexpr double PA_MT26_TIMEOUT_S = 600.0;
-    static constexpr double PA_MT10_TIMEOUT_S = 240.0;
-    static constexpr double PA_MT28_TIMEOUT_S = 240.0;
-    static constexpr double PA_MT7_TIMEOUT_S  = 240.0;
-    static constexpr double PA_MT9_TIMEOUT_S  = 240.0;
-    static constexpr double PA_MT27_TIMEOUT_S = 864.0;
+    static constexpr double  HAL_BETA2_M       = L1IF_WAAS_HAL_BETA2_M;
+    static constexpr double  VAL_BETA2_M       = L1IF_WAAS_VAL_BETA2_M;
+    static constexpr double  HAL_BETA3_M       = L1IF_WAAS_HAL_BETA3_M;
+    static constexpr double  VAL_BETA3_M       = L1IF_WAAS_VAL_BETA3_M;
+    static constexpr uint8_t PHASE_ENROUTE     = L1IF_WAAS_PHASE_ENROUTE;
+    static constexpr uint8_t PHASE_LNAV        = L1IF_WAAS_PHASE_LNAV;
+    static constexpr uint8_t PHASE_LNAV_VNAV   = L1IF_WAAS_PHASE_LNAV_VNAV;
+    static constexpr uint8_t PHASE_LPV         = L1IF_WAAS_PHASE_LPV;
+    static constexpr double  KH_PA             = L1IF_WAAS_KH_PA;
+    static constexpr double  KV_PA             = L1IF_WAAS_KV_PA;
+    static constexpr double  TTA_SEC           = L1IF_WAAS_TTA_SEC;
+    static constexpr double PA_LTC_TIMEOUT_S  = L1IF_WAAS_PA_LTC_TIMEOUT_S;
+    static constexpr double PA_MT18_TIMEOUT_S = L1IF_WAAS_PA_MT18_TIMEOUT_S;
+    static constexpr double PA_MT26_TIMEOUT_S = L1IF_WAAS_PA_MT26_TIMEOUT_S;
+    static constexpr double PA_MT10_TIMEOUT_S = L1IF_WAAS_PA_MT10_TIMEOUT_S;
+    static constexpr double PA_MT28_TIMEOUT_S = L1IF_WAAS_PA_MT28_TIMEOUT_S;
+    static constexpr double PA_MT7_TIMEOUT_S  = L1IF_WAAS_PA_MT7_TIMEOUT_S;
+    static constexpr double PA_MT9_TIMEOUT_S  = L1IF_WAAS_PA_MT9_TIMEOUT_S;
+    static constexpr double PA_MT27_TIMEOUT_S = L1IF_WAAS_PA_MT27_TIMEOUT_S;
 
     static double   wrap_week(double dt);
     static uint32_t get_bits(const uint8_t* bits, uint8_t inv, int start, int len);
