@@ -1,4 +1,5 @@
 #include "SearchManager.hpp"
+#include "search_manager_c.h"
 #include <algorithm>
 #include <cmath>
 #include <thread>
@@ -17,7 +18,6 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
     auto targets = get_targets();
 
-    // Direct Almanac Mining: synthesize predicted targets for visible untracked satellites
     PvtSolution mine_pvt;
     bool can_mine = false;
     {
@@ -27,12 +27,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
     }
     if (can_mine) {
         double eval_tow = resolve_eval_tow(mine_pvt);
-        struct MinedCand {
-            uint8_t prn;
-            double doppler_hz;
-            double score;
-        };
-        std::vector<MinedCand> mined;
+        std::vector<l1if_c_mined_candidate_t> mined;
         double mine_tcxo_hz = mine_pvt.clock_drift_ppb * 1.57542;
         for (uint8_t p = 1; p <= 32; ++p) {
             if (masked_prns_.count(p)) continue;
@@ -60,17 +55,12 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             double az = 0.0, el = 0.0, pred_dop = 0.0;
             bool from_eph = false;
             if (predict_az_el_doppler(p, eval_tow, mine_pvt, az, el, pred_dop, from_eph) && el >= 10.0) {
-                double radial_dop = pred_dop + mine_tcxo_hz;
-                double score = el + ((radial_dop > 150.0) ? 18.0 : 0.0);
+                double score = el + (((pred_dop + mine_tcxo_hz) > 150.0) ? 18.0 : 0.0);
                 mined.push_back({p, pred_dop, score});
             }
         }
-        std::sort(mined.begin(), mined.end(), [](const MinedCand& a, const MinedCand& b) {
-            return a.score > b.score;
-        });
-        for (const auto& mc : mined) {
-            targets.push_back({mc.prn, mc.doppler_hz, 0.0, 12.0});
-        }
+        if (!mined.empty()) l1if_c_search_sort_mined_cands(mined.data(), mined.size());
+        for (const auto& mc : mined) targets.push_back({mc.prn, mc.doppler_hz, 0.0, 12.0});
         if (waas_mode_.load() != WaasMode::OFF) {
             double tcxo_dop = -mine_pvt.clock_drift_ppb * 1.57542;
             for (uint8_t w_prn : {131, 133, 135}) {
@@ -78,9 +68,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 for (const auto& existing : targets) {
                     if (existing.prn == w_prn) { in_targets = true; break; }
                 }
-                if (!in_targets) {
-                    targets.push_back({w_prn, tcxo_dop, 0.0, 12.0});
-                }
+                if (!in_targets) targets.push_back({w_prn, tcxo_dop, 0.0, 12.0});
             }
         }
     }
@@ -105,24 +93,22 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
     {
         std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);
         auto now_tp = std::chrono::steady_clock::now();
-        auto ch_is_free = [&](int c) {
-            if (snap.channels[c].state != TrackingState::IDLE) return false;
-            if (ch_assign_holdoff_[c].time_since_epoch().count() > 0 &&
-                std::chrono::duration_cast<std::chrono::milliseconds>(now_tp - ch_assign_holdoff_[c]).count() < 2000) {
-                return false;
-            }
-            return true;
-        };
+        bool ch_free[NUM_CHANNELS]{};
+        for (int c = 0; c < NUM_CHANNELS; ++c) {
+            ch_free[c] = (snap.channels[c].state == TrackingState::IDLE) &&
+                         !(ch_assign_holdoff_[c].time_since_epoch().count() > 0 &&
+                           std::chrono::duration_cast<std::chrono::milliseconds>(
+                               now_tp - ch_assign_holdoff_[c]).count() < 2000);
+        }
+        uint8_t wmode = static_cast<uint8_t>(waas_mode_.load());
         for (size_t i = 0; i < targets.size(); i++) {
             t = targets[i];
-
             if (masked_prns_.count(t.prn)) continue;
-            if (prn_cooldowns_.count(t.prn)) {
-                auto el = std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::steady_clock::now() - prn_cooldowns_[t.prn]).count();
-                if (el < 45) continue;
+            if (prn_cooldowns_.count(t.prn) &&
+                std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::steady_clock::now() - prn_cooldowns_[t.prn]).count() < 45) {
+                continue;
             }
-
             bool already_tracked = false;
             for (int c = 0; c < NUM_CHANNELS; c++) {
                 if (snap.channels[c].state != TrackingState::IDLE && snap.channels[c].prn == t.prn) {
@@ -132,36 +118,13 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
             }
             if (already_tracked) continue;
 
-            WaasMode wmode = waas_mode_.load();
-            if (t.prn >= 120) {
-                if (wmode == WaasMode::OFF) continue;
-                if (ch_is_free(7)) {
-                    assigned_ch = 7;
-                    eligible = true;
-                    break;
-                } else if (wmode >= WaasMode::BETA1 && ch_is_free(6) && active_waas < 2 && active_gps >= 5) {
-                    assigned_ch = 6;
-                    eligible = true;
-                    break;
-                }
-            } else {
-                int max_gps_ch = NUM_CHANNELS;
-                if (wmode == WaasMode::BETA0) {
-                    max_gps_ch = 7; // CH 0..6 GPS, CH 7 WAAS
-                } else if (wmode >= WaasMode::BETA1) {
-                    max_gps_ch = (active_gps < 5) ? 7 : 6;
-                }
-                for (int c = 0; c < max_gps_ch; c++) {
-                    if (ch_is_free(c)) {
-                        assigned_ch = c;
-                        eligible = true;
-                        break;
-                    }
-                }
-                if (eligible) break;
+            assigned_ch = l1if_c_search_select_handoff_channel(
+                t.prn, wmode, ch_free, active_gps, active_waas);
+            if (assigned_ch >= 0) {
+                eligible = true;
+                break;
             }
         }
-
         if (eligible && assigned_ch != -1) {
             prn_cooldowns_[t.prn] = std::chrono::steady_clock::now();
         }
@@ -209,15 +172,11 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         }
 
         if (fft_res.found && fft_res.snr > 11.2f) {
-            // Propagate code phase across FFT refinement + IPC latency (~20.81 chips/s on 16.367667 MHz TCXO)
             double dt_sec = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - cap_time).count() + 0.002;
-            double code_freq_hz       = (double)RxConf::CODE_FREQ_HZ + (fft_res.doppler_hz / 1540.0);
-            double chips_per_hw_epoch = code_freq_hz * L1IF_HW_EPOCH_SEC;
-            double chip_drift_per_sec = (chips_per_hw_epoch - (double)RxConf::CA_CHIPS) / L1IF_HW_EPOCH_SEC;
-            double chip_shift         = chip_drift_per_sec * dt_sec;
-            double prop_chip          = std::fmod(std::round(fft_res.code_phase + chip_shift), (double)RxConf::CA_CHIPS);
-            if (prop_chip < 0.0) prop_chip += (double)RxConf::CA_CHIPS;
+            double chip_shift = 0.0;
+            double prop_chip = l1if_c_search_propagate_code_phase(
+                fft_res.code_phase, fft_res.doppler_hz, dt_sec, &chip_shift);
 
             ChannelControlCommand cmd = {
                 .channel_idx           = (uint8_t)assigned_ch,

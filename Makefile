@@ -55,14 +55,14 @@ HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
             $(BUILD_DIR)/g2init.o \
             $(BUILD_DIR)/l1if_hal_spc.o $(BUILD_DIR)/l1if_hal_i2c.o $(BUILD_DIR)/l1if_hal_fft.o $(BUILD_DIR)/l1if_hal_net.o
 
-NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o \
+NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o $(BUILD_DIR)/acq_eng_c.o \
                $(BUILD_DIR)/NavDecoder.o $(BUILD_DIR)/nav_decoder_c.o \
                $(BUILD_DIR)/NavAlmanac.o $(BUILD_DIR)/nav_almanac_c.o \
                $(BUILD_DIR)/WaasDecoder.o $(BUILD_DIR)/waas_decoder_c.o \
                $(BUILD_DIR)/WaasCorrections.o $(BUILD_DIR)/waas_corrections_c.o \
                $(BUILD_DIR)/WaasIntegrity.o $(BUILD_DIR)/waas_integrity_c.o \
                $(BUILD_DIR)/WaasProtection.o $(BUILD_DIR)/waas_protection_c.o $(BUILD_DIR)/waas_iono_c.o \
-               $(BUILD_DIR)/SearchManager.o \
+               $(BUILD_DIR)/SearchManager.o $(BUILD_DIR)/search_manager_c.o \
                $(BUILD_DIR)/SearchScanner.o \
                $(BUILD_DIR)/SearchEviction.o \
                $(BUILD_DIR)/SearchHandoff.o \

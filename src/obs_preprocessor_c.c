@@ -36,15 +36,13 @@ double l1if_c_sagnac_range_m(double sv_x, double sv_y, double sv_z,
 
 double l1if_c_median_wrapped_tow(const double *vals, size_t n, double ref) {
     if (!vals || n == 0) return ref;
-    double tmp[64];
-    double *buf = (n <= 64) ? tmp : (double *)malloc(n * sizeof(double));
-    if (!buf) return ref;
+    if (n > 64) n = 64;
+    double buf[64];
     for (size_t i = 0; i < n; ++i) {
         buf[i] = l1if_c_wrap_week_crossover(vals[i] - ref);
     }
     qsort(buf, n, sizeof(double), cmp_double);
     double med = ref + buf[n / 2];
-    if (buf != tmp) free(buf);
     if (med >= 604800.0) med -= 604800.0;
     if (med < 0.0)       med += 604800.0;
     return med;
@@ -52,14 +50,11 @@ double l1if_c_median_wrapped_tow(const double *vals, size_t n, double ref) {
 
 double l1if_c_median_double(const double *vals, size_t n) {
     if (!vals || n == 0) return 0.0;
-    double tmp[64];
-    double *buf = (n <= 64) ? tmp : (double *)malloc(n * sizeof(double));
-    if (!buf) return vals[0];
+    if (n > 64) n = 64;
+    double buf[64];
     for (size_t i = 0; i < n; ++i) buf[i] = vals[i];
     qsort(buf, n, sizeof(double), cmp_double);
-    double med = buf[n / 2];
-    if (buf != tmp) free(buf);
-    return med;
+    return buf[n / 2];
 }
 
 bool l1if_c_waas_mt9_age_valid(double med_rx_gps, unsigned int toa) {

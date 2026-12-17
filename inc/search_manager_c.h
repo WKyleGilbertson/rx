@@ -1,0 +1,113 @@
+#ifndef L1IF_SEARCH_MANAGER_C_H
+#define L1IF_SEARCH_MANAGER_C_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "ephemeris_math_c.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define L1IF_L1_WAVELENGTH_M (L1IF_C_MPS / 1575420000.0)
+#define L1IF_SEARCH_MAX_CH   8
+
+typedef struct {
+    int prn;
+    int min_b;
+    int max_b;
+    double score;
+} l1if_c_scan_candidate_t;
+
+typedef struct {
+    uint8_t prn;
+    double doppler_hz;
+    double score;
+} l1if_c_mined_candidate_t;
+
+typedef enum {
+    L1IF_SEARCH_EVICT_NONE = 0,
+    L1IF_SEARCH_EVICT_WAAS_OFF = 1,
+    L1IF_SEARCH_EVICT_WAAS_BETA0 = 2,
+    L1IF_SEARCH_EVICT_GPS_CH7_FOR_WAAS = 3,
+    L1IF_SEARCH_EVICT_GPS_CH6_FOR_WAAS2 = 4
+} l1if_c_search_waas_evict_t;
+
+double l1if_c_search_resolve_eval_tow(double unix_now_sec,
+                                      int leap_secs,
+                                      bool pvt_valid,
+                                      double pvt_tow_sec);
+
+bool l1if_c_search_eph_is_fresh(uint32_t eph_toe, double eval_tow);
+
+bool l1if_c_search_predict_az_el_doppler(const l1if_c_ephem_t *eph,
+                                         double eval_tow,
+                                         double rx_x, double rx_y, double rx_z,
+                                         double rx_lat_deg, double rx_lon_deg,
+                                         double rx_clk_drift_ppb,
+                                         double *out_az_deg,
+                                         double *out_el_deg,
+                                         double *out_doppler_hz);
+
+int l1if_c_search_next_ms_window(int cur_ms);
+
+bool l1if_c_search_should_trigger_scan(bool is_open_sky,
+                                       bool has_almanac_or_fix,
+                                       size_t tracked_cnt,
+                                       int64_t elapsed_sec);
+
+bool l1if_c_search_score_targeted_cand(double pred_el_deg,
+                                       double pred_dop_hz,
+                                       double rx_clk_drift_ppb,
+                                       bool pvt_has_tow,
+                                       double *out_score,
+                                       int *out_min_b,
+                                       int *out_max_b);
+
+void l1if_c_search_sort_scan_cands(l1if_c_scan_candidate_t *cands, size_t n);
+
+void l1if_c_search_sort_mined_cands(l1if_c_mined_candidate_t *cands, size_t n);
+
+l1if_c_search_waas_evict_t l1if_c_search_check_waas_slot_policy(
+    uint8_t waas_mode,
+    const uint8_t ch_prn[L1IF_SEARCH_MAX_CH],
+    const bool ch_active[L1IF_SEARCH_MAX_CH],
+    int cur_gps,
+    int *out_ch,
+    uint8_t *out_prn);
+
+bool l1if_c_search_should_yield_waas2(bool has_live_pvt,
+                                      int gps_in_pvt,
+                                      int cur_gps,
+                                      int cur_waas,
+                                      bool high_el_waiting,
+                                      bool ch6_is_waas,
+                                      int64_t now_sec,
+                                      int64_t *low_gps_since_sec);
+
+bool l1if_c_search_eval_gps_degraded_evict(uint32_t tracked_ms,
+                                           bool has_el,
+                                           double el_deg,
+                                           double pred_dop_hz,
+                                           double rx_clk_drift_ppb,
+                                           bool high_el_waiting,
+                                           int unused_sec,
+                                           bool *out_below_mask);
+
+int l1if_c_search_select_handoff_channel(uint8_t prn,
+                                         uint8_t waas_mode,
+                                         const bool ch_free[L1IF_SEARCH_MAX_CH],
+                                         int active_gps,
+                                         int active_waas);
+
+double l1if_c_search_propagate_code_phase(double code_phase_chips,
+                                          double doppler_hz,
+                                          double dt_sec,
+                                          double *out_chip_shift);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* L1IF_SEARCH_MANAGER_C_H */
