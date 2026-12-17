@@ -1,0 +1,112 @@
+#ifndef L1IF_NAV_SEARCH_C_H
+#define L1IF_NAV_SEARCH_C_H
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "acq_eng_c.h"
+#include "nav_channel_c.h"
+#include "nav_pvt_c.h"
+#include "tracking_ipc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define L1IF_SEARCH_PARADIGM_OPEN_SKY 0U
+#define L1IF_SEARCH_PARADIGM_TARGETED 1U
+#define L1IF_SEARCH_SCAN_INTERVAL_SEC 120
+#define L1IF_SEARCH_MAX_TARGETS       64
+#define L1IF_ACQ_MAX_MS               10
+
+typedef struct {
+    uint8_t prn;
+    double doppler_hz;
+    double chip_phase;
+    double snr;
+} l1if_c_seed_target_t;
+
+typedef struct {
+    pthread_mutex_t mtx;
+    l1if_c_seed_target_t targets[L1IF_SEARCH_MAX_TARGETS];
+    size_t target_count;
+    bool tracked_prns[256];
+    size_t tracked_count;
+    l1if_c_pvt_sol_t rx_pvt;
+    bool has_rx_pos;
+    uint8_t paradigm;
+    int64_t last_scan_sec;
+    _Atomic bool scan_in_progress;
+    int search_ms;
+
+    _Atomic uint8_t waas_mode;
+    _Atomic bool handoff_in_progress;
+    int64_t ch_assign_holdoff_ms[NUM_CHANNELS];
+    pthread_mutex_t cooldown_mtx;
+    bool masked_prns[256];
+    int64_t prn_cooldown_ms[256];
+
+    int64_t low_gps_since_sec;
+    int64_t unused_since_sec[NUM_CHANNELS];
+    uint8_t unused_prn_track[NUM_CHANNELS];
+} l1if_c_search_mgr_t;
+
+int64_t l1if_c_mono_sec(void);
+int64_t l1if_c_mono_ms(void);
+
+/* Hardware acquisition helpers (zero heap, static BSS buffers) */
+bool l1if_c_acq_hw_capture(bool is_handoff, int ms_to_process,
+                           const struct ComplexSample **out_bb);
+void l1if_c_acq_hw_acquire(int prn, int min_bin, int max_bin,
+                           const struct ComplexSample *baseband,
+                           int ms_to_process,
+                           l1if_c_acq_result_t *out_res);
+void l1if_c_acq_hw_shutdown(void);
+
+/* Search manager lifecycle and queries */
+void l1if_c_search_mgr_init(l1if_c_search_mgr_t *sm);
+void l1if_c_search_mgr_destroy(l1if_c_search_mgr_t *sm);
+
+void l1if_c_search_mgr_set_rx_state(l1if_c_search_mgr_t *sm,
+                                    const l1if_c_pvt_sol_t *pvt,
+                                    const bool tracked_prns[256]);
+
+double l1if_c_search_mgr_resolve_eval_tow(const l1if_c_pvt_sol_t *pvt);
+
+bool l1if_c_search_mgr_predict_az_el_doppler(uint8_t prn, double eval_tow,
+                                             const l1if_c_pvt_sol_t *rx_pvt,
+                                             double *az_deg, double *el_deg,
+                                             double *doppler_hz, bool *from_eph);
+
+void l1if_c_search_mgr_update_paradigm(l1if_c_search_mgr_t *sm,
+                                       bool has_almanac_or_fix,
+                                       l1if_c_log_fn ui_log_cb,
+                                       l1if_c_log_fn debug_log_cb,
+                                       void *log_ctx);
+
+void l1if_c_search_mgr_trigger_scan(l1if_c_search_mgr_t *sm,
+                                    l1if_c_log_fn ui_log_cb,
+                                    l1if_c_log_fn debug_log_cb,
+                                    void *log_ctx);
+
+void l1if_c_search_mgr_manage_handoffs(l1if_c_search_mgr_t *sm,
+                                       const struct TrackingEpochSnapshot *snap,
+                                       int active_channels,
+                                       int free_channel,
+                                       ipc_queue_t *cmd_queue,
+                                       l1if_c_log_fn ui_log_cb,
+                                       void *log_ctx);
+
+void l1if_c_search_mgr_set_waas_mode(l1if_c_search_mgr_t *sm, uint8_t mode);
+uint8_t l1if_c_search_mgr_get_waas_mode(const l1if_c_search_mgr_t *sm);
+void l1if_c_search_mgr_cycle_search_ms(l1if_c_search_mgr_t *sm);
+void l1if_c_search_mgr_set_prn_cooldown(l1if_c_search_mgr_t *sm, uint8_t prn);
+void l1if_c_search_mgr_set_prn_mask(l1if_c_search_mgr_t *sm, uint8_t prn, bool masked);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* L1IF_NAV_SEARCH_C_H */

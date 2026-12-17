@@ -58,7 +58,6 @@ HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
 NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o $(BUILD_DIR)/acq_eng_c.o \
                $(BUILD_DIR)/NavDecoder.o $(BUILD_DIR)/nav_decoder_c.o \
                $(BUILD_DIR)/NavAlmanac.o $(BUILD_DIR)/nav_almanac_c.o \
-            $(BUILD_DIR)/constellation_c.o \
                $(BUILD_DIR)/WaasDecoder.o $(BUILD_DIR)/waas_decoder_c.o \
                $(BUILD_DIR)/WaasCorrections.o $(BUILD_DIR)/waas_corrections_c.o \
                $(BUILD_DIR)/WaasIntegrity.o $(BUILD_DIR)/waas_integrity_c.o \
@@ -88,7 +87,42 @@ NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o $(BUILD_DIR)/acq_eng_c.o \
                $(BUILD_DIR)/NtripClient.o \
                $(BUILD_DIR)/BinaryLogger.o $(BUILD_DIR)/binary_logger_c.o
 
-NAVD_OBJ  = $(BUILD_DIR)/l1ifnavd.o $(NAV_CORE_OBJ)
+NAVD_OBJ  = $(BUILD_DIR)/l1ifnavd_c.o \
+            $(BUILD_DIR)/nav_engine_c.o \
+            $(BUILD_DIR)/nav_startup_c.o \
+            $(BUILD_DIR)/nav_pvt_loop_c.o \
+            $(BUILD_DIR)/nav_engine_c2_c.o \
+            $(BUILD_DIR)/nav_replay_c.o \
+            $(BUILD_DIR)/nav_channel_c.o \
+            $(BUILD_DIR)/nav_channel_ui_c.o \
+            $(BUILD_DIR)/channel_sync_c.o \
+            $(BUILD_DIR)/channel_obs_c.o \
+            $(BUILD_DIR)/nav_search_c.o \
+            $(BUILD_DIR)/nav_search_handoff_c.o \
+            $(BUILD_DIR)/search_manager_c.o \
+            $(BUILD_DIR)/nav_acq_hw_c.o \
+            $(BUILD_DIR)/acq_eng_c.o \
+            $(BUILD_DIR)/nav_pvt_solve_c.o \
+            $(BUILD_DIR)/nav_obs_prep_c.o \
+            $(BUILD_DIR)/nav_obs_waas_c.o \
+            $(BUILD_DIR)/pvt_solver_c.o \
+            $(BUILD_DIR)/obs_preprocessor_c.o \
+            $(BUILD_DIR)/nav_ekf_c.o \
+            $(BUILD_DIR)/velocity_solver_c.o \
+            $(BUILD_DIR)/ephemeris_math_c.o \
+            $(BUILD_DIR)/nav_decoder_c.o \
+            $(BUILD_DIR)/nav_almanac_c.o \
+            $(BUILD_DIR)/constellation_c.o \
+            $(BUILD_DIR)/waas_decoder_c.o \
+            $(BUILD_DIR)/waas_corrections_c.o \
+            $(BUILD_DIR)/waas_integrity_c.o \
+            $(BUILD_DIR)/waas_protection_c.o \
+            $(BUILD_DIR)/waas_iono_c.o \
+            $(BUILD_DIR)/waas_store_c.o \
+            $(BUILD_DIR)/nav_lpv_hysteresis_c.o \
+            $(BUILD_DIR)/eeprom_storage_c.o \
+            $(BUILD_DIR)/binary_logger_c.o \
+            $(BUILD_DIR)/network_interface_c.o
 
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/RxshLink.o \
@@ -141,8 +175,11 @@ $(VERSION_OBJ): $(VERSION_SRC) | $(BUILD_DIR)
 $(BIN_DIR)/l1iftrkd: $(TRKD_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
+$(BUILD_DIR)/l1ifnavd_c.o: src/l1ifnavd.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -MMD -MP -DAPP_NAME=\"l1ifnavd\" -c $< -o $@
+
 $(BIN_DIR)/l1ifnavd: $(NAVD_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lstdc++
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 $(BIN_DIR)/rxsh: $(NAV_OBJ) $(VERSION_OBJ) $(HAL_LIB) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS) -lncursesw -lstdc++
@@ -359,11 +396,12 @@ rxsh-host: | $(HOST_BIN_DIR)
 	mkdir -p $(HOST_RXSH_DIR)
 	$(RXSH_HOST_CC) -std=c11 -Wall -O2 $(INC_FLAGS) -c src/l1if_hal_net.c -o $(HOST_RXSH_DIR)/l1if_hal_net.o
 	$(RXSH_HOST_CC) -std=c11 -Wall -O2 -ffunction-sections -fdata-sections $(INC_FLAGS) -c src/l1ifutil.c -o $(HOST_RXSH_DIR)/l1ifutil.o
+	$(RXSH_HOST_CC) -std=c11 -Wall -O2 $(INC_FLAGS) -pthread -c src/constellation_c.c -o $(HOST_RXSH_DIR)/constellation_c.o
 	$(RXSH_HOST_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -pthread $(RXSH_HOST_GC) \
 		-DL1IF_STATIC_VERSION -DCURRENT_HASH=\"$(GIT_HASH)\" \
 		-DCURRENT_DATE=\"$(shell date +%Y-%m-%d)\" -DAPP_NAME=\"rxsh\" \
 		src/rxsh.cpp src/RxshLink.cpp src/RxshFormat.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
-		$(HOST_RXSH_DIR)/l1if_hal_net.o $(HOST_RXSH_DIR)/l1ifutil.o \
+		$(HOST_RXSH_DIR)/l1if_hal_net.o $(HOST_RXSH_DIR)/l1ifutil.o $(HOST_RXSH_DIR)/constellation_c.o \
 		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
 	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
 
