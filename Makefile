@@ -320,6 +320,9 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_lpv_hysteresis \
                   $(HOST_TEST_DIR)/test_waas_sbas_geo \
                   $(HOST_TEST_DIR)/test_waas_iono \
+                  $(HOST_TEST_DIR)/test_waas_protection_ext \
+                  $(HOST_TEST_DIR)/test_waas_integrity_ext \
+                  $(HOST_TEST_DIR)/test_waas_corrections_ext \
                   $(HOST_TEST_DIR)/test_l1if_proto \
                   $(HOST_TEST_DIR)/test_ephemeris_math \
                   $(HOST_TEST_DIR)/test_obs_preprocessor \
@@ -331,6 +334,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_nav_almanac \
                   $(HOST_TEST_DIR)/test_constellation \
                   $(HOST_TEST_DIR)/test_channel_sync \
+                  $(HOST_TEST_DIR)/test_channel_sync_ext \
                   $(HOST_TEST_DIR)/test_channel_obs \
                   $(HOST_TEST_DIR)/test_rtcm_decoder \
                   $(HOST_TEST_DIR)/test_rtk_solver \
@@ -682,6 +686,18 @@ $(HOST_TEST_DIR)/test_waas_iono: tests/test_waas_iono.cpp src/waas_iono_c.c src/
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_iono.cpp src/waas_iono_c.c src/waas_integrity_c.c -lm -o $@
 
+$(HOST_TEST_DIR)/test_waas_protection_ext: tests/test_waas_protection_ext.cpp src/waas_protection_c.c src/waas_iono_c.c src/waas_integrity_c.c src/ephemeris_math_c.c src/constellation_c.c inc/waas_protection_c.h inc/waas_integrity_c.h inc/ephemeris_math_c.h inc/constellation_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_waas_protection_ext.cpp src/waas_protection_c.c src/waas_iono_c.c src/waas_integrity_c.c src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_waas_integrity_ext: tests/test_waas_integrity_ext.cpp src/waas_integrity_c.c inc/waas_integrity_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_integrity_ext.cpp src/waas_integrity_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_waas_corrections_ext: tests/test_waas_corrections_ext.cpp src/waas_corrections_c.c src/waas_integrity_c.c inc/waas_corrections_c.h inc/waas_integrity_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_corrections_ext.cpp src/waas_corrections_c.c src/waas_integrity_c.c -lm -o $@
+
 $(HOST_TEST_DIR)/test_ephemeris_math: tests/test_ephemeris_math.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c inc/EphemerisMath.hpp inc/Ephemeris.h inc/ConstellationManager.hpp inc/constellation_c.h inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_ephemeris_math.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
@@ -717,6 +733,10 @@ $(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManag
 $(HOST_TEST_DIR)/test_channel_obs: tests/test_channel_obs.cpp src/channel_obs_c.c src/channel_sync_c.c inc/channel_obs_c.h inc/channel_sync_c.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_channel_obs.cpp src/channel_obs_c.c src/channel_sync_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_channel_sync_ext: tests/test_channel_sync_ext.cpp src/channel_sync_c.c inc/channel_sync_c.h inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_channel_sync_ext.cpp src/channel_sync_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_nav_almanac: tests/test_nav_almanac.cpp src/nav_almanac_c.c inc/nav_almanac_c.h
 	mkdir -p $(HOST_TEST_DIR)
