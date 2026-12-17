@@ -1,6 +1,8 @@
 #include "NavPvtLoop.hpp"
 #include "WaasIntegrity.hpp"
+#include "nav_lpv_hysteresis_c.h"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 
 namespace {
@@ -159,12 +161,59 @@ void test_counter_resets_and_pvt_solution_overload() {
     assert(s_fail.phase_of_flight == WaasIntegrity::PHASE_LNAV_VNAV && !s_fail.beta3_valid);
 }
 
+void test_c11_guards_mode_demotion_and_nonfinite() {
+    // NULL pointer guards on all C11 entry points
+    l1if_c_lpv_hysteresis_reset(nullptr);
+    l1if_c_lpv_hysteresis_reset_hold(nullptr);
+    l1if_c_waas_pl_t pl{};
+    l1if_c_lpv_hysteresis_apply(nullptr, &pl, L1IF_WAAS_MODE_BETA3);
+
+    l1if_c_lpv_hysteresis_t f{};
+    l1if_c_lpv_hysteresis_reset(&f);
+    l1if_c_lpv_hysteresis_apply(&f, nullptr, L1IF_WAAS_MODE_BETA3);
+
+    // reset_hold clears accumulated promote_epochs without resetting prev_phase
+    pl.valid = true;
+    pl.hpl_sbas_m = 20.0;
+    pl.vpl_sbas_m = 20.0;
+    pl.beta2_valid = true;
+    pl.beta3_valid = true;
+    pl.phase_of_flight = L1IF_WAAS_PHASE_LPV;
+    l1if_c_lpv_hysteresis_apply(&f, &pl, L1IF_WAAS_MODE_BETA3);
+    assert(f.promote_epochs == 1);
+    l1if_c_lpv_hysteresis_reset_hold(&f);
+    assert(f.promote_epochs == 0);
+
+    // Non-BETA3 mode with raw PHASE_LPV forces immediate demotion to LNAV_VNAV
+    pl.phase_of_flight = L1IF_WAAS_PHASE_LPV;
+    pl.beta3_valid = true;
+    l1if_c_lpv_hysteresis_apply(&f, &pl, L1IF_WAAS_MODE_BETA2);
+    assert(pl.phase_of_flight == L1IF_WAAS_PHASE_LNAV_VNAV && !pl.beta3_valid);
+
+    // Invalid / non-finite HPL or VPL fails qualification and resets counter
+    auto check_disqualify = [&](bool valid, double hpl, double vpl) {
+        l1if_c_waas_pl_t p{};
+        p.valid = valid;
+        p.hpl_sbas_m = hpl;
+        p.vpl_sbas_m = vpl;
+        p.beta2_valid = true;
+        p.beta3_valid = true;
+        p.phase_of_flight = L1IF_WAAS_PHASE_LPV;
+        l1if_c_lpv_hysteresis_apply(&f, &p, L1IF_WAAS_MODE_BETA3);
+        assert(p.phase_of_flight == L1IF_WAAS_PHASE_LNAV_VNAV && !p.beta3_valid && f.promote_epochs == 0);
+    };
+    check_disqualify(false, 20.0, 20.0);
+    check_disqualify(true, NAN, 20.0);
+    check_disqualify(true, 20.0, INFINITY);
+}
+
 } // namespace
 
 int main() {
     test_pure_alert_limits_unchanged();
     test_instant_faildown_and_debounced_repromotion();
     test_counter_resets_and_pvt_solution_overload();
+    test_c11_guards_mode_demotion_and_nonfinite();
     std::printf("[PASS] test_lpv_hysteresis\n");
     return 0;
 }

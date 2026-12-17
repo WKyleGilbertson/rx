@@ -167,21 +167,9 @@ void l1if_c_nav_decoder_ingest_stored_subframe(l1if_c_nav_decoder_t *dec,
 }
 
 static bool handle_word_c(l1if_c_nav_decoder_t *dec, int word_num, l1if_c_nav_step_result_t *res) {
-    bool valid = l1if_c_nav_is_parity_valid(dec->shift_reg, dec->d29_star, dec->d30_star);
-
-    /* Test opposite polarity in case of a 180-deg Costas PLL phase slip */
-    if (!valid) {
-        uint32_t inv_word = (~dec->shift_reg) & 0x3FFFFFFFU;
-        if (l1if_c_nav_is_parity_valid(inv_word, !dec->d29_star, !dec->d30_star)) {
-            dec->is_inverted = !dec->is_inverted;
-            dec->d30_star = !dec->d30_star;
-            dec->d29_star = !dec->d29_star;
-            dec->shift_reg = inv_word;
-            valid = true;
-        }
-    }
-
-    if (!valid) {
+    /* IS-GPS-200 parity is invariant under simultaneous (word, d29*, d30*) inversion;
+     * mid-stream 180-deg Costas slips drop sync after 3 parity fails and re-lock on TLM/HOW. */
+    if (!l1if_c_nav_is_parity_valid(dec->shift_reg, dec->d29_star, dec->d30_star)) {
         if (++dec->parity_fail_count >= 3) dec->frame_sync = false;
         return false;
     }

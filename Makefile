@@ -330,7 +330,9 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_nav_ekf \
                   $(HOST_TEST_DIR)/test_velocity_solver \
                   $(HOST_TEST_DIR)/test_pvt_solver \
+                  $(HOST_TEST_DIR)/test_pvt_solver_ext \
                   $(HOST_TEST_DIR)/test_nav_decoder \
+                  $(HOST_TEST_DIR)/test_nav_decoder_ext \
                   $(HOST_TEST_DIR)/test_nav_almanac \
                   $(HOST_TEST_DIR)/test_constellation \
                   $(HOST_TEST_DIR)/test_channel_sync \
@@ -722,9 +724,17 @@ $(HOST_TEST_DIR)/test_pvt_solver: tests/test_pvt_solver.cpp src/PvtSolver.cpp sr
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_pvt_solver.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/constellation_c.c -lm -o $@
 
+$(HOST_TEST_DIR)/test_pvt_solver_ext: tests/test_pvt_solver_ext.cpp src/pvt_solver_c.c src/ephemeris_math_c.c src/constellation_c.c inc/pvt_solver_c.h inc/ephemeris_math_c.h inc/constellation_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_pvt_solver_ext.cpp src/pvt_solver_c.c src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+
 $(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/channel_sync_c.c src/ChannelUi.cpp src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/ephemeris_math_c.c src/constellation_c.c inc/NavDecoder.h inc/nav_decoder_c.h inc/ChannelManager.hpp inc/channel_sync_c.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/constellation_c.h inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/waas_corrections_c.h inc/WaasIntegrity.hpp inc/waas_integrity_c.h inc/waas_protection_c.h inc/ephemeris_math_c.h inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_decoder.cpp src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/channel_sync_c.c src/ChannelUi.cpp src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_nav_decoder_ext: tests/test_nav_decoder_ext.cpp src/nav_decoder_c.c src/nav_almanac_c.c inc/nav_decoder_c.h inc/nav_almanac_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_nav_decoder_ext.cpp src/nav_decoder_c.c src/nav_almanac_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/channel_sync_c.c src/ChannelUi.cpp src/ChannelObs.cpp src/channel_obs_c.c src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/ephemeris_math_c.c src/constellation_c.c inc/ChannelManager.hpp inc/channel_sync_c.h inc/channel_obs_c.h inc/NavDecoder.h inc/nav_decoder_c.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/constellation_c.h inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/waas_corrections_c.h inc/WaasIntegrity.hpp inc/waas_integrity_c.h inc/waas_protection_c.h inc/ephemeris_math_c.h inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
