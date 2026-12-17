@@ -5,11 +5,11 @@ Real-time GPS/SBAS baseband tracking and navigation software for the **L1IFCape*
 ### Architecture
 The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigation/logging, and thin terminal/GUI/network clients across four layers backed by a shared pure-C Hardware Abstraction Layer (`libl1if_hal.a`):
 * **`l1iftrkd` (Layer 1 — Pure C11 Hard-RT Daemon, `systemd`):** Runs at `SCHED_FIFO` priority 90, closing 8 parallel carrier/code tracking loops (PLL/FLL/DLL) on every 1 ms FPGA interrupt (`MS_IRQ`) via `/dev/spc` and publishing coherent `I/Q` correlator epochs over a lockless SPSC shared-memory ring buffer (`/dev/shm/l1if_telemetry`).
-* **`l1ifnavd` (Layers 2–3 — Headless C++17 Navigation Daemon, `systemd`):**
-  * **Acquisition (`AcqEng` / `SearchManager`):** Hardware-accelerated UIO 16K FFT parallel code-phase search, Almanac-targeted single-bin channel mining, and automatic 20 s open-sky fallback when channels are idle.
-  * **Navigation & WAAS Class Beta-1/2/3 (`NavDecoder` / `WaasDecoder` / `WaasCorrections` / `WaasIntegrity` / `WaasProtection` / `ObsPreprocessor` / `ObsWaasWeighting`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 0/1/2–5/7/9/10/18/24/25/26/27/28 fast, long-term, degradation, MT 18/26 IPP bilinear slant ionospheric grid, MT 27 service regions, MT 28 covariance, and DO-229E GEO ranging with UDRE/GIVEI variance weighting), HPL/VPL gating for Class Beta-2 LNAV/VNAV (`HAL = 556 m`, `VAL = 50 m`) and Class Beta-3 LPV / LPV-200 (`HAL = 40 m`, `VAL = 35 m`) with automatic phase-of-flight fail-down, runtime-selectable `WAAS OFF|BETA0|BETA1|BETA2|BETA3` modes (POF=4 soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
-  * **PVT & Time Discipline (`PvtSolver` / `NavEkf` / `l1if_hal_spc`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM FDE, SiT5155 I2C DCTCXO frequency + phase discipline, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
-  * **Persistence, Protocol & Logging (`EepromStorage` / `NvramStorage` / `NetworkInterface` / `NavEngineC2` / `BinaryLogger`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM) and unified `CRC-32Q` binary wire & on-demand `.bin` disk logging (`inc/l1if_proto.h`, UDP `16368`–`16370`, TCP/UDP `16367` C2 with `OK`/`ERR` replies and optional TCP `STREAM ON` binary push). Does not connect to NTRIP casters (`l1ifrtkd` is the sole NTRIP client).
+* **`l1ifnavd` (Layers 2–3 — Pure-C11 Headless Navigation Daemon, zero-`libstdc++`, zero-heap, `systemd`):**
+  * **Acquisition (`acq_eng_c` / `nav_acq_hw_c` / `search_manager_c` / `nav_search*_c`):** Hardware-accelerated UIO 16K FFT parallel code-phase search, Almanac-targeted single-bin channel mining, and automatic 20 s open-sky fallback when channels are idle.
+  * **Navigation & WAAS Class Beta-1/2/3 (`nav_decoder_c` / `waas_decoder_c` / `waas_corrections_c` / `waas_integrity_c` / `waas_protection_c` / `waas_iono_c` / `waas_store_c` / `obs_preprocessor_c` / `nav_obs_*_c`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 0/1/2–5/7/9/10/18/24/25/26/27/28 fast, long-term, degradation, MT 18/26 IPP bilinear slant ionospheric grid, MT 27 service regions, MT 28 covariance, and DO-229E GEO ranging with UDRE/GIVEI variance weighting), HPL/VPL gating for Class Beta-2 LNAV/VNAV (`HAL = 556 m`, `VAL = 50 m`) and Class Beta-3 LPV / LPV-200 (`HAL = 40 m`, `VAL = 35 m`) with automatic phase-of-flight fail-down, runtime-selectable `WAAS OFF|BETA0|BETA1|BETA2|BETA3` modes (POF=4 soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
+  * **PVT & Time Discipline (`nav_pvt_solve_c` / `pvt_solver_c` / `nav_ekf_c` / `velocity_solver_c` / `l1if_hal_spc`):** 8-state Extended Kalman Filter + Weighted Least Squares solver with Klobuchar/Saastamoinen atmospheric models, RAIM FDE, SiT5155 I2C DCTCXO frequency + phase discipline, `adjtimex()` kernel clock slewing, and hardware 1PPS alignment.
+  * **Persistence, Protocol & Logging (`eeprom_storage_c` / `constellation_c` / `network_interface_c` / `nav_engine_c2_c` / `nav_replay_c` / `binary_logger_c`):** Hot/warm-start persistence (MAX31343 RTC SRAM & 24CS256 EEPROM), deterministic offline `.bin` replay (`--replay <file.bin>`), and unified `CRC-32Q` binary wire & on-demand `.bin` disk logging (`inc/l1if_proto.h`, UDP `16368`–`16370`, TCP/UDP `16367` C2 with `OK`/`ERR` replies and optional TCP `STREAM ON` binary push). Does not connect to NTRIP casters (`l1ifrtkd` is the sole NTRIP client).
 * **`l1ifrtkd` / `l1ifrtkd-host` (Phase 4 Isolated RTK Sidecar — C++17, `systemd/l1ifrtkd.service` On-Board or Off-Board):** Standalone RTCMv3 NTRIP L1 double-difference RTK engine (`RtcmDecoder`, `RtkLambda`, `RtkSolver`/`RtkSolverEkf`) completely decoupled from `l1iftrkd`, `l1ifnavd`, 1PPS steering, and DO-229E integrity (`After=l1ifnavd.service network-online.target`, no `Requires=`, `WorkingDirectory=-/etc/l1if`, `journald` logging; sole NTRIP client with exponential reconnect backoff). Consumes `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` over UDP `16370` or TCP `16367` (`STREAM ON`), pairs with RTCMv3 MT 1005/1006 + MT 1074/1077 corrections, supports offline `.bin` + `.rtcm3` replay (`--replay`), `--diag` diagnostics, and `-v`/`--version` GitCI/GitTag reporting, and broadcasts 1 Hz `0x19 RTK_PVT` on UDP `16368` (`hdr.dev_tag = rtkd:<8-char-hash>`).
 * **Simultaneous IEEE 1588v2 Hardware PTP Grandmaster & Stratum 1 NTP Server (`2a576b99` Gateware + `spc.ko` HW-SYNC):** Disciplines the 16.368 MHz DCTCXO-clocked GEM0 TSU (`/dev/ptp0`) to ±1 ns from GPS 1PPS, simultaneously serving **IEEE 1588v2 Layer-2 Hardware PTP (`ClockClass 6`, sub-microsecond LAN sync via `ptp4l-gm.service`)** and **Stratum 1 NTP (`chrony` reading PHC `/dev/ptp0`)** with automatic upstream NTP fallback on clients — see [`docs/USER_MANUAL.md` Section 10](docs/USER_MANUAL.md#10-network-time-distribution-ieee-1588v2-ptp--stratum-1-ntp).
 * **`rxsh`, `rxsh-gui` & Off-Board Tools (Layer 4 — Stateless Clients via `RxshLink` & `RxshFormat`):** Shared UDP/TCP C2 + revision-keyed `.bin` recorder (capturing both `0x12 NAV_PVT_BIN` and deduplicated `0x19 RTK_PVT` into the same `.bin` file) powering both the 3-page wide-character `ncursesw` dashboard (`rxsh` / `rxsh-host`, with aviation DDM coords & Page 2 RTK telemetry) and the cross-platform Dear ImGui + SDL2 desktop GUI (`rxsh-gui`, with aviation DDM coords, `us (m)` clock bias, 8-char GitCI hashes, `RTK SIDECAR` panel, right-justified `Prompt_I`/`Prompt_Q` + `Mag < A°`, and selectable/copyable telemetry & `SYS LOG (0x18)`), plus Python monitor/analysis scripts (`tools/l1if_proto.py`, `tools/l1if_monitor.py`, `audit_soak.py` with `[RTK SIDECAR]`, and `plot_pvt_error.py` with WAAS + RTK FLOAT/FIX ENU overlay) that attach or detach without disturbing tracking, fixes, or 1PPS steering.
@@ -18,14 +18,15 @@ The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigat
 Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present). Host client targets isolate outputs per platform under `bin/<OS>_<ARCH>/` (e.g., `bin/Linux_x86_64/`, `bin/Darwin_arm64/`).
 
 ```bash
-# Host unit tests (17 suites, zero /dev/* deps) & RISC-V cross-compile (includes bin/l1ifrtkd)
+# Host unit tests (18 suites, zero /dev/* deps) & RISC-V cross-compile (pure-C11 bin/l1ifnavd + bin/l1ifrtkd)
 make test
 make -j16
 
-# Cross-compiled RISC-V unit tests (17 binaries -> bin/riscv64_test/), static analysis & coverage
+# Cross-compiled RISC-V unit tests (18 binaries -> bin/riscv64_test/), DO-178B Level B gates & coverage
 make test-riscv
+make dalb-check                  # Zero-heap, zero-libstdc++, -fanalyzer/-fstack-usage, cppcheck, ASan+UBSan
+make coverage                    # gcovr statement/decision table (src/*_c.c) + build/dalb_cov/coverage.html
 make lint
-make coverage
 
 # Isolated RTK sidecar (on-target bin/l1ifrtkd & native host bin/<OS>_<ARCH>/l1ifrtkd-host)
 make l1ifrtkd
@@ -95,30 +96,30 @@ Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `1
                                ▲
                                │ 0x14 SYNC_OBS + 0x16 RAW_NAV_FRAME (UDP 16370 or TCP 16367 STREAM ON)
                                ▼ (Strictly isolated from DO-229E PvtSolver & 1PPS steering)
- [Layer 3: Headless Navigation, PVT & Networking — l1ifnavd (C++17, 5 Hz)]
-   src/l1ifnavd.cpp              Headless systemd daemon (--no-debug-log)
-   ├── NavEngine / NavEngineC2   50 Hz executive, C2 dispatch & 1 Hz status
-   ├── NavPvtLoop.cpp            5 Hz PVT, 1PPS/RTC/SiT5155 steer & 0x12/0x14
-   ├── PvtSolver.hpp/.cpp        WLS + 4-sigma RAIM FDE + EKF orchestrator
-   │    ├── ObsPreprocessor      Coarse median, WAAS 1-ms snap & Hatch filter
-   │    ├── ObsWaasWeighting     WAAS OFF..BETA3 selection, UDRE/GIVEI & GEO weights
-   │    ├── EphemerisMath        Keplerian orbits, Klobuchar, Saastamoinen
-   │    ├── VelocitySolver       3D Doppler WLS & ENU velocity
-   │    └── NavEkf               8-state EKF (pos, vel, clk bias/drift)
-   ├── NetworkInterface / NtripClient   UDP broadcasters, TCP/UDP C2 & RTCMv3
-   └── BinaryLogger.hpp/.cpp     Buffered CRC-32Q .bin session recorder
+ [Layer 3: Headless Navigation, PVT & Networking — l1ifnavd (Pure C11, 5 Hz)]
+   src/l1ifnavd.c                Pure-C11 systemd daemon (--no-debug-log, --replay)
+   ├── nav_engine_c / nav_engine_c2_c / nav_startup_c   50 Hz executive, C2 & COLD..HOT boot
+   ├── nav_pvt_loop_c / nav_replay_c                    5 Hz PVT, 1PPS/RTC/SiT5155 & .bin replay
+   ├── nav_pvt_solve_c / pvt_solver_c                   WLS + 4-sigma RAIM FDE + EKF orchestrator
+   │    ├── nav_obs_prep_c / obs_preprocessor_c         Coarse median, WAAS 1-ms snap & Hatch filter
+   │    ├── nav_obs_waas_c / waas_store_c               WAAS OFF..BETA3 selection, UDRE/GIVEI & GEO weights
+   │    ├── ephemeris_math_c                            Keplerian orbits, Klobuchar, Saastamoinen
+   │    ├── velocity_solver_c                           3D Doppler WLS & ENU velocity
+   │    └── nav_ekf_c / nav_lpv_hysteresis_c            8-state EKF & LPV hysteresis
+   ├── network_interface_c       UDP broadcasters & non-blocking TCP/UDP 16367 C2
+   └── binary_logger_c           Zero-heap buffered CRC-32Q .bin session recorder
                                ▲
                                │ Observations & Decoded Ephemeris
- [Layer 2: Acquisition, Channels & Persistence — l1ifnavd (C++17)]
-   ├── SearchManager / SearchScanner / SearchEviction / SearchHandoff
-   │    └── AcqEng.h/.cpp        16K Hardware FFT parallel code-phase search
-   ├── ChannelManager / ChannelSync / ChannelUi / ChannelObs
-   │    ├── NavDecoder / NavAlmanac   IS-GPS-200 SF 1–5 + DO-229E verify
-   │    ├── WaasDecoder.hpp/.cpp 500-sps Viterbi, CRC-24Q, MT 9 + 0x16 frames
-   │    ├── WaasCorrections      DO-229E MT 0/1/2–5/7/24/25 fast & LTC store
-   │    └── WaasIntegrity / WaasProtection   MT 10/18/26/27/28, GEO ranging & HPL/VPL
-   ├── ConstellationManager.hpp  Thread-safe GPS/WAAS ephemeris & almanac DB
-   └── StartupManager / EepromStorage / NvramStorage (COLD..HOT boot)
+ [Layer 2: Acquisition, Channels & Persistence — l1ifnavd (Pure C11, zero-heap)]
+   ├── nav_search_c / nav_search_handoff_c / search_manager_c
+   │    └── nav_acq_hw_c / acq_eng_c                    16K Hardware FFT parallel code-phase search
+   ├── nav_channel_c / nav_channel_ui_c / channel_sync_c / channel_obs_c
+   │    ├── nav_decoder_c / nav_almanac_c               IS-GPS-200 SF 1–5 + DO-229E verify
+   │    ├── waas_decoder_c                              500-sps Viterbi, CRC-24Q, MT 9 + 0x16 frames
+   │    ├── waas_corrections_c                          DO-229E MT 0/1/2–5/7/24/25 fast & LTC store
+   │    └── waas_integrity_c / waas_protection_c / waas_iono_c   MT 10/18/26/27/28, GEO ranging & HPL/VPL
+   ├── constellation_c           Thread-safe fixed-array GPS/WAAS ephemeris & almanac DB
+   └── eeprom_storage_c          Zero-heap 24CS256 EEPROM async writer + MAX31343 NVRAM HAL
                                ▲
                                │ /dev/shm/l1if_telemetry (Lockless SPSC)
  [Layer 1: Hard-RT 1 kHz Tracking Daemon — l1iftrkd (Pure C11, SCHED_FIFO)]

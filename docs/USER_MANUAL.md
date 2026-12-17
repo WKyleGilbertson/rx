@@ -7,7 +7,7 @@ The receiver splits deterministic 1 kHz baseband loop closure from asynchronous 
 | Binary | Install / Output Path | Role |
 | :--- | :--- | :--- |
 | **`l1iftrkd`** | `/usr/local/sbin/l1iftrkd` | Pure-C 1 kHz hard-RT tracking daemon (`SCHED_FIFO` prio 90). Services `/dev/spc` 1 ms interrupts, closes 8 FLL/PLL/DLL channels, and publishes epochs to `/dev/shm/l1if_telemetry`. |
-| **`l1ifnavd`** | `/usr/local/sbin/l1ifnavd` | Headless C++17 5 Hz navigation and integrity daemon. Runs UIO FFT acquisition, GPS/WAAS subframe decoding, EKF/WLS PVT, DO-229E Beta-0..3 protection levels, 1PPS/RTC steering, TCP/UDP C2, and `.bin` logging. |
+| **`l1ifnavd`** | `/usr/local/sbin/l1ifnavd` | Pure-C11 (zero-`libstdc++`, zero-heap) headless 5 Hz navigation and integrity daemon. Runs UIO FFT acquisition, GPS/WAAS subframe decoding, EKF/WLS PVT, DO-229E Beta-0..3 protection levels, 1PPS/RTC steering, TCP/UDP C2, deterministic `.bin` replay (`--replay`), and `.bin` logging. |
 | **`l1ifrtkd` / `l1ifrtkd-host`** | `/usr/local/sbin/l1ifrtkd` (`bin/<HOST_TAG>/l1ifrtkd-host`) | Isolated Phase 4 L1 double-difference RTK sidecar (`systemd/l1ifrtkd.service`). Consumes `0x14 SYNC_OBS` + `0x16 RAW_NAV_FRAME` (UDP `16370` or TCP `16367` `STREAM ON`) and NTRIP/RTCMv3 (`ntrip.conf`), publishing 1 Hz `0x19 RTK_PVT` on UDP `16368` without touching DO-229E PVT or 1PPS steering. |
 | **`rxsh` / `rxsh-host`** | `/usr/local/bin/rxsh` (`bin/<HOST_TAG>/rxsh-host`) | Stateless 3-page wide-character `ncursesw` terminal dashboard and C2 controller. Connects over UDP + TCP `16367` with zero `/dev/spc` or shared-memory dependencies. |
 | **`rxsh-gui`** | `bin/<HOST_TAG>/rxsh-gui` | Cross-platform Dear ImGui + SDL2 desktop telemetry monitor, RTK sidecar view, skyplot, log drawer, and C2 controller. |
@@ -58,6 +58,7 @@ The optional Phase 4 RTK sidecar runs under `l1ifrtkd.service` (`systemd/l1ifrtk
 | `--no-bin-log` | Forces startup `.bin` logging off even if `L1IF_BIN_LOG=1` is set. |
 | `--no-debug-log` | Suppresses `nav_debug.log` and redirects `stdout`/`stderr` to `/dev/null` (default in `systemd/l1ifnavd.service`). |
 | `--debug-log` | Forces `nav_debug.log` creation even if `L1IF_DEBUG_LOG=0` is set. |
+| `--replay <file.bin>` | Runs deterministic offline replay of a CRC-32Q `.bin` archive (no `/dev/spc`, SHM, or EEPROM writes) and prints fix summary stats. |
 
 ### `l1ifrtkd` / `l1ifrtkd-host` Command-Line Options
 
@@ -239,15 +240,16 @@ python3 plot_pvt_error.py logs/nav_<git>_<ts>.bin        # ENU/altitude/constell
 
 The repository lives on a shared NAS (`~/bvf/rx` on `p2p`, `~/lab/rx` on `BeagleV`) and isolates host objects/binaries by `HOST_TAG := $(shell uname -s)_$(shell uname -m)`:
 
-* **`make -j16`**: Cross-compiles RISC-V target binaries into `bin/` (`l1iftrkd`, `l1ifnavd`, `l1ifrtkd`, `rxsh`, `seed_nvram`).
+* **`make -j16`**: Cross-compiles RISC-V target binaries into `bin/` (pure-C11 `l1iftrkd` & `l1ifnavd`, plus `l1ifrtkd`, `rxsh`, `seed_nvram`).
 * **`make l1ifrtkd`**: Cross-compiles the isolated RISC-V RTK sidecar into `bin/l1ifrtkd` (with `version_stamp.o`).
 * **`make l1ifrtkd-host`**: Builds the native host RTK sidecar into `bin/$(HOST_TAG)/l1ifrtkd-host` (with `build/host_rtkd_$(HOST_TAG)/version_stamp.o`).
 * **`make rxsh-host`**: Builds native host TUI client (`-lncursesw`) into `bin/$(HOST_TAG)/rxsh-host`.
 * **`make rxsh-gui`**: Builds native Dear ImGui + SDL2 client into `bin/$(HOST_TAG)/rxsh-gui`.
 * **`sudo make install-l1ifrtkd` / `sudo make install-rtk-service`**: Installs `/usr/local/sbin/l1ifrtkd` (and `systemd/l1ifrtkd.service` + `/etc/l1if/ntrip.conf` on initial setup) and enables/restarts `l1ifrtkd.service`.
-* **`make test`**: Runs all 17 native host unit test suites under `-std=c++17 -Wall -Wextra -Werror` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_waas_beta2`, `test_waas_beta3`, `test_lpv_hysteresis`, `test_waas_sbas_geo`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`, `test_nav_ekf`, `test_pvt_solver`, `test_nav_decoder`, `test_channel_sync`, `test_rtcm_decoder`, `test_rtk_solver`, `test_rxsh_format`).
-* **`make test-riscv`**: Cross-compiles all 17 unit test suites into `bin/riscv64_test/` for on-target BeagleV execution.
-* **`make coverage`**: Builds host tests with `--coverage` and prints per-file line/branch coverage for `src/`.
+* **`make test`**: Runs all 18 native host unit test suites under `-std=c++17 -Wall -Wextra -Werror` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_waas_beta2`, `test_waas_beta3`, `test_lpv_hysteresis`, `test_waas_sbas_geo`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`, `test_nav_ekf`, `test_pvt_solver`, `test_nav_decoder`, `test_channel_sync`, `test_rtcm_decoder`, `test_rtk_solver`, `test_rxsh_format`, `test_nav_replay`).
+* **`make test-riscv`**: Cross-compiles all 18 unit test suites into `bin/riscv64_test/` for on-target BeagleV execution.
+* **`make dalb-check`**: Runs the 5-gate DO-178B Level B verification suite on the pure-C11 tracking & navigation stack — zero-heap check, zero-`libstdc++` `readelf -d` check (`bin/l1ifnavd`, `bin/l1iftrkd`), strict C11 `-fanalyzer` + `-fstack-usage` check (in `build/dalb/`, failing on unbounded `dynamic` frames), `cppcheck --std=c11`, and ASan + UBSan execution across all 18 host unit tests (in `build/dalb_san/`).
+* **`make coverage`**: Builds and runs all 18 host tests with `--coverage -O0 -g` in `build/dalb_cov/`, prints a per-file Statement (Line) and Decision (Branch) coverage table scoped to `src/*_c.c`, and writes an HTML report to `build/dalb_cov/coverage.html` via `gcovr` (or `gcov` fallback).
 * **`make lint`**: Runs `cppcheck` static analysis across `src/` and `inc/`.
 
 ---
