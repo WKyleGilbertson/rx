@@ -325,7 +325,10 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_nav_ekf \
                   $(HOST_TEST_DIR)/test_pvt_solver \
                   $(HOST_TEST_DIR)/test_nav_decoder \
+                  $(HOST_TEST_DIR)/test_nav_almanac \
+                  $(HOST_TEST_DIR)/test_constellation \
                   $(HOST_TEST_DIR)/test_channel_sync \
+                  $(HOST_TEST_DIR)/test_channel_obs \
                   $(HOST_TEST_DIR)/test_rtcm_decoder \
                   $(HOST_TEST_DIR)/test_rtk_solver \
                   $(HOST_TEST_DIR)/test_rxsh_format \
@@ -695,6 +698,18 @@ $(HOST_TEST_DIR)/test_nav_decoder: tests/test_nav_decoder.cpp src/NavDecoder.cpp
 $(HOST_TEST_DIR)/test_channel_sync: tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/channel_sync_c.c src/ChannelUi.cpp src/ChannelObs.cpp src/channel_obs_c.c src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/ephemeris_math_c.c src/constellation_c.c inc/ChannelManager.hpp inc/channel_sync_c.h inc/channel_obs_c.h inc/NavDecoder.h inc/nav_decoder_c.h inc/EepromStorage.hpp inc/ConstellationManager.hpp inc/constellation_c.h inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/waas_corrections_c.h inc/WaasIntegrity.hpp inc/waas_integrity_c.h inc/waas_protection_c.h inc/ephemeris_math_c.h inc/Ephemeris.h inc/tracking_ipc.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_channel_sync.cpp src/ChannelManager.cpp src/ChannelSync.cpp src/channel_sync_c.c src/ChannelUi.cpp src/ChannelObs.cpp src/channel_obs_c.c src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_channel_obs: tests/test_channel_obs.cpp src/channel_obs_c.c src/channel_sync_c.c inc/channel_obs_c.h inc/channel_sync_c.h inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_channel_obs.cpp src/channel_obs_c.c src/channel_sync_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_nav_almanac: tests/test_nav_almanac.cpp src/nav_almanac_c.c inc/nav_almanac_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_nav_almanac.cpp src/nav_almanac_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_constellation: tests/test_constellation.cpp src/constellation_c.c inc/constellation_c.h inc/ConstellationManager.hpp inc/Ephemeris.h inc/nav_decoder_c.h inc/nav_almanac_c.h inc/waas_decoder_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_constellation.cpp src/constellation_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp inc/RtcmDecoder.hpp
 	mkdir -p $(HOST_TEST_DIR)
