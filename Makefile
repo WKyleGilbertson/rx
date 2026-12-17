@@ -319,10 +319,13 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_waas_beta3 \
                   $(HOST_TEST_DIR)/test_lpv_hysteresis \
                   $(HOST_TEST_DIR)/test_waas_sbas_geo \
+                  $(HOST_TEST_DIR)/test_waas_iono \
                   $(HOST_TEST_DIR)/test_l1if_proto \
                   $(HOST_TEST_DIR)/test_ephemeris_math \
                   $(HOST_TEST_DIR)/test_obs_preprocessor \
+                  $(HOST_TEST_DIR)/test_obs_preprocessor_ext \
                   $(HOST_TEST_DIR)/test_nav_ekf \
+                  $(HOST_TEST_DIR)/test_velocity_solver \
                   $(HOST_TEST_DIR)/test_pvt_solver \
                   $(HOST_TEST_DIR)/test_nav_decoder \
                   $(HOST_TEST_DIR)/test_nav_almanac \
@@ -675,6 +678,10 @@ $(HOST_TEST_DIR)/test_waas_sbas_geo: tests/test_waas_sbas_geo.cpp src/WaasCorrec
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_sbas_geo.cpp src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/ephemeris_math_c.c -lm -o $@
 
+$(HOST_TEST_DIR)/test_waas_iono: tests/test_waas_iono.cpp src/waas_iono_c.c src/waas_integrity_c.c inc/waas_protection_c.h inc/waas_integrity_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_waas_iono.cpp src/waas_iono_c.c src/waas_integrity_c.c -lm -o $@
+
 $(HOST_TEST_DIR)/test_ephemeris_math: tests/test_ephemeris_math.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c inc/EphemerisMath.hpp inc/Ephemeris.h inc/ConstellationManager.hpp inc/constellation_c.h inc/PvtSolver.hpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_ephemeris_math.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
@@ -683,9 +690,17 @@ $(HOST_TEST_DIR)/test_obs_preprocessor: tests/test_obs_preprocessor.cpp src/ObsP
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/constellation_c.c -lm -o $@
 
+$(HOST_TEST_DIR)/test_obs_preprocessor_ext: tests/test_obs_preprocessor_ext.cpp src/obs_preprocessor_c.c src/ephemeris_math_c.c src/constellation_c.c inc/obs_preprocessor_c.h inc/ephemeris_math_c.h inc/constellation_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_obs_preprocessor_ext.cpp src/obs_preprocessor_c.c src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+
 $(HOST_TEST_DIR)/test_nav_ekf: tests/test_nav_ekf.cpp src/NavEkf.cpp src/nav_ekf_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c inc/NavEkf.hpp inc/EphemerisMath.hpp inc/PvtSolver.hpp inc/constellation_c.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_ekf.cpp src/NavEkf.cpp src/nav_ekf_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_velocity_solver: tests/test_velocity_solver.cpp src/velocity_solver_c.c src/ephemeris_math_c.c src/nav_ekf_c.c src/constellation_c.c inc/velocity_solver_c.h inc/ephemeris_math_c.h inc/nav_ekf_c.h inc/constellation_c.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_velocity_solver.cpp src/velocity_solver_c.c src/ephemeris_math_c.c src/nav_ekf_c.c src/constellation_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_pvt_solver: tests/test_pvt_solver.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/constellation_c.c inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/waas_corrections_c.h inc/WaasIntegrity.hpp inc/waas_integrity_c.h inc/waas_protection_c.h inc/ConstellationManager.hpp inc/constellation_c.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
