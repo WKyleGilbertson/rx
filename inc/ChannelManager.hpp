@@ -5,11 +5,10 @@
 #include <map>
 #include <mutex>
 #include <chrono>
-#include <cmath>
-#include <algorithm>
 #include <functional>
 #include <string>
 #include "tracking_ipc.h"
+#include "channel_sync_c.h"
 #include "NavDecoder.h"
 #include "WaasDecoder.hpp"
 #include "PvtSolver.hpp"
@@ -66,50 +65,15 @@ public:
     void soft_resync_all();
 
 private:
+    void delete_decoders_locked(int c);
     void soft_resync_channel_locked(int c);
     void reset_channel_locked(int c, uint8_t old_prn);
 
     std::mutex mtx_;
-    uint8_t last_prn_[NUM_CHANNELS] = {0};
-    uint32_t last_assign_seq_[NUM_CHANNELS] = {0};
-    uint64_t first_seen_tracked_ms_[NUM_CHANNELS] = {0};
-    float ema_doppler_[NUM_CHANNELS] = {0.0f};
-    float chan_pli_[NUM_CHANNELS] = {0.0f};
-    int chan_fault_count_[NUM_CHANNELS] = {0};
-    bool eph_logged_[NUM_CHANNELS] = {false};
-    bool eviction_pending_[NUM_CHANNELS] = {false};
-
-    double last_seen_bit_tx_[NUM_CHANNELS] = {0.0};
-    int stale_decoder_count_[NUM_CHANNELS] = {0};
+    l1if_c_chan_state_t ch_[NUM_CHANNELS]{};
+    uint64_t prev_sys_epoch_ms_ = 0;
 
     NavDecoder *decoders_[NUM_CHANNELS] = {nullptr};
     WaasDecoder *waas_decoders_[NUM_CHANNELS] = {nullptr};
-    int bit_sync_hist_[NUM_CHANNELS][20] = {{0}};
-    int bit_sync_idx_[NUM_CHANNELS] = {0};
-    int bit_epochs_[NUM_CHANNELS] = {0};
-    int ms_in_current_bit_[NUM_CHANNELS] = {0};
-    int pending_rollover_[NUM_CHANNELS] = {0};
-    bool bit_sync_done_[NUM_CHANNELS] = {false};
-    int bit_boundary_offset_[NUM_CHANNELS] = {0};
-    int32_t bit_accumulator_[NUM_CHANNELS] = {0};
-    int32_t prev_ip_[NUM_CHANNELS] = {0};
-    uint16_t prev_epoch_idx_[NUM_CHANNELS] = {0};
-    bool has_prev_epoch_[NUM_CHANNELS] = {false};
-    uint64_t prev_sys_epoch_ms_ = 0;
-    int sbas_sym_count_[NUM_CHANNELS] = {0};
-
-    float ema_i_[NUM_CHANNELS] = {0.0f};
-    float ema_q_[NUM_CHANNELS] = {0.0f};
-    float ema_cn0_[NUM_CHANNELS] = {0.0f};
-    double smooth_code_phase_[NUM_CHANNELS] = {0.0};
-    double hatch_sub_ms_[NUM_CHANNELS] = {0.0};
-    int hatch_count_[NUM_CHANNELS] = {0};
-    double adr_cycles_[NUM_CHANNELS] = {0.0};
-    uint32_t adr_lock_ms_[NUM_CHANNELS] = {0};
-    bool adr_valid_[NUM_CHANNELS] = {false};
-    bool adr_cycle_slip_[NUM_CHANNELS] = {false};
-    int ui_update_counter_[NUM_CHANNELS] = {0};
-    float display_mag_[NUM_CHANNELS] = {0.0f};
-    float display_angle_[NUM_CHANNELS] = {0.0f};
     RawNavFrameCb raw_nav_cb_;
 };
