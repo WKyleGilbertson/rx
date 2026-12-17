@@ -57,7 +57,7 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 ---
 
 ## Phase 4.5: Closed-Loop GEM0 TSU IEEE 1588v2 PTP Grandmaster & Stratum 1 NTP [COMPLETE]
-- **Closed-Loop GEM0 TSU Hardware PTP Servo (`2a576b99` Gateware + `spc.ko` `HW-SYNC`):** Latched the 16.368 MHz DCTCXO-clocked GEM0 TSU (`/dev/ptp0`) on the FPGA GPS 1PPS edge (`spc.v`) and closed the hardware servo in `spc.ko` to **±1 ns** (eliminating the ~50–60 us 1 Hz sawtooth).
+- **Closed-Loop GEM0 TSU Hardware PTP Servo (`spc.ko` `e01a06a` `HW-SYNC` & `L1IFGW` `2a576b99`):** Latched the 16.368 MHz DCTCXO `sclk`-clocked GEM0 TSU (`/dev/ptp0`) on the FPGA GPS 1PPS edge (`spc.v`) via the APB `0x820` latch and closed the hardware 1588 PTP servo in `spc.ko`, locking to **+/-1 ns** (eliminating the ~50–60 us 1 Hz sawtooth).
 - **IEEE 1588v2 Layer-2 Hardware PTP Grandmaster (`ptp4l-gm.service`):** Serving Layer-2 hardware-timestamped PTP on `eth0` (`ClockClass 6`, `clockAccuracy 0x21`, `currentUtcOffset 37`, `timeSource 0x20`), with **sub-microsecond slave lock verified** on hardware-PTP LAN clients (`ptp4l-slave.service` + `phc2sys-shm.service` -> `chrony` `SHM 0`).
 - **Simultaneous Stratum 1 NTP Distribution (`chrony` PHC `/dev/ptp0`):** Serving Stratum 1 NTP (`refclock PHC /dev/ptp0 poll 2 dpoll -2 offset -37 refid GPS precision 1e-7 prefer`, software timestamps without `hwtimestamp eth0` contention) concurrently alongside `ptp4l -H`, with automatic upstream NTP fallback on both hardware-PTP and standard LAN NTP clients.
 
