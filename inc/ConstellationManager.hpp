@@ -1,137 +1,108 @@
 #pragma once
-#include <unordered_map>
-#include <mutex>
-#include <cstdio>
 #include "Ephemeris.h"
+#include "constellation_c.h"
 
-class ConstellationManager
-{
+class ConstellationManager {
 public:
-    static ConstellationManager &getInstance()
-    {
+    static ConstellationManager &getInstance() {
         static ConstellationManager instance;
         return instance;
     }
 
-    void reset()
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        _ephemerisDB.clear();
-        _almanacDB.clear();
-        _iono = {};
-        _utc = {};
+    void reset() { l1if_c_constellation_reset(); }
+
+    void commitEphemeris(int prn, const Ephemeris &e) {
+        l1if_c_gps_ephem_t c{};
+        c.prn = e.prn; c.is_valid = e.isValid; c.is_verified = e.isVerified;
+        c.week_number = e.weekNumber; c.toc = e.toc;
+        c.af0 = e.af0; c.af1 = e.af1; c.af2 = e.af2; c.tgd = e.tgd;
+        c.toe = e.toe; c.ecc = e.ecc; c.sqrta = e.sqrta; c.m0 = e.m0;
+        c.crs = e.crs; c.cuc = e.cuc; c.dn = e.dn; c.cus = e.cus;
+        c.i0 = e.i0; c.omega0 = e.omega0; c.omega = e.omega;
+        c.omega_dot = e.omegaDot; c.i_dot = e.iDot;
+        c.cic = e.cic; c.cis = e.cis; c.crc = e.crc;
+        l1if_c_constellation_commit_ephem(prn, &c);
     }
 
-    void commitEphemeris(int prn, const Ephemeris &ephem)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        _ephemerisDB[prn] = ephem;
+    bool hasValidEphemeris(int prn) { return l1if_c_constellation_has_ephem(prn); }
+
+    Ephemeris getEphemeris(int prn) {
+        l1if_c_gps_ephem_t c{};
+        l1if_c_constellation_get_ephem(prn, &c);
+        Ephemeris e{};
+        e.prn = c.prn; e.isValid = c.is_valid; e.isVerified = c.is_verified;
+        e.weekNumber = c.week_number; e.toc = c.toc;
+        e.af0 = c.af0; e.af1 = c.af1; e.af2 = c.af2; e.tgd = c.tgd;
+        e.toe = c.toe; e.ecc = c.ecc; e.sqrta = c.sqrta; e.m0 = c.m0;
+        e.crs = c.crs; e.cuc = c.cuc; e.dn = c.dn; e.cus = c.cus;
+        e.i0 = c.i0; e.omega0 = c.omega0; e.omega = c.omega;
+        e.omegaDot = c.omega_dot; e.iDot = c.i_dot;
+        e.cic = c.cic; e.cis = c.cis; e.crc = c.crc;
+        return e;
     }
 
-    bool hasValidEphemeris(int prn)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        return _ephemerisDB.count(prn) && _ephemerisDB[prn].isValid;
+    bool commitAlmanac(int prn, const AlmanacEntry &a) {
+        l1if_c_almanac_t c{};
+        c.prn = a.prn; c.is_valid = a.isValid; c.health = a.health;
+        c.toa = a.toa; c.week = a.week; c.ecc = a.ecc; c.i0 = a.i0;
+        c.omega_dot = a.omegaDot; c.sqrta = a.sqrta; c.omega0 = a.omega0;
+        c.omega = a.omega; c.m0 = a.m0; c.af0 = a.af0; c.af1 = a.af1;
+        return l1if_c_constellation_commit_almanac(prn, &c);
     }
 
-    Ephemeris getEphemeris(int prn)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        return _ephemerisDB[prn];
+    int getAlmanacCount() { return l1if_c_constellation_get_almanac_count(); }
+
+    bool hasValidAlmanac(int prn) { return l1if_c_constellation_has_almanac(prn); }
+
+    AlmanacEntry getAlmanac(int prn) {
+        l1if_c_almanac_t c{};
+        l1if_c_constellation_get_almanac(prn, &c);
+        AlmanacEntry a{};
+        a.prn = c.prn; a.isValid = c.is_valid; a.health = c.health;
+        a.toa = c.toa; a.week = c.week; a.ecc = c.ecc; a.i0 = c.i0;
+        a.omegaDot = c.omega_dot; a.sqrta = c.sqrta; a.omega0 = c.omega0;
+        a.omega = c.omega; a.m0 = c.m0; a.af0 = c.af0; a.af1 = c.af1;
+        return a;
     }
 
-    // Returns true if this PRN was newly added to the Almanac
-    bool commitAlmanac(int prn, const AlmanacEntry &alm)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        bool is_new = (!_almanacDB.count(prn) || !_almanacDB[prn].isValid);
-        _almanacDB[prn] = alm;
-        return is_new;
+    bool commitIono(const IonoParams &iono) {
+        l1if_c_iono_page_t c{};
+        c.is_valid = iono.isValid;
+        for (int i = 0; i < 4; ++i) { c.alpha[i] = iono.alpha[i]; c.beta[i] = iono.beta[i]; }
+        return l1if_c_constellation_commit_iono(&c);
     }
 
-    int getAlmanacCount()
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        int cnt = 0;
-        for (const auto &kv : _almanacDB) {
-            if (kv.second.isValid && kv.first >= 1 && kv.first <= 32) cnt++;
-        }
-        return cnt;
+    IonoParams getIono() {
+        l1if_c_iono_page_t c{};
+        l1if_c_constellation_get_iono(&c);
+        IonoParams out{};
+        out.isValid = c.is_valid;
+        for (int i = 0; i < 4; ++i) { out.alpha[i] = c.alpha[i]; out.beta[i] = c.beta[i]; }
+        return out;
     }
 
-    bool hasValidAlmanac(int prn)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        return _almanacDB.count(prn) && _almanacDB[prn].isValid;
-    }
-
-    AlmanacEntry getAlmanac(int prn)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        return _almanacDB[prn]; 
-    }
-
-    bool commitIono(const IonoParams &iono)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        bool first = !_iono.isValid;
-        _iono = iono;
-        return first;
-    }
-
-    IonoParams getIono()
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        return _iono;
-    }
-
-    bool commitUtc(const UtcParams &utc) {
-        std::lock_guard<std::mutex> lock(_mtx);
-        bool first = !_utc.isValid;
-        _utc = utc;
-        return first;
+    bool commitUtc(const UtcParams &u) {
+        l1if_c_utc_page_t c{};
+        c.is_valid = u.isValid; c.a0 = u.A0; c.a1 = u.A1;
+        c.tot = u.tot; c.wn_t = u.WNt; c.dt_ls = u.dt_ls;
+        c.dt_lsf = u.dt_lsf; c.wn_lsf = u.wn_lsf; c.dn = u.dn;
+        return l1if_c_constellation_commit_utc(&c);
     }
 
     UtcParams getUtc() {
-        std::lock_guard<std::mutex> lock(_mtx);
-        return _utc;
+        l1if_c_utc_page_t c{};
+        l1if_c_constellation_get_utc(&c);
+        UtcParams out{};
+        out.isValid = c.is_valid; out.A0 = c.a0; out.A1 = c.a1;
+        out.tot = c.tot; out.WNt = c.wn_t; out.dt_ls = c.dt_ls;
+        out.dt_lsf = c.dt_lsf; out.wn_lsf = c.wn_lsf; out.dn = c.dn;
+        return out;
     }
 
-    void printEphemerisSanityCheck(int prn)
-    {
-        std::lock_guard<std::mutex> lock(_mtx);
-        if (_ephemerisDB.find(prn) == _ephemerisDB.end() || !_ephemerisDB[prn].isValid)
-        {
-            printf("\n[DB] PRN %d: No valid ephemeris available to print.\n", prn);
-            return;
-        }
-
-        Ephemeris e = _ephemerisDB[prn];
-
-        printf("\n====================================================\n");
-        printf("         EPHEMERIS SANITY CHECK: PRN %02d\n", e.prn);
-        printf("====================================================\n");
-        printf(" [CLOCK]\n");
-        printf("   Week Number : %u\n", e.weekNumber);
-        printf("   TOC (Time)  : %u sec\n", e.toc);
-        printf("   af0 (Bias)  : %e sec\n", e.af0);
-        printf("   af1 (Drift) : %e sec/sec\n", e.af1);
-
-        printf("\n [ORBIT]\n");
-        printf("   Eccentricity (ecc) : %f  <-- Should be ~0.01\n", e.ecc);
-        printf("   Sqrt(A)            : %f  <-- Should be ~5153\n", e.sqrta);
-        printf("   Inclination (i0)   : %f rad <-- Should be ~0.95\n", e.i0);
-        printf("   Long. Node (Omega0): %f rad\n", e.omega0);
-        printf("   Arg. Perigee (omega): %e rad\n", e.omega);
-        printf("   Mean Anomaly (M0)  : %e rad\n", e.m0);
-        printf("====================================================\n");
+    void printEphemerisSanityCheck(int prn) {
+        l1if_c_constellation_print_ephem_check(prn);
     }
 
 private:
     ConstellationManager() = default;
-    std::unordered_map<int, Ephemeris> _ephemerisDB;
-    std::unordered_map<int, AlmanacEntry> _almanacDB;
-    IonoParams _iono;
-    UtcParams _utc;
-    std::mutex _mtx;
 };

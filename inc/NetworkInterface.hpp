@@ -4,10 +4,7 @@
 #include <vector>
 #include <cstdint>
 #include <functional>
-#include "l1if_hal.h"
-#include "l1ifutil.h"
-#include "l1if_proto.h"
-#include "tracking_ipc.h"
+#include "network_interface_c.h"
 #include "PvtSolver.hpp"
 
 class NetworkInterface {
@@ -20,12 +17,10 @@ public:
     NetworkInterface();
     ~NetworkInterface();
 
-    // UDP Broadcast & C2 Listener
     void load_device_tag();
     bool init_udp_broadcast(int port = PORT_PVT_JSON);
     bool init_c2_listener(uint16_t port = PORT_C2_CMD);
 
-    // Outbound Telemetry (NI: 16368, MI Raw: 16369, MI Obs/UI: 16370)
     void broadcast_pvt(const PvtSolution& pvt, int latest_gps_week);
     void broadcast_raw_snapshot(const TrackingEpochSnapshot& snap);
     void broadcast_pvt_bin(const l1if_nav_pvt_bin_t& pvt, uint64_t epoch_ms);
@@ -36,11 +31,14 @@ public:
     void broadcast_debug_msg(const l1if_debug_msg_t& dbg, uint64_t epoch_ms);
     void broadcast_raw_nav_frame(const l1if_raw_nav_frame_t& frame, uint64_t epoch_ms);
 
-    void set_raw_stream_enabled(bool en) { raw_stream_enabled_ = en; }
-    bool is_raw_stream_enabled() const { return raw_stream_enabled_; }
-    bool toggle_raw_stream() { raw_stream_enabled_ = !raw_stream_enabled_; return raw_stream_enabled_; }
+    void set_raw_stream_enabled(bool en) { c_net_.raw_stream_enabled = en; }
+    bool is_raw_stream_enabled() const { return c_net_.raw_stream_enabled; }
+    bool toggle_raw_stream() {
+        c_net_.raw_stream_enabled = !c_net_.raw_stream_enabled;
+        return c_net_.raw_stream_enabled;
+    }
 
-    const char* dev_tag() const { return dev_tag_; }
+    const char* dev_tag() const { return c_net_.dev_tag; }
 
     int poll_c2_commands(int spc_fd,
                          ipc_queue_t* cmd_queue,
@@ -61,26 +59,7 @@ public:
     uint16_t get_last_rtcm_type() const { return last_rtcm_type_; }
 
 private:
-    void broadcast_framed_packet(uint16_t port, uint8_t pkt_type,
-                                 uint64_t epoch_ms, uint32_t& seq_counter,
-                                 const void* payload, uint16_t payload_len);
-
-    struct C2TcpClient {
-        int fd = -1;
-        bool streaming = false;
-        std::string rx_buf;
-    };
-
-    int udp_fd_     = -1;
-    int c2_fd_      = -1;
-    int c2_tcp_fd_  = -1;
-    std::vector<C2TcpClient> c2_clients_;
-    uint16_t pvt_port_ = PORT_PVT_JSON;
-    bool raw_stream_enabled_ = false;
-    uint32_t raw_seq_num_ = 0;
-    uint32_t pvt_seq_num_ = 0;
-    uint32_t mi_seq_num_  = 0;
-    char dev_tag_[16] = {0};
+    l1if_c_net_if_t c_net_{};
 
     int ntrip_fd_ = -1;
     bool ntrip_header_done_ = false;

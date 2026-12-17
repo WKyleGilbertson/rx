@@ -1,30 +1,18 @@
 #pragma once
-#include <array>
 #include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
-#include <queue>
-#include <thread>
-#include <unordered_map>
-#include <vector>
+#include "eeprom_storage_c.h"
 #include "l1if_hal.h"
-
-struct EepromWriteTask {
-    uint16_t mem_addr;
-    std::vector<uint8_t> data;
-};
 
 class EepromStorage {
 public:
     static constexpr const char* I2C_DEV = "/dev/i2c-0";
-    static constexpr uint8_t I2C_ADDR = 0x50; // 24CS256 256-Kbit (32 KB) EEPROM
+    static constexpr uint8_t I2C_ADDR = 0x50;
 
-    // Memory Map Defines (64-byte page aligned so 40B writes NEVER wrap across 64B EEPROM pages)
-    static constexpr uint16_t BASE_SF123 = 0x0000; // 32 PRNs * 3 SFs * 64B = 6144 bytes (0x0000..0x17FF)
-    static constexpr uint16_t BASE_SF4   = 0x1800; // 32 pages * 64B = 2048 bytes        (0x1800..0x1FFF)
-    static constexpr uint16_t BASE_SF5   = 0x2000; // 32 pages * 64B = 2048 bytes        (0x2000..0x27FF)
+    static constexpr uint16_t BASE_SF123 = L1IF_EEPROM_BASE_SF123;
+    static constexpr uint16_t BASE_SF4   = L1IF_EEPROM_BASE_SF4;
+    static constexpr uint16_t BASE_SF5   = L1IF_EEPROM_BASE_SF5;
 
     static EepromStorage& getInstance();
     static void set_writes_enabled(bool en) { writes_enabled_flag().store(en); }
@@ -44,12 +32,6 @@ private:
     }
     EepromStorage();
     ~EepromStorage();
-    void writer_thread();
 
-    std::unordered_map<uint16_t, std::array<uint32_t, 10>> slot_cache_;
-    std::queue<EepromWriteTask> queue_;
-    std::mutex mtx_;
-    std::condition_variable cv_;
     std::atomic<bool> running_;
-    std::thread worker_;
 };
