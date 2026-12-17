@@ -34,6 +34,7 @@ NavDecoder::NavDecoder(int prn) : _prn(prn) {
 }
 
 int32_t NavDecoder::extend_sign(uint32_t val, int bits) {
+    if (bits >= 32) return (int32_t)val;
     if (val & (1U << (bits - 1))) {
         return (int32_t)(val | (~0U << bits));
     }
@@ -169,7 +170,9 @@ bool NavDecoder::handle_word(int wordNum) {
             page_id = (int)((_subframeWords[2] >> 16) & 0x3FU);
             if (_subframeID == 4 && page_id == 56) page_id = 25;
         }
-        EepromStorage::getInstance().queue_subframe(_prn, _subframeID, page_id, _subframeWords);
+        if (EepromStorage::writes_enabled()) {
+            EepromStorage::getInstance().queue_subframe(_prn, _subframeID, page_id, _subframeWords);
+        }
         if (_raw_frame_cb) {
             uint8_t raw[30];
             for (int w = 0; w < 10; ++w) {

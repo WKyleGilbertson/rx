@@ -27,6 +27,8 @@ public:
     static constexpr uint16_t BASE_SF5   = 0x2000; // 32 pages * 64B = 2048 bytes        (0x2000..0x27FF)
 
     static EepromStorage& getInstance();
+    static void set_writes_enabled(bool en) { writes_enabled_flag().store(en); }
+    static bool writes_enabled() { return writes_enabled_flag().load(); }
 
     void queue_subframe(int prn, int subframe_id, int page_id, const uint32_t words[10]);
     bool read_block(uint16_t mem_addr, uint8_t* buffer, size_t length);
@@ -36,6 +38,10 @@ public:
     void purge_almanac();
 
 private:
+    static std::atomic<bool>& writes_enabled_flag() {
+        static std::atomic<bool> en{true};
+        return en;
+    }
     EepromStorage();
     ~EepromStorage();
     void writer_thread();

@@ -1,5 +1,6 @@
 #include "ObsPreprocessor.hpp"
 #include "EphemerisMath.hpp"
+#include "obs_preprocessor_c.h"
 #include "WaasCorrections.hpp"
 #include <algorithm>
 #include <atomic>
@@ -181,44 +182,13 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
     prep.w_sat.assign(N, 1.0);
     prep.sigma_sat.assign(N, 3.0);
     for (size_t i = 0; i < N; ++i) {
-        double az_d = 0.0, el_d = 45.0;
-        PvtSolver::compute_az_el(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
-                                 prep.xu, prep.yu, prep.zu, ref_lat, ref_lon, az_d, el_d);
-        double el_clamped = std::max(el_d, 5.0);
-        double el_rad     = el_clamped * (M_PI / 180.0);
-        double sin_el     = std::sin(el_rad);
-        double cos_el     = std::cos(el_rad);
-
-        double sigma_mp = 0.13 + 0.53 * std::exp(-el_clamped / 10.0);
-        if (el_clamped < 15.0) sigma_mp += 0.60 * (15.0 - el_clamped);
-
-        double cn0 = std::clamp(prep.clean_obs[i].cn0_dbhz, 30.0, 55.0);
-        double var_noise = 0.0625 * std::pow(10.0, (45.0 - cn0) / 10.0);
-        if (cn0 < 41.0) var_noise *= std::pow(10.0, (41.0 - cn0) / 5.0);
-
-        double var_warmup = 0.0;
-        if (prep.clean_obs[i].adr_valid && prep.clean_obs[i].lock_time_ms < 30000U) {
-            double lock_sec = std::max(1.0, (double)prep.clean_obs[i].lock_time_ms * 0.001);
-            var_warmup = 1.5 * ((30.0 / lock_sec) - 1.0);
-        }
-        double var_air   = (sigma_mp * sigma_mp) + var_noise + var_warmup;
-        double var_tropo = (0.12 * 1.001) * (0.12 * 1.001) / (0.002001 + sin_el * sin_el);
-
-        double var_uire = 0.0;
-        double var_flt  = 0.0;
-        if (prep.waas_beta2_active && beta2_flt_var[i] > 0.0 && beta2_uire_var[i] > 0.0) {
-            var_flt  = beta2_flt_var[i];
-            var_uire = beta2_uire_var[i];
-        } else {
-            double sin_z_prime = 0.9479801 * cos_el;
-            double f_pp_sq     = 1.0 / std::max(0.1, 1.0 - sin_z_prime * sin_z_prime);
-            var_uire = 2.25 * f_pp_sq;
-            var_flt  = (udre_var[i] > 0.0) ? udre_var[i] : (prep.clean_obs[i].is_sbas ? 12.0 : 4.0);
-        }
-
-        double var_total  = var_flt + var_uire + var_tropo + var_air;
-        prep.sigma_sat[i] = std::sqrt(var_total);
-        prep.w_sat[i]     = 1.0 / std::max(0.5, var_total);
+        l1if_c_compute_obs_weight(
+            prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
+            prep.xu, prep.yu, prep.zu, ref_lat, ref_lon,
+            prep.clean_obs[i].is_sbas, prep.clean_obs[i].cn0_dbhz,
+            prep.clean_obs[i].adr_valid, prep.clean_obs[i].lock_time_ms,
+            prep.waas_beta2_active, beta2_flt_var[i], beta2_uire_var[i], udre_var[i],
+            &prep.sigma_sat[i], &prep.w_sat[i]);
     }
 
     prep.valid = true;

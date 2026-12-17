@@ -95,7 +95,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
     auto utc_params = ConstellationManager::getInstance().getUtc();
     if (utc_params.isValid && utc_params.dt_ls > 0) leap_secs = utc_params.dt_ls;
 
-    if (latest_gps_week_ > 0 && last_pvt_.rx_tow_sec > 0.0) {
+    if (!replay_mode_ && latest_gps_week_ > 0 && last_pvt_.rx_tow_sec > 0.0) {
         bool was_jammed = pps_disc_.pps_jammed;
         double step_err_sec = 0.0;
         bool stepped = hal_time_discipline_pps_and_rtc(
@@ -213,7 +213,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
         ui_log_cb_("[+] 3D NAVIGATION FIX LOCKED! (" + std::to_string(last_pvt_.num_sats) + " SVs)");
     }
 
-    if ((first_fix || (pvt_fix_counter_ % 25 == 0)) && last_pvt_.pdop < 6.0) {
+    if (!replay_mode_ && (first_fix || (pvt_fix_counter_ % 25 == 0)) && last_pvt_.pdop < 6.0) {
         HotStartNavState nvs = {};
         nvs.magic          = 0x484F5453;
         nvs.last_lat_deg   = last_pvt_.lat_deg;

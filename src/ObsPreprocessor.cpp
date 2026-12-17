@@ -1,23 +1,12 @@
 #include "ObsPreprocessor.hpp"
 #include "l1ifutil.h"
+#include "obs_preprocessor_c.h"
+#include "obs_preprocessor_c.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 namespace {
-double sagnac_range_m(double sv_x, double sv_y, double sv_z,
-                      double rx_x, double rx_y, double rx_z)
-{
-    double dx0 = sv_x - rx_x, dy0 = sv_y - rx_y, dz0 = sv_z - rx_z;
-    double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
-    double theta = PvtSolver::OMEGA_E_DOT * (r0 / PvtSolver::C_MPS);
-    double x_rot =  sv_x * std::cos(theta) + sv_y * std::sin(theta);
-    double y_rot = -sv_x * std::sin(theta) + sv_y * std::cos(theta);
-    return std::sqrt((x_rot - rx_x) * (x_rot - rx_x) +
-                     (y_rot - rx_y) * (y_rot - rx_y) +
-                     (sv_z  - rx_z) * (sv_z  - rx_z));
-}
-
 void erase_prepared_sv(PreparedEpoch& prep, int idx) {
     prep.clean_obs.erase(prep.clean_obs.begin() + idx);
     prep.sv_x.erase(prep.sv_x.begin() + idx);
@@ -44,14 +33,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
     if (tx_list.empty()) {
         for (const auto& o : obs) tx_list.push_back(o.tx_time_sec);
     }
-    double tx_ref = tx_list[0];
-    std::vector<double> tx_off;
-    tx_off.reserve(tx_list.size());
-    for (double t : tx_list) tx_off.push_back(PvtSolver::wrap_week_crossover(t - tx_ref));
-    std::sort(tx_off.begin(), tx_off.end());
-    double med_tx = tx_ref + tx_off[tx_off.size() / 2];
-    if (med_tx >= 604800.0) med_tx -= 604800.0;
-    if (med_tx < 0.0)       med_tx += 604800.0;
+    double med_tx = l1if_c_median_wrapped_tow(tx_list.data(), tx_list.size(), tx_list[0]);
 
     std::vector<SatObservation> coarse_obs;
     for (const auto& o : obs) {
@@ -80,7 +62,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         if (!coarse_obs[i].is_sbas) {
             PvtSolver::compute_sat_pos_clock(coarse_obs[i].eph, coarse_obs[i].tx_time_sec,
                                              c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
-            double rho = sagnac_range_m(c_svx[i], c_svy[i], c_svz[i], prep.xu, prep.yu, prep.zu);
+            double rho = l1if_c_sagnac_range_m(c_svx[i], c_svy[i], c_svz[i], prep.xu, prep.yu, prep.zu);
             double atmos_m = PvtSolver::compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i],
                                                               prep.xu, prep.yu, prep.zu, coarse_obs[i].tx_time_sec);
             c_rx_gps[i] = (coarse_obs[i].tx_time_sec - c_clk[i]) + ((rho + atmos_m) / PvtSolver::C_MPS);
@@ -112,7 +94,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
             }
             PvtSolver::compute_waas_pos_clock(coarse_obs[i].waas_eph, med_rx_gps - 0.125,
                                               c_svx[i], c_svy[i], c_svz[i], c_clk[i]);
-            double rho = sagnac_range_m(c_svx[i], c_svy[i], c_svz[i], prep.xu, prep.yu, prep.zu);
+            double rho = l1if_c_sagnac_range_m(c_svx[i], c_svy[i], c_svz[i], prep.xu, prep.yu, prep.zu);
             double atmos_m = PvtSolver::compute_atmos_delay_m(c_svx[i], c_svy[i], c_svz[i],
                                                               prep.xu, prep.yu, prep.zu, coarse_obs[i].tx_time_sec);
             double expected_tx = med_rx_gps - ((rho + atmos_m) / PvtSolver::C_MPS) + c_clk[i];
@@ -172,7 +154,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
                              ? std::fabs(PvtSolver::wrap_week_crossover(prep.t_rx_nom - last_fix.rx_tow_sec))
                              : 999.0;
     prep.has_live_prior = (ekf.initialized && prior_age_sec < 2.5);
-    double dynamic_gate_m = prep.has_prior_pos ? std::min(25000.0, 150.0 + 300.0 * std::min(prep.prior_age_any, 60.0)) : 25000.0;
+    double dynamic_gate_m = prep.has_prior_pos ? std::min(25000.0, 150.0 + 300.0 * std::min(prep.prior_age_any, 60.0)) : 7500000.0;
     double gate_sec = (prep.has_live_prior ? 150.0 : dynamic_gate_m) / PvtSolver::C_MPS;
     g_obs_drop_diag.clear();
 
@@ -181,7 +163,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         double rx_diff = c_rx_gps[i] - med_rx_gps;
 
         // Auto-heal +/- 1..10 ms bit-sync histogram edge slips on high-SNR GPS channels
-        if (!coarse_obs[i].is_sbas && std::fabs(rx_diff) >= sat_gate) {
+        if (!coarse_obs[i].is_sbas && prep.has_prior_pos && std::fabs(rx_diff) >= sat_gate) {
             double err_ms = std::round(rx_diff * 1000.0);
             if (std::fabs(err_ms) >= 1.0 && std::fabs(err_ms) <= 10.0) {
                 double snapped_diff = rx_diff - (err_ms * 0.001);
@@ -215,7 +197,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
         std::vector<double> inno(prep.clean_obs.size(), 0.0);
         std::vector<double> gps_inno;
         for (size_t i = 0; i < prep.clean_obs.size(); ++i) {
-            double rho_ekf = sagnac_range_m(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
+            double rho_ekf = l1if_c_sagnac_range_m(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i],
                                             ekf.x[0], ekf.x[1], ekf.x[2]);
             inno[i] = prep.pr_m[i] - rho_ekf;
             if (!prep.clean_obs[i].is_sbas) gps_inno.push_back(inno[i]);

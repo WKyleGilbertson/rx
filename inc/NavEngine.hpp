@@ -8,6 +8,7 @@
 #include "tracking_ipc.h"
 #include "NavTypes.hpp"
 #include "NavPvtLoop.hpp"
+#include "NavReplay.hpp"
 #include "PvtSolver.hpp"
 #include "SearchManager.hpp"
 #include "ChannelManager.hpp"
@@ -21,6 +22,9 @@ public:
 
     bool init(std::function<void(const std::string&)> ui_log_cb,
               std::function<void(const std::string&)> debug_log_cb);
+    bool init_replay(std::function<void(const std::string&)> ui_log_cb,
+                     std::function<void(const std::string&)> debug_log_cb);
+    int replay_file(const std::string& path, NavReplayStats* out_stats = nullptr);
     void shutdown();
 
     // Runs one 50 Hz executive tick (NTRIP, C2, 1 kHz ring drain, 5 Hz PVT, handoffs).
@@ -82,7 +86,8 @@ private:
     LpvHysteresisFilter lpv_hyst_{};
     hal_pps_discipliner_t pps_disc_{};
 
-    bool bin_log_enabled_ = true;
+    bool bin_log_enabled_ = false;
+    bool replay_mode_ = false;
     std::function<void(const std::string&)> ui_log_cb_;
     std::function<void(const std::string&)> debug_log_cb_;
     std::function<void(bool)> dbg_log_toggle_cb_;

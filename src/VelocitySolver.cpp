@@ -1,130 +1,119 @@
 #include "VelocitySolver.hpp"
-#include <algorithm>
-#include <cmath>
+#include "velocity_solver_c.h"
+#include <cstring>
+
+namespace {
+
+l1if_c_ephem_t to_c_ephem(const Ephemeris& e) {
+    l1if_c_ephem_t out{};
+    out.toc = e.toc; out.af0 = e.af0; out.af1 = e.af1; out.af2 = e.af2; out.tgd = e.tgd;
+    out.toe = e.toe; out.ecc = e.ecc; out.sqrta = e.sqrta; out.m0 = e.m0;
+    out.crs = e.crs; out.cuc = e.cuc; out.dn = e.dn; out.cus = e.cus;
+    out.i0 = e.i0; out.omega0 = e.omega0; out.omega = e.omega; out.omegaDot = e.omegaDot;
+    out.iDot = e.iDot; out.cic = e.cic; out.cis = e.cis; out.crc = e.crc;
+    return out;
+}
+
+l1if_c_waas_ephem_t to_c_waas(const WaasEphemeris& e) {
+    l1if_c_waas_ephem_t out{};
+    out.toa = e.toa; out.x = e.x; out.y = e.y; out.z = e.z;
+    out.vx = e.vx; out.vy = e.vy; out.vz = e.vz; out.af0 = e.af0; out.af1 = e.af1;
+    return out;
+}
+
+void build_c_obs(const PreparedEpoch& prep,
+                 std::vector<l1if_c_vel_obs_t>& c_obs,
+                 std::vector<l1if_c_ephem_t>& c_ephs,
+                 std::vector<l1if_c_waas_ephem_t>& c_waas) {
+    const size_t n = prep.clean_obs.size();
+    c_obs.resize(n);
+    c_ephs.resize(n);
+    c_waas.resize(n);
+    for (size_t i = 0; i < n; ++i) {
+        c_ephs[i] = to_c_ephem(prep.clean_obs[i].eph);
+        c_waas[i] = to_c_waas(prep.clean_obs[i].waas_eph);
+        c_obs[i].is_sbas = prep.clean_obs[i].is_sbas;
+        c_obs[i].tx_time_sec = prep.clean_obs[i].tx_time_sec;
+        c_obs[i].doppler_hz = prep.clean_obs[i].doppler_hz;
+        c_obs[i].sv_x = prep.sv_x[i];
+        c_obs[i].sv_y = prep.sv_y[i];
+        c_obs[i].sv_z = prep.sv_z[i];
+        c_obs[i].w_sat = prep.w_sat[i];
+        c_obs[i].eph = &c_ephs[i];
+        c_obs[i].waas_eph = &c_waas[i];
+    }
+}
+
+l1if_c_nav_ekf_t to_c_ekf(const NavEkf& ekf) {
+    l1if_c_nav_ekf_t out{};
+    out.initialized = ekf.initialized;
+    out.last_tow_sec = ekf.last_tow_sec;
+    std::memcpy(out.x, ekf.x, sizeof(out.x));
+    std::memcpy(out.P, ekf.P, sizeof(out.P));
+    return out;
+}
+
+void from_c_ekf(const l1if_c_nav_ekf_t& in, NavEkf& ekf) {
+    ekf.initialized = in.initialized;
+    ekf.last_tow_sec = in.last_tow_sec;
+    std::memcpy(ekf.x, in.x, sizeof(ekf.x));
+    std::memcpy(ekf.P, in.P, sizeof(ekf.P));
+}
+
+} // namespace
 
 VelocityWlsState VelocitySolver::solve_wls(const PreparedEpoch& prep,
                                            double xu, double yu, double zu,
-                                           PvtSolution& sol)
-{
-    const size_t N = prep.clean_obs.size();
+                                           PvtSolution& sol) {
+    const size_t n = prep.clean_obs.size();
     VelocityWlsState vst;
-    vst.z_vel.assign(N, 0.0);
-    vst.hx_v.assign(N, 0.0);
-    vst.hy_v.assign(N, 0.0);
-    vst.hz_v.assign(N, 0.0);
+    vst.z_vel.assign(n, 0.0);
+    vst.hx_v.assign(n, 0.0);
+    vst.hy_v.assign(n, 0.0);
+    vst.hz_v.assign(n, 0.0);
+    if (n == 0) return vst;
 
-    for (size_t i = 0; i < N; ++i) {
-        if (!prep.clean_obs[i].is_sbas) vst.gps_vel_sats++;
-    }
+    std::vector<l1if_c_vel_obs_t> c_obs;
+    std::vector<l1if_c_ephem_t> c_ephs;
+    std::vector<l1if_c_waas_ephem_t> c_waas;
+    build_c_obs(prep, c_obs, c_ephs, c_waas);
 
-    constexpr double L1_WAVELENGTH_M = PvtSolver::C_MPS / 1575420000.0;
-    double HT_Hv[4][4] = {{0}};
-    double HT_zv[4]    = {0};
-
-    for (size_t i = 0; i < N; ++i) {
-        if (vst.gps_vel_sats >= 4 && prep.clean_obs[i].is_sbas) continue;
-
-        double t0 = prep.clean_obs[i].tx_time_sec;
-        double x_m, y_m, z_m, clk_m, x_p, y_p, z_p, clk_p;
-        if (!prep.clean_obs[i].is_sbas) {
-            PvtSolver::compute_sat_pos_clock(prep.clean_obs[i].eph, t0 - 0.05, x_m, y_m, z_m, clk_m);
-            PvtSolver::compute_sat_pos_clock(prep.clean_obs[i].eph, t0 + 0.05, x_p, y_p, z_p, clk_p);
-        } else {
-            PvtSolver::compute_waas_pos_clock(prep.clean_obs[i].waas_eph, t0 - 0.05, x_m, y_m, z_m, clk_m);
-            PvtSolver::compute_waas_pos_clock(prep.clean_obs[i].waas_eph, t0 + 0.05, x_p, y_p, z_p, clk_p);
-        }
-        double vx_sv = (x_p - x_m) * 10.0;
-        double vy_sv = (y_p - y_m) * 10.0;
-        double vz_sv = (z_p - z_m) * 10.0;
-        double clk_drift_sv_mps = ((clk_p - clk_m) * 10.0) * PvtSolver::C_MPS;
-
-        double dx0 = prep.sv_x[i] - xu, dy0 = prep.sv_y[i] - yu, dz0 = prep.sv_z[i] - zu;
-        double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
-        double theta = PvtSolver::OMEGA_E_DOT * (r0 / PvtSolver::C_MPS);
-        double c_th = std::cos(theta), s_th = std::sin(theta);
-
-        double x_rot  =  prep.sv_x[i] * c_th + prep.sv_y[i] * s_th;
-        double y_rot  = -prep.sv_x[i] * s_th + prep.sv_y[i] * c_th;
-        double z_rot  =  prep.sv_z[i];
-        double vx_rot =  vx_sv * c_th + vy_sv * s_th;
-        double vy_rot = -vx_sv * s_th + vy_sv * c_th;
-        double vz_rot =  vz_sv;
-
-        double dx = x_rot - xu, dy = y_rot - yu, dz = z_rot - zu;
-        double rho = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (rho < 1.0) continue;
-
-        double ux = dx / rho, uy = dy / rho, uz = dz / rho;
-        vst.hx_v[i] = -ux;
-        vst.hy_v[i] = -uy;
-        vst.hz_v[i] = -uz;
-        double h[4] = { -ux, -uy, -uz, 1.0 };
-
-        double pr_rate_meas = -prep.clean_obs[i].doppler_hz * L1_WAVELENGTH_M;
-        double sv_los_vel   = ux * vx_rot + uy * vy_rot + uz * vz_rot;
-        vst.z_vel[i]        = pr_rate_meas - sv_los_vel + clk_drift_sv_mps;
-
-        double w = prep.w_sat[i];
-        for (int r = 0; r < 4; ++r) {
-            HT_zv[r] += w * h[r] * vst.z_vel[i];
-            for (int c = 0; c < 4; ++c) {
-                HT_Hv[r][c] += w * h[r] * h[c];
-            }
-        }
-    }
-
-    double v_sol[4] = {0};
-    if (PvtSolver::solve_4x4(HT_Hv, HT_zv, v_sol)) {
-        double max_vel_res_mps = 0.0;
-        for (size_t i = 0; i < N; ++i) {
-            if (vst.gps_vel_sats >= 4 && prep.clean_obs[i].is_sbas) continue;
-            double pred = vst.hx_v[i] * v_sol[0] + vst.hy_v[i] * v_sol[1] +
-                          vst.hz_v[i] * v_sol[2] + v_sol[3];
-            max_vel_res_mps = std::max(max_vel_res_mps, std::fabs(vst.z_vel[i] - pred));
-        }
-
-        double drift_ppb = (v_sol[3] / PvtSolver::C_MPS) * 1e9;
-        if (max_vel_res_mps < 1.5 && std::fabs(drift_ppb) < 5000.0) {
-            sol.vx_ecef = v_sol[0];
-            sol.vy_ecef = v_sol[1];
-            sol.vz_ecef = v_sol[2];
-            sol.clock_drift_ppb = drift_ppb;
-            sol.vel_valid = true;
-        }
+    l1if_c_vel_wls_out_t out{};
+    l1if_c_vel_solve_wls(c_obs.data(), n, xu, yu, zu,
+                         vst.z_vel.data(), vst.hx_v.data(),
+                         vst.hy_v.data(), vst.hz_v.data(), &out);
+    vst.gps_vel_sats = out.gps_vel_sats;
+    if (out.vel_valid) {
+        sol.vx_ecef = out.vx_ecef;
+        sol.vy_ecef = out.vy_ecef;
+        sol.vz_ecef = out.vz_ecef;
+        sol.clock_drift_ppb = out.clock_drift_ppb;
+        sol.vel_valid = true;
     }
     return vst;
 }
 
 void VelocitySolver::update_ekf_range_rates(const PreparedEpoch& prep,
                                             const VelocityWlsState& vst,
-                                            NavEkf& ekf)
-{
-    if (vst.gps_vel_sats < 4) return;
-    const size_t N = prep.clean_obs.size();
-    for (size_t i = 0; i < N; ++i) {
-        if (vst.gps_vel_sats >= 4 && prep.clean_obs[i].is_sbas) continue;
-        if (vst.hx_v[i] == 0.0 && vst.hy_v[i] == 0.0 && vst.hz_v[i] == 0.0) continue;
+                                            NavEkf& ekf) {
+    const size_t n = prep.clean_obs.size();
+    if (n == 0 || vst.gps_vel_sats < 4) return;
 
-        double h_rr[8] = { 0.0, 0.0, 0.0, 0.0, vst.hx_v[i], vst.hy_v[i], vst.hz_v[i], 1.0 };
-        double pred_rr = vst.hx_v[i] * ekf.x[4] + vst.hy_v[i] * ekf.x[5] +
-                         vst.hz_v[i] * ekf.x[6] + ekf.x[7];
-        double res_rr  = vst.z_vel[i] - pred_rr;
-        double R_rr    = std::max(0.04, 0.05 / prep.w_sat[i]);
-        ekf.scalar_update(h_rr, res_rr, R_rr);
-    }
+    std::vector<l1if_c_vel_obs_t> c_obs;
+    std::vector<l1if_c_ephem_t> c_ephs;
+    std::vector<l1if_c_waas_ephem_t> c_waas;
+    build_c_obs(prep, c_obs, c_ephs, c_waas);
+
+    l1if_c_nav_ekf_t c_ekf = to_c_ekf(ekf);
+    l1if_c_vel_update_ekf_range_rates(c_obs.data(), n, vst.gps_vel_sats,
+                                      vst.z_vel.data(), vst.hx_v.data(),
+                                      vst.hy_v.data(), vst.hz_v.data(), &c_ekf);
+    from_c_ekf(c_ekf, ekf);
 }
 
 void VelocitySolver::update_enu_velocity(PvtSolution& sol) {
-    double phi = sol.lat_deg * (M_PI / 180.0);
-    double lam = sol.lon_deg * (M_PI / 180.0);
-    double s_p = std::sin(phi), c_p = std::cos(phi);
-    double s_l = std::sin(lam), c_l = std::cos(lam);
-
-    sol.v_east_mps  = -s_l * sol.vx_ecef + c_l * sol.vy_ecef;
-    sol.v_north_mps = -s_p * c_l * sol.vx_ecef - s_p * s_l * sol.vy_ecef + c_p * sol.vz_ecef;
-    sol.v_up_mps    =  c_p * c_l * sol.vx_ecef + c_p * s_l * sol.vy_ecef + s_p * sol.vz_ecef;
-
-    sol.speed_mps   = std::sqrt(sol.v_east_mps * sol.v_east_mps + sol.v_north_mps * sol.v_north_mps);
-    sol.heading_deg = std::atan2(sol.v_east_mps, sol.v_north_mps) * (180.0 / M_PI);
-    if (sol.heading_deg < 0.0) sol.heading_deg += 360.0;
+    l1if_c_vel_compute_enu(sol.lat_deg, sol.lon_deg,
+                           sol.vx_ecef, sol.vy_ecef, sol.vz_ecef,
+                           &sol.v_east_mps, &sol.v_north_mps, &sol.v_up_mps,
+                           &sol.speed_mps, &sol.heading_deg);
 }

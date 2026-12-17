@@ -1,9 +1,10 @@
 #pragma once
 #include "PvtSolver.hpp"
+#include "nav_ekf_c.h"
 
 struct NavEkf {
     bool initialized = false;
-    double x[8] = {0.0}; // [x, y, z, cdt_m, vx, vy, vz, cdt_dot_mps]
+    double x[8] = {0.0};
     double P[8][8] = {{0.0}};
     double last_tow_sec = -1.0;
 

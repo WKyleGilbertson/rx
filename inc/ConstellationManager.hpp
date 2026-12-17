@@ -13,6 +13,15 @@ public:
         return instance;
     }
 
+    void reset()
+    {
+        std::lock_guard<std::mutex> lock(_mtx);
+        _ephemerisDB.clear();
+        _almanacDB.clear();
+        _iono = {};
+        _utc = {};
+    }
+
     void commitEphemeris(int prn, const Ephemeris &ephem)
     {
         std::lock_guard<std::mutex> lock(_mtx);

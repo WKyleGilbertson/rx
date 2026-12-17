@@ -7,8 +7,13 @@
 
 NetworkInterface::NetworkInterface() {
     rx_buf_.reserve(4096);
-    if (!hal_eeprom_read_serial(dev_tag_)) {
-        std::snprintf(dev_tag_, sizeof(dev_tag_), "L1IF-BEAGLEV-01");
+    std::snprintf(dev_tag_, sizeof(dev_tag_), "L1IF-BEAGLEV-01");
+}
+
+void NetworkInterface::load_device_tag() {
+    char sn[16] = {0};
+    if (hal_eeprom_read_serial(sn)) {
+        std::memcpy(dev_tag_, sn, sizeof(dev_tag_));
     }
 }
 
@@ -22,6 +27,7 @@ NetworkInterface::~NetworkInterface() {
 }
 
 bool NetworkInterface::init_udp_broadcast(int port) {
+    load_device_tag();
     pvt_port_ = (uint16_t)port;
     udp_fd_   = hal_net_udp_open_broadcast();
     return (udp_fd_ >= 0);

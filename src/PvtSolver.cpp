@@ -1,4 +1,5 @@
 #include "PvtSolver.hpp"
+#include "pvt_solver_c.h"
 #include "EphemerisMath.hpp"
 #include "NavEkf.hpp"
 #include "ObsPreprocessor.hpp"
@@ -35,141 +36,41 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
     double cdt = prep.cdt;
     const size_t N = prep.clean_obs.size();
 
-    // 1. 10-Iteration Gauss-Newton Position WLS
     for (int iter = 0; iter < 10; ++iter) {
-        double HT_H[4][4] = {{0}};
-        double HT_dy[4]   = {0};
-
-        for (size_t i = 0; i < N; ++i) {
-            double dx0 = prep.sv_x[i] - xu;
-            double dy0 = prep.sv_y[i] - yu;
-            double dz0 = prep.sv_z[i] - zu;
-            double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
-            double tau = r0 / C_MPS;
-
-            double theta = OMEGA_E_DOT * tau;
-            double x_rot =  prep.sv_x[i] * std::cos(theta) + prep.sv_y[i] * std::sin(theta);
-            double y_rot = -prep.sv_x[i] * std::sin(theta) + prep.sv_y[i] * std::cos(theta);
-            double z_rot =  prep.sv_z[i];
-
-            double dx = x_rot - xu;
-            double dy = y_rot - yu;
-            double dz = z_rot - zu;
-            double rho_hat = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (rho_hat < 1.0) continue;
-
-            // DO-229E §2.1.1.4 Compliant WAAS 1ms Re-Snap
-            if (prep.clean_obs[i].is_sbas && iter > 0 && iter <= 3) {
+        if (iter >= 1 && iter <= 3) {
+            double rx_gps_est = prep.t_rx_nom - (cdt / C_MPS);
+            for (size_t i = 0; i < N; ++i) {
+                if (!prep.clean_obs[i].is_sbas) continue;
+                double dx0 = prep.sv_x[i] - xu, dy0 = prep.sv_y[i] - yu, dz0 = prep.sv_z[i] - zu;
                 double atmos_m = compute_atmos_delay_m(prep.sv_x[i], prep.sv_y[i], prep.sv_z[i], xu, yu, zu, prep.clean_obs[i].tx_time_sec);
-                double rx_gps_est = prep.t_rx_nom - (cdt / C_MPS);
-                double sv_x_w, sv_y_w, sv_z_w, sv_clk_w;
-                compute_waas_pos_clock(prep.clean_obs[i].waas_eph, prep.clean_obs[i].tx_time_sec, sv_x_w, sv_y_w, sv_z_w, sv_clk_w);
-                double expected_tx = rx_gps_est - ((rho_hat + atmos_m) / C_MPS) + sv_clk_w;
-                double old_tx = prep.clean_obs[i].tx_time_sec;
-                double n_ms = std::round((expected_tx + prep.clean_obs[i].sub_ms * 0.001) * 1000.0);
-                double new_tx = (n_ms - prep.clean_obs[i].sub_ms) * 0.001;
-                if (std::fabs(new_tx - old_tx) > 1e-6) {
-                    double sv_clk_new = sv_clk_w;
-                    prep.clean_obs[i].tx_time_sec = new_tx;
-                    compute_waas_pos_clock(prep.clean_obs[i].waas_eph, new_tx, prep.sv_x[i], prep.sv_y[i], prep.sv_z[i], sv_clk_new);
-                    prep.pr_m[i] += ((old_tx - new_tx) + (sv_clk_new - sv_clk_w)) * C_MPS;
-                }
-            }
-
-            double w = prep.w_sat[i];
-            double h[4] = { -dx / rho_hat, -dy / rho_hat, -dz / rho_hat, 1.0 };
-            double res  = prep.pr_m[i] - (rho_hat + cdt);
-
-            for (int r = 0; r < 4; ++r) {
-                HT_dy[r] += w * h[r] * res;
-                for (int c = 0; c < 4; ++c) {
-                    HT_H[r][c] += w * h[r] * h[c];
+                double sx_w, sy_w, sz_w, sc_w, sc_n, new_tx = 0.0, pr_d = 0.0;
+                compute_waas_pos_clock(prep.clean_obs[i].waas_eph, prep.clean_obs[i].tx_time_sec, sx_w, sy_w, sz_w, sc_w);
+                double snapped = l1if_c_pvt_snap_waas_tx(rx_gps_est, std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0),
+                                                         atmos_m, prep.clean_obs[i].tx_time_sec, prep.clean_obs[i].sub_ms, sc_w, sc_w, &new_tx, &pr_d);
+                if (pr_d != 0.0) {
+                    prep.clean_obs[i].tx_time_sec = snapped;
+                    compute_waas_pos_clock(prep.clean_obs[i].waas_eph, snapped, prep.sv_x[i], prep.sv_y[i], prep.sv_z[i], sc_n);
+                    l1if_c_pvt_snap_waas_tx(rx_gps_est, std::sqrt(dx0*dx0 + dy0*dy0 + dz0*dz0), atmos_m, prep.clean_obs[i].tx_time_sec, prep.clean_obs[i].sub_ms, sc_w, sc_n, &new_tx, &pr_d);
+                    prep.pr_m[i] += pr_d;
                 }
             }
         }
-
-        double delta[4] = {0};
+        double HT_H[4][4] = {{0}}, HT_dy[4] = {0}, delta[4] = {0};
+        l1if_c_pvt_accum_wls_normal_eq(prep.sv_x.data(), prep.sv_y.data(), prep.sv_z.data(), prep.pr_m.data(), prep.w_sat.data(), N, xu, yu, zu, cdt, HT_H, HT_dy);
         if (!solve_4x4(HT_H, HT_dy, delta)) return sol;
-
         double step_len = std::sqrt(delta[0]*delta[0] + delta[1]*delta[1] + delta[2]*delta[2]);
-        if (step_len > 1000000.0) {
-            double scale = 1000000.0 / step_len;
-            delta[0] *= scale; delta[1] *= scale; delta[2] *= scale; delta[3] *= scale;
-        }
+        double s = (step_len > 1000000.0) ? (1000000.0 / step_len) : 1.0;
+        for (int k = 0; k < 4; ++k) delta[k] *= s;
         xu += delta[0]; yu += delta[1]; zu += delta[2]; cdt += delta[3];
         if (step_len < 1e-4) break;
     }
-
-    // 2. Compute Geometric PDOP
-    double HT_H[4][4] = {{0}};
-    for (size_t i = 0; i < N; ++i) {
-        double dx = prep.sv_x[i] - xu, dy = prep.sv_y[i] - yu, dz = prep.sv_z[i] - zu;
-        double r = std::sqrt(dx*dx + dy*dy + dz*dz);
-        double h[4] = { -dx/r, -dy/r, -dz/r, 1.0 };
-        for (int row = 0; row < 4; ++row)
-            for (int col = 0; col < 4; ++col) HT_H[row][col] += h[row] * h[col];
-    }
-    double q_xyz[3][3] = {{0}};
-    bool q_ok = true;
-    for (int axis = 0; axis < 3; ++axis) {
-        double e_vec[4] = {0, 0, 0, 0}, col_inv[4] = {0};
-        e_vec[axis] = 1.0;
-        if (solve_4x4(HT_H, e_vec, col_inv)) {
-            for (int r = 0; r < 3; ++r) q_xyz[r][axis] = col_inv[r];
-        } else { q_ok = false; }
-    }
-    double tr_xyz = q_xyz[0][0] + q_xyz[1][1] + q_xyz[2][2];
-    if (q_ok && tr_xyz > 0.0 && tr_xyz < 10000.0) sol.pdop = std::sqrt(tr_xyz);
-
     sol.x_ecef = xu; sol.y_ecef = yu; sol.z_ecef = zu; sol.clock_bias_m = cdt;
     ecef_to_lla(xu, yu, zu, sol.lat_deg, sol.lon_deg, sol.alt_m);
-
-    if (q_ok && tr_xyz > 0.0 && tr_xyz < 10000.0) {
-        constexpr double DEG2RAD = 3.14159265358979323846 / 180.0;
-        double phi = sol.lat_deg * DEG2RAD, lam = sol.lon_deg * DEG2RAD;
-        double sp = std::sin(phi), cp = std::cos(phi);
-        double sl = std::sin(lam), cl = std::cos(lam);
-        double e_u[3] = { -sl,      cl,      0.0 };
-        double n_u[3] = { -sp * cl, -sp * sl, cp };
-        double u_u[3] = {  cp * cl,  cp * sl, sp };
-        auto quad = [&](const double v[3]) {
-            double s = 0.0;
-            for (int r = 0; r < 3; ++r)
-                for (int c = 0; c < 3; ++c)
-                    s += v[r] * q_xyz[r][c] * v[c];
-            return s;
-        };
-        double q_ee = quad(e_u), q_nn = quad(n_u), q_uu = quad(u_u);
-        if (q_ee + q_nn > 0.0) sol.hdop = std::sqrt(q_ee + q_nn);
-        if (q_uu > 0.0)        sol.vdop = std::sqrt(q_uu);
-    }
-
-    // 3. DO-229E §2.1.1.5: Post-Fit Fault Detection & Exclusion (FDE)
-    double max_norm_res = 0.0;
-    double wsse_sum = 0.0;
+    l1if_c_pvt_compute_dops(prep.sv_x.data(), prep.sv_y.data(), prep.sv_z.data(), N, xu, yu, zu, sol.lat_deg, sol.lon_deg, &sol.pdop, &sol.hdop, &sol.vdop);
+    double max_norm_res = 0.0, wsse_sum = 0.0;
     size_t worst_sat_idx = 0;
-
-    for (size_t i = 0; i < N; ++i) {
-        double dx0 = prep.sv_x[i] - xu, dy0 = prep.sv_y[i] - yu, dz0 = prep.sv_z[i] - zu;
-        double r0  = std::sqrt(dx0 * dx0 + dy0 * dy0 + dz0 * dz0);
-        double theta = OMEGA_E_DOT * (r0 / C_MPS);
-        double x_rot =  prep.sv_x[i] * std::cos(theta) + prep.sv_y[i] * std::sin(theta);
-        double y_rot = -prep.sv_x[i] * std::sin(theta) + prep.sv_y[i] * std::cos(theta);
-        double rho = std::sqrt((x_rot - xu)*(x_rot - xu) + (y_rot - yu)*(y_rot - yu) + (prep.sv_z[i] - zu)*(prep.sv_z[i] - zu));
-
-        double err = std::fabs(prep.pr_m[i] - (rho + cdt));
-        wsse_sum += prep.w_sat[i] * (err * err);
-        double limit = prep.waas_beta2_active
-            ? std::clamp(3.5 * prep.sigma_sat[i], 4.5, 15.0)
-            : std::clamp(4.0 * prep.sigma_sat[i], 10.0, 25.0);
-        double norm_err = err / limit;
-
-        if (norm_err > max_norm_res) {
-            max_norm_res = norm_err;
-            worst_sat_idx = i;
-        }
-    }
-
+    l1if_c_pvt_eval_raim(prep.sv_x.data(), prep.sv_y.data(), prep.sv_z.data(), prep.pr_m.data(), prep.w_sat.data(), prep.sigma_sat.data(), N,
+                         xu, yu, zu, cdt, prep.waas_beta2_active, &max_norm_res, &wsse_sum, &worst_sat_idx);
     sol.wsse = wsse_sum;
     double wsse_limit = 9.0 + 3.0 * static_cast<double>(N > 4 ? (N - 4) : 1);
 

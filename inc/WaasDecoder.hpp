@@ -13,6 +13,7 @@ public:
 
     void reset_sync();
     void process_soft_symbol(int32_t ip);
+    bool ingest_raw_frame(const uint8_t* data, uint8_t frame_len, double rx_tow_sec);
 
     bool is_synced() const { return sync_locked_; }
     bool has_ephemeris() const { return eph_.isValid; }
@@ -33,7 +34,7 @@ private:
 
     uint8_t step_viterbi(ViterbiInstance& v, int32_t sym1, int32_t sym2);
     void process_decoded_bit(int phase, uint8_t bit);
-    void handle_valid_frame(const uint8_t* bits, uint8_t inv, bool first_lock);
+    void handle_valid_frame(const uint8_t* bits, uint8_t inv, bool first_lock, bool quiet = false);
 
     static uint8_t extract_byte(const uint8_t* bits, uint8_t inv);
     static uint32_t get_bits(const uint8_t* bits, uint8_t inv, int start_bit, int len);

@@ -55,7 +55,10 @@ static void write_debug_log(const std::string& message)
 int main(int argc, char* argv[])
 {
     bool bin_log_en = false;
+    bool bin_log_cli_en = false;
     bool dbg_log_en = true;
+    bool replay_requested = false;
+    std::string replay_path;
     const char* env_bin = std::getenv("L1IF_BIN_LOG");
     if (env_bin && env_bin[0] == '1') bin_log_en = true;
     const char* env_dbg = std::getenv("L1IF_DEBUG_LOG");
@@ -63,11 +66,67 @@ int main(int argc, char* argv[])
 
     for (int i = 1; i < argc; ++i) {
         std::string arg(argv[i]);
-        if (arg == "--no-bin-log")        bin_log_en = false;
-        else if (arg == "--bin-log")      bin_log_en = true;
-        else if (arg == "--no-debug-log") dbg_log_en = false;
-        else if (arg == "--debug-log")    dbg_log_en = true;
+        if (arg == "--no-bin-log") {
+            bin_log_en = false;
+            bin_log_cli_en = false;
+        } else if (arg == "--bin-log") {
+            bin_log_en = true;
+            bin_log_cli_en = true;
+        } else if (arg == "--no-debug-log") {
+            dbg_log_en = false;
+        } else if (arg == "--debug-log") {
+            dbg_log_en = true;
+        } else if (arg == "--replay") {
+            replay_requested = true;
+            if (i + 1 < argc) {
+                replay_path = argv[++i];
+            } else {
+                std::fprintf(stderr, "[-] --replay requires a <file.bin> argument\n");
+                return 1;
+            }
+        } else if (arg.rfind("--replay=", 0) == 0) {
+            replay_requested = true;
+            replay_path = arg.substr(9);
+        }
     }
+
+    if (replay_requested) {
+        if (replay_path.empty()) {
+            std::fprintf(stderr, "[-] --replay requires a non-empty <file.bin> path\n");
+            return 1;
+        }
+        NavEngine engine;
+        engine.set_bin_log_enabled(bin_log_cli_en);
+        auto quiet_log = [](const std::string&) {};
+        if (!engine.init_replay(quiet_log, quiet_log)) {
+            std::fprintf(stderr, "[-] l1ifnavd failed to initialize replay mode\n");
+            return 1;
+        }
+        NavReplayStats stats{};
+        const int rc = engine.replay_file(replay_path, &stats);
+        engine.shutdown();
+        if (rc != 0) {
+            std::fprintf(stderr, "[-] Replay failed (%d): %s\n", rc, stats.error_msg.c_str());
+            return rc;
+        }
+        std::printf("[NAV REPLAY] file=%s records=%llu raw_nav=%llu sync_obs=%llu trk_snap=%llu fixes=%llu/%llu",
+                    replay_path.c_str(),
+                    static_cast<unsigned long long>(stats.records_total),
+                    static_cast<unsigned long long>(stats.raw_nav_pkts),
+                    static_cast<unsigned long long>(stats.sync_obs_pkts),
+                    static_cast<unsigned long long>(stats.trk_snap_pkts),
+                    static_cast<unsigned long long>(stats.pvt_fixes),
+                    static_cast<unsigned long long>(stats.pvt_epochs));
+        if (stats.last_pvt.valid) {
+            std::printf(" | last=(%.6f, %.6f, %.1f m, %d SVs, PDOP %.2f)",
+                        stats.last_pvt.lat_deg, stats.last_pvt.lon_deg,
+                        stats.last_pvt.alt_m, stats.last_pvt.num_sats,
+                        stats.last_pvt.pdop);
+        }
+        std::printf("\n");
+        return 0;
+    }
+
     g_debug_log_enabled.store(dbg_log_en);
 
     std::signal(SIGINT, sigterm_handler);

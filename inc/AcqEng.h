@@ -27,6 +27,7 @@ public:
     std::vector<ComplexSample> capture_baseband(int ms_to_process);
 
 private:
+    bool ensure_fft_open();
     hal_fft_dev_t fft_dev_;
 
     std::unordered_map<int, std::vector<ComplexSample>> prn_spectrum_cache_;

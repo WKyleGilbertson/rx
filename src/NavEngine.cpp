@@ -1,5 +1,9 @@
 #include "NavEngine.hpp"
+#include "ConstellationManager.hpp"
+#include "EepromStorage.hpp"
+#include "ObsPreprocessor.hpp"
 #include "StartupManager.hpp"
+#include "WaasCorrections.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -17,6 +21,8 @@ NavEngine::~NavEngine() {
 bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
                      std::function<void(const std::string&)> debug_log_cb)
 {
+    replay_mode_ = false;
+    EepromStorage::set_writes_enabled(true);
     auto raw_ui_cb = std::move(ui_log_cb);
     ui_log_cb_ = [this, raw_ui_cb](const std::string& msg) {
         if (raw_ui_cb) raw_ui_cb(msg);
@@ -96,6 +102,10 @@ bool NavEngine::init(std::function<void(const std::string&)> ui_log_cb,
 
 void NavEngine::shutdown() {
     bin_log_.close();
+    if (replay_mode_) {
+        EepromStorage::set_writes_enabled(true);
+        replay_mode_ = false;
+    }
     if (shm_block_) {
         munmap(shm_block_, sizeof(l1if_shm_block_t));
         shm_block_ = nullptr;
@@ -194,4 +204,86 @@ bool NavEngine::step() {
     publish_sensor_status(active_channels);
     search_mgr_.manage_channel_handoffs(snap_, active_channels, free_channel, cmd_queue_, ui_log_cb_);
     return true;
+}
+
+bool NavEngine::init_replay(std::function<void(const std::string&)> ui_log_cb,
+                            std::function<void(const std::string&)> debug_log_cb)
+{
+    replay_mode_ = true;
+    EepromStorage::set_writes_enabled(false);
+    ui_log_cb_ = std::move(ui_log_cb);
+    debug_log_cb_ = std::move(debug_log_cb);
+
+    snap_ = {};
+    ui_chans_ = {};
+    start_mode_ = StartMode::COLD;
+    latest_gps_week_ = 0;
+    last_pvt_ = {};
+    target_epoch_mod200_ = 0;
+    pvt_fix_counter_ = 0;
+    consecutive_pvt_rejections_ = 0;
+    last_status_sec_ = 0;
+
+    lpv_hyst_.reset();
+    PvtSolver::reset_ekf();
+    WaasCorrections::instance().reset();
+    ConstellationManager::getInstance().reset();
+    ObsPreprocessor::set_waas_mode(WaasMode::BETA0);
+    search_mgr_.set_waas_mode(WaasMode::BETA0);
+    chan_mgr_.soft_resync_all();
+    hal_pps_init(&pps_disc_);
+
+    if (bin_log_enabled_ && !bin_log_.is_open()) {
+        if (bin_log_.open_session(net_if_.dev_tag(), "nav_replay") && ui_log_cb_) {
+            ui_log_cb_("[+] Replay binary log active: " + bin_log_.path());
+        }
+    } else if (!bin_log_enabled_) {
+        bin_log_.close();
+    }
+    return true;
+}
+
+int NavEngine::replay_file(const std::string& path, NavReplayStats* out_stats) {
+    if (!replay_mode_) {
+        init_replay(ui_log_cb_, debug_log_cb_);
+    }
+
+    NavReplaySession session;
+    NavReplayStats stats{};
+    uint64_t trk_pvt_epochs = 0;
+    NavReplayHooks hooks{};
+    hooks.log_cb = debug_log_cb_;
+    hooks.on_gps_week = [this](uint32_t week) { latest_gps_week_ = week; };
+    hooks.on_waas_mode = [this](WaasMode wm) {
+        if (wm != search_mgr_.get_waas_mode()) lpv_hyst_.reset_hold();
+        search_mgr_.set_waas_mode(wm);
+        ObsPreprocessor::set_waas_mode(wm);
+    };
+    hooks.on_epoch_ms = [this](uint64_t epoch_ms) { snap_.epoch_counter_ms = epoch_ms; };
+    hooks.on_pvt_epoch = [this](const std::vector<SatObservation>& pvt_obs,
+                                uint64_t latched_epoch_ms,
+                                int active_channels) {
+        process_5hz_pvt(pvt_obs, latched_epoch_ms, active_channels);
+    };
+    hooks.on_trk_snap = [this, &trk_pvt_epochs](const TrackingEpochSnapshot& s) {
+        snap_ = s;
+        chan_mgr_.process_1ms_epoch(snap_, debug_log_cb_);
+        if ((snap_.epoch_counter_ms % 200ULL) == target_epoch_mod200_) {
+            std::vector<SatObservation> pvt_obs = chan_mgr_.collect_pvt_observations(snap_, debug_log_cb_);
+            int active_ch = 0;
+            for (int c = 0; c < NUM_CHANNELS; ++c) {
+                if (snap_.channels[c].state != TrackingState::IDLE) active_ch++;
+            }
+            trk_pvt_epochs++;
+            process_5hz_pvt(pvt_obs, snap_.epoch_counter_ms, active_ch);
+        }
+    };
+
+    const int rc = session.replay_file(path, &stats, &hooks);
+    stats.pvt_epochs += trk_pvt_epochs;
+    stats.pvt_fixes = pvt_fix_counter_;
+    stats.last_pvt = last_pvt_;
+    stats.last_gps_week = latest_gps_week_;
+    if (out_stats) *out_stats = stats;
+    return rc;
 }

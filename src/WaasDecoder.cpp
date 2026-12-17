@@ -55,6 +55,20 @@ void WaasDecoder::process_soft_symbol(int32_t ip) {
     prev_sym_ = sym;
 }
 
+bool WaasDecoder::ingest_raw_frame(const uint8_t* data, uint8_t frame_len, double rx_tow_sec) {
+    if (!data || frame_len < 32U) return false;
+    uint8_t bits[250];
+    for (int i = 0; i < 250; ++i) {
+        bits[i] = static_cast<uint8_t>((data[i >> 3] >> (7 - (i & 7))) & 1U);
+    }
+    if (!check_crc24(bits, 0U)) return false;
+    if (rx_tow_sec > 0.0) current_msg_start_tow_ = rx_tow_sec;
+    sync_locked_ = true;
+    crc_pass_count_++;
+    handle_valid_frame(bits, 0U, false, true);
+    return true;
+}
+
 double WaasDecoder::get_current_bit_tx_time_sec() const {
     if (!sync_locked_ || current_msg_start_tow_ <= 0.0) return 0.0;
     return current_msg_start_tow_ + (bits_since_lock_ * 0.004);
@@ -179,13 +193,13 @@ uint32_t WaasDecoder::get_bits(const uint8_t* bits, uint8_t inv, int start_bit, 
 
 int32_t WaasDecoder::get_signed_bits(const uint8_t* bits, uint8_t inv, int start_bit, int len) {
     uint32_t val = get_bits(bits, inv, start_bit, len);
-    if (val & (1U << (len - 1))) {
+    if (len < 32 && (val & (1U << (len - 1)))) {
         val |= (~0U << len);
     }
     return (int32_t)val;
 }
 
-void WaasDecoder::handle_valid_frame(const uint8_t* bits, uint8_t inv, bool first_lock) {
+void WaasDecoder::handle_valid_frame(const uint8_t* bits, uint8_t inv, bool first_lock, bool quiet) {
     uint8_t preamble = extract_byte(bits, inv);
     uint8_t msg_type = (uint8_t)get_bits(bits, inv, 8, 6);
 
@@ -199,7 +213,7 @@ void WaasDecoder::handle_valid_frame(const uint8_t* bits, uint8_t inv, bool firs
         raw_frame_cb_((uint8_t)prn_, 32U, current_msg_start_tow_, raw);
     }
 
-    if (first_lock) {
+    if (first_lock && !quiet) {
         printf("[WAAS] PRN %3d | Frame Sync LOCKED! Preamble:0x%02X MT:%02u (%s, Phase:%d)\n",
                prn_, preamble, msg_type, inv ? "INV" : "NORM", locked_phase_);
     }
@@ -244,15 +258,19 @@ void WaasDecoder::handle_valid_frame(const uint8_t* bits, uint8_t inv, bool firs
         eph_.af1 = af1_raw * std::pow(2.0, -40);
         eph_.isValid = (ura < 15);
 
-        printf("[WAAS] PRN %3d | Decoded MT 9 GEO Ephemeris! t0:%u X:%.1f Y:%.1f Z:%.1f\n",
-               prn_, eph_.toa, eph_.x, eph_.y, eph_.z);
+        if (!quiet) {
+            printf("[WAAS] PRN %3d | Decoded MT 9 GEO Ephemeris! t0:%u X:%.1f Y:%.1f Z:%.1f\n",
+                   prn_, eph_.toa, eph_.x, eph_.y, eph_.z);
+        }
     } else {
         if (msg_type == 0 || msg_type == 1 || (msg_type >= 2 && msg_type <= 7) ||
             msg_type == 10 || msg_type == 18 || msg_type == 24 || msg_type == 25 ||
             msg_type == 26 || msg_type == 27 || msg_type == 28) {
             WaasCorrections::instance().ingest_message(prn_, msg_type, bits, inv, current_msg_start_tow_);
         }
-        printf("[WAAS] PRN %3d | Valid Message MT %02u (CRC Pass: %d)\n",
-               prn_, msg_type, crc_pass_count_);
+        if (!quiet) {
+            printf("[WAAS] PRN %3d | Valid Message MT %02u (CRC Pass: %d)\n",
+                   prn_, msg_type, crc_pass_count_);
+        }
     }
 }

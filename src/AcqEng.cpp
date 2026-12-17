@@ -22,9 +22,20 @@ static void generate_carrier_16368(double doppler_hz, std::vector<ComplexSample>
 }
 
 AcquisitionEngine::AcquisitionEngine() {
+    fft_dev_.uio_fd = -1;
+    fft_dev_.map_base = MAP_FAILED;
+    fft_dev_.ctrl_reg = nullptr;
+    fft_dev_.data_in = nullptr;
+    fft_dev_.data_out = nullptr;
+}
+
+bool AcquisitionEngine::ensure_fft_open() {
+    if (fft_dev_.map_base != MAP_FAILED && fft_dev_.map_base != nullptr) return true;
     if (!hal_fft_open(&fft_dev_)) {
         perror("[-] AcqEng: Failed to open /dev/uio0 via C HAL");
+        return false;
     }
+    return true;
 }
 
 AcquisitionEngine::~AcquisitionEngine() {
@@ -75,7 +86,7 @@ std::vector<ComplexSample> AcquisitionEngine::get_prn_spectrum(int prn) {
 
 AcquisitionResult AcquisitionEngine::acquire_target(int prn, int min_bin, int max_bin, const std::vector<ComplexSample>& baseband, int ms_to_process) {
     AcquisitionResult res = {false, prn, 0, 0, 0.0f, 0, 0.0f, 0.0};
-    if (fft_dev_.map_base == MAP_FAILED || !fft_dev_.map_base) return res;
+    if (!ensure_fft_open()) return res;
 
     hal_fft_lock(&fft_dev_);
     std::vector<ComplexSample> prn_fft = get_prn_spectrum(prn);

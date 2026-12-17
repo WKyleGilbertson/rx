@@ -21,6 +21,7 @@ public:
     ~NetworkInterface();
 
     // UDP Broadcast & C2 Listener
+    void load_device_tag();
     bool init_udp_broadcast(int port = PORT_PVT_JSON);
     bool init_c2_listener(uint16_t port = PORT_C2_CMD);
 
