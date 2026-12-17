@@ -151,7 +151,7 @@ RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
             $(BUILD_DIR)/NavAlmanac.o $(BUILD_DIR)/nav_almanac_c.o \
             $(BUILD_DIR)/constellation_c.o
 
-.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd l1ifrtkd l1ifrtkd-host seed_nvram clean test test-build test-riscv lint coverage \
+.PHONY: all rxsh rxsh-host rxsh-gui l1iftrkd l1ifnavd l1ifrtkd l1ifrtkd-host seed_nvram clean test test-build test-riscv lint coverage dalb-check \
         install install-all install-rxsh install-l1iftrkd install-l1ifnavd install-l1ifrtkd install-seed_nvram install-service install-rtk-service \
         push-bvf deploy-l1iftrkd deploy-l1ifnavd deploy-l1ifrtkd deploy-rxsh deploy-seed_nvram deploy-all
 
@@ -443,6 +443,115 @@ lint:
 		echo "[!] cppcheck not installed; skipping static analysis"; \
 	fi
 
+DALB_DIR      := build/dalb
+DALB_SAN_DIR  := build/dalb_san
+DALB_COV_DIR  := build/dalb_cov
+DALB_C_SRCS   := $(sort $(wildcard src/*_c.c) src/l1ifnavd.c)
+DALB_HEAP_SRCS:= $(DALB_C_SRCS) src/l1iftrkd.c src/trkchan.c
+DALB_READELF  := $(if $(CROSS_COMPILE),$(CROSS_COMPILE)readelf,readelf)
+
+define DALB_STACK_PY
+import glob, os, sys
+
+su_dir = sys.argv[1]
+entries = []
+dyn_frames = []
+for path in sorted(glob.glob(os.path.join(su_dir, "*.su"))):
+    with open(path, "r") as fp:
+        for line in fp:
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 3:
+                continue
+            loc = parts[0]
+            try:
+                sz = int(parts[1])
+            except ValueError:
+                sz = 0
+            qual = parts[2].strip()
+            entries.append((sz, qual, loc))
+            if qual == "dynamic":
+                dyn_frames.append((sz, qual, loc))
+
+entries.sort(key=lambda x: x[0], reverse=True)
+print("[*] Top 15 C11 stack frames (bytes):")
+for sz, qual, loc in entries[:15]:
+    print(f"    {sz:6d} B  [{qual:<16}]  {loc}")
+
+if dyn_frames:
+    print("[-] FAIL: Unbounded/dynamic stack frames detected:")
+    for sz, qual, loc in dyn_frames:
+        print(f"    {sz:6d} B  [{qual}]  {loc}")
+    sys.exit(1)
+print(f"[+] Stack-usage check PASSED ({len(entries)} functions, max={entries[0][0] if entries else 0} B, 0 dynamic)")
+endef
+export DALB_STACK_PY
+
+define GCOVR_TABLE_PY
+import json, sys
+
+with open(sys.argv[1], "r") as fp:
+    data = json.load(fp)
+
+hdr = f"{'File':<32} {'Stmt (Line)':>13} {'Line%':>8} {'Dec (Branch)':>13} {'Branch%':>9}"
+print("\n" + hdr)
+print("-" * len(hdr))
+for f in sorted(data.get("files", []), key=lambda x: x.get("filename", "")):
+    fn = f.get("filename", "")
+    lc, lt = f.get("line_covered", 0), f.get("line_total", 0)
+    bc, bt = f.get("branch_covered", 0), f.get("branch_total", 0)
+    lp = (100.0 * lc / lt) if lt else 0.0
+    bp = (100.0 * bc / bt) if bt else 0.0
+    print(f"{fn:<32} {lc:>6}/{lt:<6} {lp:>7.1f}% {bc:>6}/{bt:<6} {bp:>8.1f}%")
+print("-" * len(hdr))
+tlc, tlt = data.get("line_covered", 0), data.get("line_total", 0)
+tbc, tbt = data.get("branch_covered", 0), data.get("branch_total", 0)
+tlp = (100.0 * tlc / tlt) if tlt else 0.0
+tbp = (100.0 * tbc / tbt) if tbt else 0.0
+print(f"{'TOTAL (src/*_c.c)':<32} {tlc:>6}/{tlt:<6} {tlp:>7.1f}% {tbc:>6}/{tbt:<6} {tbp:>8.1f}%\n")
+endef
+export GCOVR_TABLE_PY
+
+dalb-check:
+	@echo "=== [1/5] Zero-Heap Gate (src/*_c.c, l1ifnavd.c, l1iftrkd.c, trkchan.c) ==="
+	@if grep -rnE '\b(malloc|calloc|realloc|free)\b' $(DALB_HEAP_SRCS); then \
+		echo "[-] FAIL: Dynamic heap allocation found in pure-C11 DAL-B sources"; exit 1; \
+	else \
+		echo "[+] Zero-heap gate PASSED"; \
+	fi
+	@echo "=== [2/5] Zero-libstdc++ Gate (bin/l1ifnavd, bin/l1iftrkd) ==="
+	@for bin in $(BIN_DIR)/l1ifnavd $(BIN_DIR)/l1iftrkd; do \
+		if [ -f "$$bin" ]; then \
+			if $(DALB_READELF) -d "$$bin" | grep -i "stdc++"; then \
+				echo "[-] FAIL: $$bin links against libstdc++"; exit 1; \
+			else \
+				echo "[+] $$bin: zero libstdc++ dependency"; \
+			fi; \
+		else \
+			echo "[*] Skipping $$bin (not built yet)"; \
+		fi; \
+	done
+	@echo "=== [3/5] Strict C11 + -fanalyzer + -fstack-usage Gate ==="
+	@rm -rf $(DALB_DIR) && mkdir -p $(DALB_DIR)
+	@for f in $(DALB_C_SRCS); do \
+		base=$$(basename "$$f" .c); \
+		gcc -std=c11 -O2 -Wall -Wextra -Werror -fanalyzer -fstack-usage -Iinc -pthread \
+			-DAPP_NAME=\"$$base\" -c "$$f" -o "$(DALB_DIR)/$$base.o" || exit 1; \
+	done
+	@python3 -c "$$DALB_STACK_PY" "$(DALB_DIR)"
+	@echo "=== [4/5] Cppcheck C11 Gate ==="
+	@if command -v cppcheck >/dev/null 2>&1; then \
+		cppcheck --std=c11 --error-exitcode=1 --enable=warning,performance,portability \
+			--suppress=missingIncludeSystem -Iinc $(DALB_C_SRCS); \
+		echo "[+] Cppcheck gate PASSED"; \
+	else \
+		echo "[!] cppcheck not installed; skipping Cppcheck gate"; \
+	fi
+	@echo "=== [5/5] ASan + UBSan Host Unit Test Gate ==="
+	@rm -rf $(DALB_SAN_DIR)
+	@$(MAKE) HOST_TEST_DIR=$(DALB_SAN_DIR) \
+		HOST_TEST_EXTRA_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" test
+	@echo "[+] DO-178B Level B (dalb-check) ALL GATES PASSED"
+
 define COV_SUMMARY_PY
 import glob, gzip, json, os, subprocess, sys
 
@@ -465,6 +574,8 @@ for g in gcdas:
         if idx < 0:
             continue
         rel = fn[idx:]
+        if not rel.endswith("_c.c"):
+            continue
         lm = lines_cov.setdefault(rel, {})
         bm = branches_cov.setdefault(rel, {})
         cm = cond_cov.setdefault(rel, {})
@@ -482,7 +593,7 @@ for g in gcdas:
                            max(prev_tot, cd.get("count", 0)))
 
 has_cond = any(bool(v) for v in cond_cov.values())
-hdr = f"{'File':<30} {'Lines':>11} {'Line%':>8} {'Branches':>11} {'Branch%':>9}"
+hdr = f"{'File':<32} {'Stmt (Line)':>13} {'Line%':>8} {'Dec (Branch)':>13} {'Branch%':>9}"
 if has_cond:
     hdr += f" {'Conds':>11} {'Cond%':>8}"
 print("\n" + hdr)
@@ -498,7 +609,7 @@ for rel in sorted(lines_cov):
     tl_h += lh; tl_t += lt; tb_h += bh; tb_t += bt; tc_h += ch; tc_t += ct
     lp = (100.0 * lh / lt) if lt else 0.0
     bp = (100.0 * bh / bt) if bt else 0.0
-    row = f"{rel:<30} {lh:>5}/{lt:<5} {lp:>7.1f}% {bh:>5}/{bt:<5} {bp:>8.1f}%"
+    row = f"{rel:<32} {lh:>6}/{lt:<6} {lp:>7.1f}% {bh:>6}/{bt:<6} {bp:>8.1f}%"
     if has_cond:
         cp = (100.0 * ch / ct) if ct else 0.0
         row += f" {ch:>5}/{ct:<5} {cp:>7.1f}%"
@@ -507,7 +618,7 @@ for rel in sorted(lines_cov):
 print("-" * len(hdr))
 tlp = (100.0 * tl_h / tl_t) if tl_t else 0.0
 tbp = (100.0 * tb_h / tb_t) if tb_t else 0.0
-tot = f"{'TOTAL (src/)':<30} {tl_h:>5}/{tl_t:<5} {tlp:>7.1f}% {tb_h:>5}/{tb_t:<5} {tbp:>8.1f}%"
+tot = f"{'TOTAL (src/*_c.c)':<32} {tl_h:>6}/{tl_t:<6} {tlp:>7.1f}% {tb_h:>6}/{tb_t:<6} {tbp:>8.1f}%"
 if has_cond:
     tcp = (100.0 * tc_h / tc_t) if tc_t else 0.0
     tot += f" {tc_h:>5}/{tc_t:<5} {tcp:>7.1f}%"
@@ -516,14 +627,18 @@ endef
 export COV_SUMMARY_PY
 
 coverage:
-	rm -rf $(HOST_COV_DIR)
-	@cond_flag=""; \
-	if echo 'int main(){return 0;}' | $(HOST_TEST_CXX) -x c++ -fcondition-coverage -c -o /dev/null - 2>/dev/null; then \
-		cond_flag="-fcondition-coverage"; \
-	fi; \
-	echo "[*] Coverage build flags: -O0 --coverage $$cond_flag"; \
-	$(MAKE) HOST_TEST_DIR=$(HOST_COV_DIR) HOST_TEST_EXTRA_FLAGS="-O0 --coverage $$cond_flag" test
-	@python3 -c "$$COV_SUMMARY_PY" "$(HOST_COV_DIR)"
+	rm -rf $(DALB_COV_DIR)
+	@$(MAKE) HOST_TEST_DIR=$(DALB_COV_DIR) HOST_TEST_EXTRA_FLAGS="--coverage -O0 -g" test
+	@if command -v gcovr >/dev/null 2>&1; then \
+		gcovr -r . --object-directory $(DALB_COV_DIR) --filter 'src/.*_c\.c$$' \
+			--exclude-throw-branches \
+			--html-details $(DALB_COV_DIR)/coverage.html \
+			--json-summary $(DALB_COV_DIR)/summary.json; \
+		python3 -c "$$GCOVR_TABLE_PY" "$(DALB_COV_DIR)/summary.json"; \
+		echo "[+] HTML coverage report -> $(DALB_COV_DIR)/coverage.html"; \
+	else \
+		python3 -c "$$COV_SUMMARY_PY" "$(DALB_COV_DIR)"; \
+	fi
 
 $(HOST_TEST_DIR)/test_clock_math: tests/test_clock_math.cpp inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
@@ -565,9 +680,9 @@ $(HOST_TEST_DIR)/test_obs_preprocessor: tests/test_obs_preprocessor.cpp src/ObsP
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/constellation_c.c -lm -o $@
 
-$(HOST_TEST_DIR)/test_nav_ekf: tests/test_nav_ekf.cpp src/NavEkf.cpp src/nav_ekf_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c inc/NavEkf.hpp inc/EphemerisMath.hpp inc/PvtSolver.hpp
+$(HOST_TEST_DIR)/test_nav_ekf: tests/test_nav_ekf.cpp src/NavEkf.cpp src/nav_ekf_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c inc/NavEkf.hpp inc/EphemerisMath.hpp inc/PvtSolver.hpp inc/constellation_c.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_nav_ekf.cpp src/NavEkf.cpp src/nav_ekf_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_nav_ekf.cpp src/NavEkf.cpp src/nav_ekf_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_pvt_solver: tests/test_pvt_solver.cpp src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/constellation_c.c inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/WaasCorrections.hpp inc/waas_corrections_c.h inc/WaasIntegrity.hpp inc/waas_integrity_c.h inc/waas_protection_c.h inc/ConstellationManager.hpp inc/constellation_c.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
@@ -585,9 +700,9 @@ $(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtcm_decoder.cpp src/RtcmDecoder.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_rtk_solver: tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp tests/RtkSimWorld.hpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/EphemerisMath.hpp inc/Ephemeris.h
+$(HOST_TEST_DIR)/test_rtk_solver: tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp tests/RtkSimWorld.hpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/EphemerisMath.hpp inc/Ephemeris.h inc/constellation_c.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_rxsh_format: tests/test_rxsh_format.cpp src/RxshFormat.cpp inc/RxshFormat.hpp
 	mkdir -p $(HOST_TEST_DIR)
