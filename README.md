@@ -18,14 +18,14 @@ The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigat
 Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present). Host client targets isolate outputs per platform under `bin/<OS>_<ARCH>/` (e.g., `bin/Linux_x86_64/`, `bin/Darwin_arm64/`).
 
 ```bash
-# Host unit tests (18 suites, zero /dev/* deps) & RISC-V cross-compile (pure-C11 bin/l1ifnavd + bin/l1ifrtkd)
+# Host unit tests (30 suites, zero /dev/* deps) & RISC-V cross-compile (pure-C11 bin/l1ifnavd + bin/l1ifrtkd)
 make test
 make -j16
 
-# Cross-compiled RISC-V unit tests (18 binaries -> bin/riscv64_test/), DO-178B Level B gates & coverage
+# Cross-compiled RISC-V unit tests (30 binaries -> bin/riscv64_test/), DO-178B Level B gates & coverage
 make test-riscv
-make dalb-check                  # Zero-heap, zero-libstdc++, -fanalyzer/-fstack-usage, cppcheck, ASan+UBSan
-make coverage                    # gcovr statement/decision table (src/*_c.c) + build/dalb_cov/coverage.html
+make dalb-check                  # Zero-heap, zero-libstdc++, -fanalyzer/-fstack-usage, cppcheck, ASan+UBSan (30 suites)
+make coverage                    # 99.8% Statement (2230/2234) / 93.1% Decision (2095/2250) on 16 core src/*_c.c + coverage.html
 make lint
 
 # Isolated RTK sidecar (on-target bin/l1ifrtkd & native host bin/<OS>_<ARCH>/l1ifrtkd-host)
@@ -67,6 +67,7 @@ Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `1
 ### Documentation
 * **User Manual:** [`docs/USER_MANUAL.md`](docs/USER_MANUAL.md)
 * **Binary Wire & `.bin` Disk Log ICD:** [`docs/PROTOCOL.md`](docs/PROTOCOL.md) (`inc/l1if_proto.h`, `tools/l1if_proto.py`)
+* **Requirements Traceability Matrix (DO-229E / IS-GPS-200 / DO-178B Level B):** [`docs/RTM.md`](docs/RTM.md)
 * **Implementation Roadmap:** [`docs/ROADMAP.md`](docs/ROADMAP.md)
 * **Agent & Contributor Contract:** [`AGENTS.md`](AGENTS.md)
 

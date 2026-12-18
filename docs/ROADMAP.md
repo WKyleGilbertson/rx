@@ -63,24 +63,18 @@ Living roadmap for transitioning `~/bvf/rx` into an agentic-friendly, DO-178B Le
 
 ---
 
-## Phase 5: Pure-C11 `l1ifnavd` Migration & DO-178B Level B Verification Harness [COMPLETE]
-- **Golden Deterministic Replay Gate (`test_nav_replay`):** Added `l1ifnavd --replay <file.bin>` and `test_nav_replay` (18th unit test suite) verifying bit-for-bit deterministic `.bin` replay (`10/10 fixes, err=3.779 m`) plus CRC-32Q and framing error rejection.
+## Phase 5: Pure-C11 `l1ifnavd` Migration, DO-178B Level B Verification, Structural Coverage Closure & RTM [COMPLETE]
+- **Golden Deterministic Replay Gate (`test_nav_replay`):** Added `l1ifnavd --replay <file.bin>` and `test_nav_replay` verifying bit-for-bit deterministic `.bin` replay (`48 recs, 10/10 fixes, err=3.779 m`) plus CRC-32Q and framing error rejection.
 - **Full Pure-C11 `l1ifnavd` Binary (Zero-`libstdc++`, Zero-Heap):** Ported the entire `l1ifnavd` navigation stack (`src/l1ifnavd.c` + 35 pure-C11 `src/*_c.c` modules covering ephemeris math, observation preprocessing, WAAS Beta-0..3 corrections/iono/integrity/protection, WLS/RAIM/EKF/velocity solvers, GPS/WAAS decoders, channel sync/obs/UI, UIO FFT acquisition, search/handoff/eviction, constellation DB, EEPROM/NVRAM startup, binary logger, UDP/TCP C2 network interface, and replay). `bin/l1ifnavd` compiles and links strictly via `$(CC) -std=c11` with zero `libstdc++` `NEEDED` entries, zero dynamic heap calls (`malloc`/`calloc`/`realloc`/`free`), bounded static stack frames, and every authored file `<= 300` lines. Thin C++17 wrappers remain intact for unit tests, `l1ifrtkd`, and `rxsh`.
-- **DO-178B Level B Verification Targets (`make dalb-check`, `make coverage`, 18 Unit Tests):**
-  - `make dalb-check` enforces 5 automated gates: zero-heap scan (`src/*_c.c`, `l1ifnavd.c`, `l1iftrkd.c`, `trkchan.c`), zero-`libstdc++` `readelf -d` verification (`bin/l1ifnavd`, `bin/l1iftrkd`), strict C11 `gcc -std=c11 -O2 -Wall -Wextra -Werror -fanalyzer -fstack-usage` (270 functions, max bounded frame `7856 B`, 0 unbounded `dynamic` frames), `cppcheck --std=c11` (36/36 files clean), and ASan + UBSan execution across all 18 host unit tests.
-  - `make coverage` runs all 18 host unit tests with `--coverage -O0 -g` in `build/dalb_cov/`, generates `build/dalb_cov/coverage.html` via `gcovr`, and reports baseline structural coverage across tested `src/*_c.c` modules: **83.0% Statement (Line, 1859/2241)** and **57.7% Decision (Branch, 1300/2254)** (with `100.0%` statement coverage on `ephemeris_math_c.c` and `nav_ekf_c.c`).
-
----
-
-## Active Next Priorities
-
-### Priority 1: RS-422 Hardware Interface (COBS / CRC-32Q)
-- Wrap `[RFE_Header_t | Payload | CRC-32Q]` in COBS (`0x00` delimiter) over BeagleV MMUART + RS-422 level shifters.
-
-### Priority 2: Raise Pure-C11 Structural Coverage Toward DAL-B Targets
-- Add direct unit tests for remaining pure-C11 executive/glue paths (`constellation_c.c`, `nav_almanac_c.c`, `channel_obs_c.c`, `nav_replay_c.c`, `waas_store_c.c`) to raise statement/decision coverage above 90%.
+- **DO-178B Level B Verification & Structural Coverage Closure (`make dalb-check`, `make coverage`, 30 Unit Test Suites):**
+  - Expanded the host and RISC-V cross-compiled unit test harness from 18 to **30 unit test suites** (`make test`, `make test-riscv` -> `bin/riscv64_test/`).
+  - `make dalb-check` enforces 5 automated gates: zero-heap scan (`src/*_c.c`, `l1ifnavd.c`, `l1iftrkd.c`, `trkchan.c`), zero-`libstdc++` `readelf -d` verification (`bin/l1ifnavd`, `bin/l1iftrkd`), strict C11 `gcc -std=c11 -O2 -Wall -Wextra -Werror -fanalyzer -fstack-usage` (0 unbounded `dynamic` frames), `cppcheck --std=c11` (36/36 files clean), and ASan + UBSan execution across all **30 unit test suites**.
+  - `make coverage` runs all **30 unit test suites** with `--coverage -O0 -g` in `build/dalb_cov/`, generates `build/dalb_cov/coverage.html` via `gcovr`, and closes structural coverage across the 16 tested core algorithm `src/*_c.c` modules at **99.8% Statement (2230/2234)** and **93.1% Decision (2095/2250)** (15/16 modules at `100.0%` Statement coverage; removed provably dead inverted-word parity branch in `src/nav_decoder_c.c`).
+- **Requirements Traceability Matrix (`docs/RTM.md`):** Added formal DO-229E / IS-GPS-200 / DO-178B Level B Requirements Traceability Matrix mapping functional and safety requirements to `src/*_c.c` modules, all 30 unit test suites, assertions, DAL-B verification gates, and residual defensive-branch justifications.
 
 ---
 
 ## Phase 6+: Open Extension Hooks
 - **3-BVF Multi-Antenna Attitude Solver:** Three BeagleV-Fire boards streaming `SYNC_OBS` (`0x14`, tagged with 24CS256 `dev_tag[16]`) to a central double-differenced carrier-phase attitude engine.
+- **RS-422 Hardware Interface (COBS / CRC-32Q):** Wrap `[RFE_Header_t | Payload | CRC-32Q]` in COBS (`0x00` delimiter) over BeagleV MMUART + RS-422 level shifters.
+- **Optional WAAS Class Delta-4 (Precision Approach with External Path/FAS Definition):** Optional extension beyond Class Beta-3 LPV-200 if precision-approach final-approach-segment (FAS) datablock support is required.
