@@ -132,7 +132,8 @@ GuiPalette gui_get_palette(GuiTheme theme) {
             IM_COL32(20, 23, 28, 255),     // sky bg
             IM_COL32(70, 80, 94, 255),     // sky grid
             IM_COL32(218, 224, 232, 255),  // sky text
-            IM_COL32(112, 172, 236, 255)   // sky visible
+            IM_COL32(112, 172, 236, 255),  // sky visible
+            IM_COL32(96, 224, 236, 255)    // sky PCS cyan
         };
     }
     if (theme == GuiTheme::CLASSIC) {
@@ -146,7 +147,8 @@ GuiPalette gui_get_palette(GuiTheme theme) {
             IM_COL32(0xEC, 0xEA, 0xE4, 255),
             IM_COL32(152, 148, 138, 255),
             IM_COL32(34, 36, 38, 255),
-            IM_COL32(42, 102, 166, 255)
+            IM_COL32(42, 102, 166, 255),
+            IM_COL32(0, 122, 134, 255)
         };
     }
     return GuiPalette{
@@ -159,7 +161,8 @@ GuiPalette gui_get_palette(GuiTheme theme) {
         IM_COL32(246, 248, 250, 255),
         IM_COL32(168, 178, 190, 255),
         IM_COL32(36, 42, 50, 255),
-        IM_COL32(52, 118, 188, 255)
+        IM_COL32(52, 118, 188, 255),
+        IM_COL32(0, 132, 146, 255)
     };
 }
 

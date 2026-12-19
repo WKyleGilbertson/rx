@@ -16,7 +16,7 @@ void NcursesDisplay::render_page3(const std::vector<SeedTarget>& targets,
     attroff(COLOR_PAIR(PAIR_HEADER_CYAN) | A_BOLD);
 
     bool is_current_fix = (pvt.valid && pvt.rx_tow_sec > 0.0 && pvt.num_sats >= 4);
-    mvprintw(3, 2, "Tracking: %d GPS | %d WAAS | In Fix: %d SVs (Grn=Fix, Yel=Trk, Dim=PCS)",
+    mvprintw(3, 2, "Tracking: %d GPS | %d WAAS | In Fix: %d SVs (Grn=Fix, Yel=Trk, Cyn=PCS)",
              active_gps, active_waas, is_current_fix ? (int)pvt.used_prns.size() : 0);
 
     mvprintw(5, 2, "PRN | Type     | SNR   | Dop (Hz) |  Az  |  El  | A | E | Status");
@@ -75,8 +75,8 @@ void NcursesDisplay::render_page3(const std::vector<SeedTarget>& targets,
                 doppler_hz = sv.pcs_doppler_hz;
                 unsigned sc = (sv.pcs_scope <= 2U) ? static_cast<unsigned>(sv.pcs_scope) : 2U;
                 status = "PCS S" + std::to_string(sc);
-                color = PAIR_DIM_GRAY;
-                extra_attr = A_DIM;
+                color = PAIR_PCS_CYAN;
+                extra_attr = 0;
             } else {
                 for (const auto& t : targets) {
                     if ((int)t.prn == p) {

@@ -21,6 +21,7 @@ struct GuiPalette {
     uint32_t col_sky_grid_u32 = 0;
     uint32_t col_sky_text_u32 = 0;
     uint32_t col_sky_vis_u32 = 0;
+    uint32_t col_sky_pcs_u32 = 0;
 };
 
 struct GuiScaleState {

@@ -30,12 +30,11 @@ bool NcursesDisplay::init() {
         }
         init_pair(PAIR_HEADER_CYAN, COLOR_CYAN, -1);
         init_pair(PAIR_NEUTRAL, COLOR_WHITE, -1);
+        init_pair(PAIR_PCS_CYAN, COLOR_CYAN, -1);
         if (COLORS >= 256) {
             init_pair(PAIR_TRACK_YELLOW, 220, -1);
-            init_pair(PAIR_DIM_GRAY, 245, -1);
         } else {
             init_pair(PAIR_TRACK_YELLOW, COLOR_YELLOW, COLOR_BLACK);
-            init_pair(PAIR_DIM_GRAY, COLOR_WHITE, -1);
         }
     }
     rxid_ = SystemUtils::get_rxid();

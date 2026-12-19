@@ -83,7 +83,7 @@ void draw_polar_skyplot(const RxshGuiState& st, const GuiPalette& pal) {
         const bool has_pcs = !tracked && ((sv.flags & L1IF_SKY_FLAG_HAS_PCS) != 0U);
         const uint32_t col = in_fix ? pal.col_in_fix_u32 :
                              (tracked ? pal.col_tracked_u32 :
-                             (has_pcs ? pal.col_idle_u32 : pal.col_sky_vis_u32));
+                             (has_pcs ? pal.col_sky_pcs_u32 : pal.col_sky_vis_u32));
 
         if (is_sbas) {
             const float d = 8.0f;
@@ -142,7 +142,7 @@ void render_gui_skyplot_tab(RxshGuiState& st) {
         draw_polar_skyplot(st, pal);
 
         ImGui::TableNextColumn();
-        ImGui::Text("Sky Map (0x17): %u SVs | Grn=Fix, Yel=Trk, Grey=PCS, Blu=Vis",
+        ImGui::Text("Sky Map (0x17): %u SVs | Grn=Fix, Yel=Trk, Cyn=PCS, Blu=Vis",
                     st.has_sky_map ? static_cast<unsigned>(st.sky_map.num_svs) : 0U);
         const ImGuiTableFlags tf = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
                                    ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
@@ -168,7 +168,7 @@ void render_gui_skyplot_tab(RxshGuiState& st) {
                 const bool has_pcs = !tracked && ((sv.flags & L1IF_SKY_FLAG_HAS_PCS) != 0U);
                 const ImVec4 col = gui_u32_to_vec4(in_fix ? pal.col_in_fix_u32 :
                                                    (tracked ? pal.col_tracked_u32 :
-                                                   (has_pcs ? pal.col_idle_u32 : pal.col_sky_vis_u32)));
+                                                   (has_pcs ? pal.col_sky_pcs_u32 : pal.col_sky_vis_u32)));
                 char status_buf[16]{};
                 if (in_fix) std::snprintf(status_buf, sizeof(status_buf), "IN FIX");
                 else if (tracked) std::snprintf(status_buf, sizeof(status_buf), "TRACKED");
