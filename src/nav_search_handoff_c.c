@@ -111,6 +111,8 @@ static void *handoff_thread_main(void *arg) {
             .force_reacquire = true
         };
         l1if_c_search_mgr_clear_prn_miss(sm, a.target.prn);
+        l1if_c_search_mgr_record_pcs_hit(sm, a.target.prn, (float)fft_res.doppler_hz,
+                                         (float)fft_res.snr, used_scope, l1if_c_mono_ms());
         pthread_mutex_lock(&sm->cooldown_mtx);
         sm->ch_assign_holdoff_ms[a.assigned_ch] = l1if_c_mono_ms();
         pthread_mutex_unlock(&sm->cooldown_mtx);
@@ -129,6 +131,7 @@ static void *handoff_thread_main(void *arg) {
             if (sm->targets[i].prn != a.target.prn) sm->targets[kept++] = sm->targets[i];
         }
         sm->target_count = kept;
+        l1if_c_pcs_cache_clear_prn(&sm->pcs_cache, a.target.prn);
         pthread_mutex_unlock(&sm->mtx);
         l1if_c_search_mgr_record_prn_miss(sm, a.target.prn);
         if (a.ui_log_cb) {

@@ -40,6 +40,12 @@ OBS_FLAG_HALF_CYC    = 1 << 2
 OBS_FLAG_IS_WAAS     = 1 << 3
 OBS_FLAG_USED_IN_PVT = 1 << 4
 
+SKY_FLAG_HAS_ALM = 1 << 0
+SKY_FLAG_HAS_EPH = 1 << 1
+SKY_FLAG_IS_SBAS = 1 << 2
+SKY_FLAG_TRACKED = 1 << 3
+SKY_FLAG_HAS_PCS = 1 << 4
+
 # Struct formats (little-endian, packed)
 FMT_HDR        = "<BIIII16sH"          # 35 B
 FMT_NAV_PVT    = "<BBHI7d5fd7f2B2x"    # 124 B
@@ -50,7 +56,7 @@ FMT_UI_HDR     = "<QIB3x"              # 16 B
 FMT_UI_CH      = "<4B8s4s3fd2i2f2H"    # 56 B (x8 = 448 B -> 464 B)
 FMT_RAW_NAV    = "<BBHd40s"            # 52 B
 FMT_SKY_HDR    = "<IdB3x"              # 16 B
-FMT_SKY_SV     = "<BBHff"              # 12 B (x36 = 432 B -> 448 B)
+FMT_SKY_SV     = "<BBBB4f"             # 20 B (x36 = 720 B -> 736 B)
 FMT_TRK_HDR    = "<QI"                 # 12 B (+ 8x72 B + 4 B pad = 592 B)
 FMT_TRK_CH     = "<BB2x8iIHBx3f4I"     # 72 B (natural C alignment)
 FMT_DEBUG_MSG  = "<BBH160s"            # 164 B
@@ -199,8 +205,12 @@ def decode_payload(pkt_type: int, payload: bytes) -> Optional[dict]:
         sz = struct.calcsize(FMT_SKY_SV)
         svs = []
         for i in range(min(num_svs, 36)):
-            prn, flags, _, el, az = struct.unpack_from(FMT_SKY_SV, payload, off + i * sz)
-            svs.append({"prn": prn, "flags": flags, "el_deg": el, "az_deg": az})
+            prn, flags, pcs_scope, _, el, az, pcs_dop, pcs_snr = struct.unpack_from(FMT_SKY_SV, payload, off + i * sz)
+            svs.append({
+                "prn": prn, "flags": flags, "pcs_scope": pcs_scope,
+                "el_deg": el, "az_deg": az,
+                "pcs_doppler_hz": pcs_dop, "pcs_snr": pcs_snr,
+            })
         return {"gps_week": week, "rx_tow_sec": tow, "svs": svs}
     if pkt_type == PKT_TYPE_DEBUG_MSG and len(payload) == EXPECTED_SIZES[pkt_type]:
         level, subsys, tlen, raw = struct.unpack(FMT_DEBUG_MSG, payload)
@@ -309,7 +319,15 @@ def _self_test() -> None:
     assert EXPECTED_SIZES[PKT_TYPE_SYNC_OBS] == 344
     assert EXPECTED_SIZES[PKT_TYPE_UI_CHANNELS] == 464
     assert EXPECTED_SIZES[PKT_TYPE_RAW_NAV_FRAME] == 52
-    assert EXPECTED_SIZES[PKT_TYPE_SKY_MAP] == 448
+    assert EXPECTED_SIZES[PKT_TYPE_SKY_MAP] == 736
+    sky_sv0 = struct.pack(FMT_SKY_SV, 12, SKY_FLAG_HAS_ALM | SKY_FLAG_HAS_PCS, 1, 0,
+                          42.5, 195.0, -1450.5, 11.2)
+    sky_raw = struct.pack(FMT_SKY_HDR, 2447, 123456.0, 1) + sky_sv0 + (b"\x00" * (35 * struct.calcsize(FMT_SKY_SV)))
+    sky_dec = decode_payload(PKT_TYPE_SKY_MAP, sky_raw)
+    assert sky_dec is not None and len(sky_dec["svs"]) == 1
+    assert sky_dec["svs"][0]["prn"] == 12 and sky_dec["svs"][0]["pcs_scope"] == 1
+    assert abs(sky_dec["svs"][0]["pcs_doppler_hz"] - (-1450.5)) < 1e-3
+    assert abs(sky_dec["svs"][0]["pcs_snr"] - 11.2) < 1e-3
     assert EXPECTED_SIZES[PKT_TYPE_DEBUG_MSG] == 164
     assert EXPECTED_SIZES[PKT_TYPE_RTK_PVT] == 60
     assert EXPECTED_SIZES[PKT_TYPE_REQ_QUERY] == 4

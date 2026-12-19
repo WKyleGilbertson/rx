@@ -90,6 +90,7 @@ extern "C" {
 #define L1IF_SKY_FLAG_HAS_EPH   (1U << 1)
 #define L1IF_SKY_FLAG_IS_SBAS   (1U << 2)
 #define L1IF_SKY_FLAG_TRACKED   (1U << 3)
+#define L1IF_SKY_FLAG_HAS_PCS   (1U << 4)
 
 /* RTK_PVT (0x19) Discrete RTK States */
 #define L1IF_RTK_STATE_NONE     0U
@@ -225,9 +226,10 @@ typedef struct {
 typedef struct {
     uint8_t  prn;
     uint8_t  flags;
-    uint16_t reserved;
+    uint8_t  pcs_scope, reserved; /* Valid when HAS_PCS set: 0=S0, 1=S1, 2=S2 */
     float    el_deg;
     float    az_deg;
+    float    pcs_doppler_hz, pcs_snr; /* Cached untracked PCS Doppler (Hz) & linear SNR */
 } l1if_sky_sv_t;
 
 typedef struct {

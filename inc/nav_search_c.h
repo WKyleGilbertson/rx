@@ -60,6 +60,7 @@ typedef struct {
     int64_t low_gps_since_sec;
     int64_t unused_since_sec[NUM_CHANNELS];
     uint8_t unused_prn_track[NUM_CHANNELS];
+    l1if_c_pcs_cache_t pcs_cache;
 } l1if_c_search_mgr_t;
 
 int64_t l1if_c_mono_sec(void);
@@ -134,6 +135,13 @@ void l1if_c_search_mgr_set_prn_cooldown(l1if_c_search_mgr_t *sm, uint8_t prn);
 void l1if_c_search_mgr_record_prn_miss(l1if_c_search_mgr_t *sm, uint8_t prn);
 void l1if_c_search_mgr_clear_prn_miss(l1if_c_search_mgr_t *sm, uint8_t prn);
 void l1if_c_search_mgr_set_prn_mask(l1if_c_search_mgr_t *sm, uint8_t prn, bool masked);
+void l1if_c_search_mgr_reset_pcs_cache(l1if_c_search_mgr_t *sm);
+void l1if_c_search_mgr_record_pcs_hit(l1if_c_search_mgr_t *sm, uint8_t prn,
+                                      float doppler_hz, float pcs_snr,
+                                      uint8_t scope, int64_t now_ms);
+void l1if_c_search_mgr_clear_pcs_hit(l1if_c_search_mgr_t *sm, uint8_t prn);
+bool l1if_c_search_mgr_apply_pcs_sky(l1if_c_search_mgr_t *sm,
+                                     l1if_sky_sv_t *sv, int64_t now_ms);
 
 #ifdef __cplusplus
 }

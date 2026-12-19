@@ -142,10 +142,10 @@ Per-channel tracker/decoder snapshot for remote `rxsh` and `rxsh-gui` consoles.
 Raw decoded GPS L1 C/A subframe (30 B / 300 bits) or WAAS 250-bit message (32 B) for off-board orbit/correction consumers.
 - Fields: `prn` (`uint8_t`), `frame_len` (`uint8_t`), `reserved` (`uint16_t`), `rx_tow_sec` (`double`), `data[40]`.
 
-### `0x17 SKY_MAP` (`l1if_sky_map_t`, 448 Bytes, On-Demand)
+### `0x17 SKY_MAP` (`l1if_sky_map_t`, 736 Bytes, On-Demand)
 Predicted visible GPS and WAAS SVs sorted descending by `el_deg`, emitted in response to `0x23 REQ_QUERY` (`req_pkt_type=0x17`) or ASCII `SKYMAP`.
 - Header: `gps_week` (`uint32_t`), `rx_tow_sec` (`double`), `num_svs` (`uint8_t`), `reserved[3]`.
-- Per-SV entry (`l1if_sky_sv_t`, 12 B x 36): `prn`, `flags` (Bit 0:`HAS_ALM`, 1:`HAS_EPH`, 2:`IS_SBAS`, 3:`TRACKED`), `reserved`, `el_deg`, `az_deg`.
+- Per-SV entry (`l1if_sky_sv_t`, 20 B x 36): `prn`, `flags` (Bit 0:`HAS_ALM`, 1:`HAS_EPH`, 2:`IS_SBAS`, 3:`TRACKED`, 4:`HAS_PCS`), `pcs_scope` (`0`=S0, `1`=S1, `2`=S2 when `HAS_PCS` set), `reserved`, `el_deg`, `az_deg`, `pcs_doppler_hz` (Hz), `pcs_snr` (linear PCS peak-to-noise ratio, not dB-Hz C/N0).
 
 ### `0x18 DEBUG_MSG` (`l1if_debug_msg_t`, 164 Bytes, Event-Driven)
 Binary-framed event and diagnostic text correlated by `RFE_Header_t`.

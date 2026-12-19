@@ -253,3 +253,34 @@ void l1if_c_search_mgr_set_prn_mask(l1if_c_search_mgr_t *sm, uint8_t prn, bool m
     sm->masked_prns[prn] = masked;
     pthread_mutex_unlock(&sm->cooldown_mtx);
 }
+
+void l1if_c_search_mgr_reset_pcs_cache(l1if_c_search_mgr_t *sm) {
+    if (!sm) return;
+    pthread_mutex_lock(&sm->mtx);
+    l1if_c_pcs_cache_reset(&sm->pcs_cache);
+    pthread_mutex_unlock(&sm->mtx);
+}
+
+void l1if_c_search_mgr_record_pcs_hit(l1if_c_search_mgr_t *sm, uint8_t prn,
+                                      float doppler_hz, float pcs_snr,
+                                      uint8_t scope, int64_t now_ms) {
+    if (!sm) return;
+    pthread_mutex_lock(&sm->mtx);
+    l1if_c_pcs_cache_record_hit(&sm->pcs_cache, prn, doppler_hz, pcs_snr, scope, now_ms);
+    pthread_mutex_unlock(&sm->mtx);
+}
+
+void l1if_c_search_mgr_clear_pcs_hit(l1if_c_search_mgr_t *sm, uint8_t prn) {
+    if (!sm) return;
+    pthread_mutex_lock(&sm->mtx);
+    l1if_c_pcs_cache_clear_prn(&sm->pcs_cache, prn);
+    pthread_mutex_unlock(&sm->mtx);
+}
+
+bool l1if_c_search_mgr_apply_pcs_sky(l1if_c_search_mgr_t *sm, l1if_sky_sv_t *sv, int64_t now_ms) {
+    if (!sm || !sv) return false;
+    pthread_mutex_lock(&sm->mtx);
+    bool ok = l1if_c_sky_sv_apply_pcs(sv, &sm->pcs_cache, now_ms);
+    pthread_mutex_unlock(&sm->mtx);
+    return ok;
+}

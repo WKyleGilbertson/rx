@@ -162,6 +162,7 @@ bool l1if_c_nav_engine_init_replay(l1if_c_nav_engine_t *eng, l1if_c_log_fn ui_lo
     l1if_c_constellation_reset();
     l1if_c_obs_set_waas_mode(L1IF_WAAS_MODE_BETA0);
     l1if_c_search_mgr_set_waas_mode(&eng->search_mgr, L1IF_WAAS_MODE_BETA0);
+    l1if_c_search_mgr_reset_pcs_cache(&eng->search_mgr);
     l1if_c_chan_mgr_soft_resync_all(&eng->chan_mgr);
     hal_pps_init(&eng->pps_disc);
 

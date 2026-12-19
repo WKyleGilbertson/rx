@@ -116,8 +116,11 @@ def main() -> None:
                         kind = "WAAS" if (sv["flags"] & 4) else "GPS "
                         alm = "Y" if (sv["flags"] & 1) else "N"
                         eph = "Y" if (sv["flags"] & 2) else "N"
-                        trk = "*" if (sv["flags"] & 8) else " "
-                        print(f"   {trk} PRN {sv['prn']:3d} ({kind}) El:{sv['el_deg']:5.1f} Az:{sv['az_deg']:5.1f} A:{alm} E:{eph}")
+                        trk = "*" if (sv["flags"] & proto.SKY_FLAG_TRACKED) else " "
+                        pcs = ""
+                        if not (sv["flags"] & proto.SKY_FLAG_TRACKED) and (sv["flags"] & proto.SKY_FLAG_HAS_PCS):
+                            pcs = f" PCS S{sv['pcs_scope']} SNR:{sv['pcs_snr']:4.1f} Dop:{sv['pcs_doppler_hz']:+7.1f}Hz"
+                        print(f"   {trk} PRN {sv['prn']:3d} ({kind}) El:{sv['el_deg']:5.1f} Az:{sv['az_deg']:5.1f} A:{alm} E:{eph}{pcs}")
     except KeyboardInterrupt:
         print("\n[*] Exiting.")
 

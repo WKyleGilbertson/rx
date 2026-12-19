@@ -20,6 +20,7 @@ public:
     static constexpr short PAIR_HEADER_CYAN  = 3;
     static constexpr short PAIR_NEUTRAL      = 4;
     static constexpr short PAIR_TRACK_YELLOW = 5;
+    static constexpr short PAIR_DIM_GRAY     = 6;
 
     bool init();
     void shutdown();

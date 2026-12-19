@@ -345,6 +345,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_rtk_solver \
                   $(HOST_TEST_DIR)/test_rxsh_format \
                   $(HOST_TEST_DIR)/test_search_manager \
+                  $(HOST_TEST_DIR)/test_pcs_cache \
                   $(HOST_TEST_DIR)/test_acq_eng \
                   $(HOST_TEST_DIR)/test_nav_replay
 RISCV_TEST_DIR := $(BIN_DIR)/riscv64_test
@@ -385,6 +386,7 @@ GUI_APP_OBJ   := $(GUI_BUILD_DIR)/rxsh_gui.o \
                  $(GUI_BUILD_DIR)/GuiState.o \
                  $(GUI_BUILD_DIR)/GuiMonitorTab.o \
                  $(GUI_BUILD_DIR)/GuiMaintTabs.o \
+                 $(GUI_BUILD_DIR)/GuiSkyplotTab.o \
                  $(GUI_BUILD_DIR)/RxshFormat.o
 GUI_LINK_OBJ  := $(GUI_BUILD_DIR)/RxshLink.o
 
@@ -773,9 +775,13 @@ $(HOST_TEST_DIR)/test_rxsh_format: tests/test_rxsh_format.cpp src/RxshFormat.cpp
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rxsh_format.cpp src/RxshFormat.cpp -lm -o $@
 
-$(HOST_TEST_DIR)/test_search_manager: tests/test_search_manager.cpp src/search_manager_c.c src/search_pcs_c.c src/ephemeris_math_c.c inc/search_manager_c.h inc/ephemeris_math_c.h inc/l1ifutil.h
+$(HOST_TEST_DIR)/test_search_manager: tests/test_search_manager.cpp src/search_manager_c.c src/search_pcs_c.c src/ephemeris_math_c.c inc/search_manager_c.h inc/ephemeris_math_c.h inc/l1if_proto.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_search_manager.cpp src/search_manager_c.c src/search_pcs_c.c src/ephemeris_math_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_pcs_cache: tests/test_pcs_cache.cpp src/search_pcs_c.c inc/search_manager_c.h inc/l1if_proto.h inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_pcs_cache.cpp src/search_pcs_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_acq_eng: tests/test_acq_eng.cpp src/acq_eng_c.c src/g2init.c inc/acq_eng_c.h inc/g2init.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)

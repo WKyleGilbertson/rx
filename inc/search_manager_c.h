@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "ephemeris_math_c.h"
+#include "l1if_proto.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,6 +19,20 @@ extern "C" {
 #define L1IF_PCS_SWAP_RISER_EL  18.0
 #define L1IF_PCS_SWAP_MIN_PVT   6
 #define L1IF_PCS_SWAP_EL_MARGIN 8.0
+#define L1IF_PCS_CACHE_MAX_PRN  256U
+#define L1IF_PCS_CACHE_TTL_MS   120000LL
+
+typedef struct {
+    bool    valid;
+    uint8_t scope;       /* 0=S0 Fast Alm, 1=S1 Deep Alm, 2=S2 Wide */
+    float   doppler_hz;
+    float   pcs_snr;     /* Linear PCS peak-to-noise ratio */
+    int64_t detected_ms; /* Monotonic timestamp (ms) */
+} l1if_c_pcs_hit_t;
+
+typedef struct {
+    l1if_c_pcs_hit_t entries[L1IF_PCS_CACHE_MAX_PRN];
+} l1if_c_pcs_cache_t;
 
 typedef enum {
     L1IF_PCS_SCOPE_NONE     = -1,
@@ -204,6 +219,21 @@ double l1if_c_search_propagate_code_phase(double code_phase_chips,
                                           double doppler_hz,
                                           double dt_sec,
                                           double *out_chip_shift);
+
+void l1if_c_pcs_cache_reset(l1if_c_pcs_cache_t *cache);
+
+void l1if_c_pcs_cache_record_hit(l1if_c_pcs_cache_t *cache, uint8_t prn,
+                                 float doppler_hz, float pcs_snr,
+                                 uint8_t scope, int64_t now_ms);
+
+void l1if_c_pcs_cache_clear_prn(l1if_c_pcs_cache_t *cache, uint8_t prn);
+
+bool l1if_c_pcs_cache_get(const l1if_c_pcs_cache_t *cache, uint8_t prn,
+                          int64_t now_ms, l1if_c_pcs_hit_t *out_hit);
+
+bool l1if_c_sky_sv_apply_pcs(l1if_sky_sv_t *sv,
+                             const l1if_c_pcs_cache_t *cache,
+                             int64_t now_ms);
 
 #ifdef __cplusplus
 }

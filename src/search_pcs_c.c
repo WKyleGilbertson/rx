@@ -1,5 +1,6 @@
 #include "search_manager_c.h"
 #include <math.h>
+#include <string.h>
 
 bool l1if_c_search_should_trigger_scan(bool is_open_sky, bool has_almanac_or_fix,
                                        size_t tracked_cnt, int64_t elapsed_sec) {
@@ -207,4 +208,51 @@ int l1if_c_search_select_swap_victim(const l1if_c_tracked_sv_info_t ch[L1IF_SEAR
         }
     }
     return victim_ch;
+}
+
+void l1if_c_pcs_cache_reset(l1if_c_pcs_cache_t *cache) {
+    if (!cache) return;
+    memset(cache, 0, sizeof(*cache));
+}
+
+void l1if_c_pcs_cache_record_hit(l1if_c_pcs_cache_t *cache, uint8_t prn,
+                                 float doppler_hz, float pcs_snr,
+                                 uint8_t scope, int64_t now_ms) {
+    if (!cache || prn == 0U) return;
+    l1if_c_pcs_hit_t *e = &cache->entries[prn];
+    e->valid = true;
+    e->scope = (scope <= 2U) ? scope : 2U;
+    e->doppler_hz = doppler_hz;
+    e->pcs_snr = pcs_snr;
+    e->detected_ms = now_ms;
+}
+
+void l1if_c_pcs_cache_clear_prn(l1if_c_pcs_cache_t *cache, uint8_t prn) {
+    if (!cache || prn == 0U) return;
+    memset(&cache->entries[prn], 0, sizeof(cache->entries[prn]));
+}
+
+bool l1if_c_pcs_cache_get(const l1if_c_pcs_cache_t *cache, uint8_t prn,
+                          int64_t now_ms, l1if_c_pcs_hit_t *out_hit) {
+    if (!cache || prn == 0U) return false;
+    const l1if_c_pcs_hit_t *e = &cache->entries[prn];
+    if (!e->valid) return false;
+    int64_t age_ms = now_ms - e->detected_ms;
+    if (age_ms < 0LL || age_ms >= L1IF_PCS_CACHE_TTL_MS) return false;
+    if (out_hit) *out_hit = *e;
+    return true;
+}
+
+bool l1if_c_sky_sv_apply_pcs(l1if_sky_sv_t *sv,
+                             const l1if_c_pcs_cache_t *cache,
+                             int64_t now_ms) {
+    if (!sv || !cache) return false;
+    if ((sv->flags & L1IF_SKY_FLAG_TRACKED) != 0U) return false;
+    l1if_c_pcs_hit_t hit;
+    if (!l1if_c_pcs_cache_get(cache, sv->prn, now_ms, &hit)) return false;
+    sv->flags |= L1IF_SKY_FLAG_HAS_PCS;
+    sv->pcs_scope = hit.scope;
+    sv->pcs_doppler_hz = hit.doppler_hz;
+    sv->pcs_snr = hit.pcs_snr;
+    return true;
 }

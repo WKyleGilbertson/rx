@@ -246,6 +246,7 @@ void l1if_c_nav_engine_broadcast_sky_map(l1if_c_nav_engine_t *eng) {
         eval_tow = fmod((double)time(NULL) - 315964800.0 + (double)leap_secs, 604800.0);
     }
 
+    int64_t now_ms = l1if_c_mono_ms();
     int all_prns[36];
     for (int i = 0; i < 32; ++i) all_prns[i] = i + 1;
     all_prns[32] = 131; all_prns[33] = 133; all_prns[34] = 135; all_prns[35] = 138;
@@ -278,7 +279,8 @@ void l1if_c_nav_engine_broadcast_sky_map(l1if_c_nav_engine_t *eng) {
                 break;
             }
         }
-        if (tracked || (has_az_el && sv.el_deg >= 5.0f)) list[n_list++] = sv;
+        bool has_pcs = !tracked && l1if_c_search_mgr_apply_pcs_sky(&eng->search_mgr, &sv, now_ms);
+        if (tracked || has_pcs || (has_az_el && sv.el_deg >= 5.0f)) list[n_list++] = sv;
     }
 
     for (size_t i = 1U; i < n_list; ++i) {

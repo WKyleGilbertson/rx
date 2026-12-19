@@ -166,19 +166,25 @@ static void *scan_thread_main(void *arg) {
 
         if (res.found) {
             valid_count++;
+            int64_t det_ms = l1if_c_mono_ms();
             l1if_c_search_mgr_clear_prn_miss(sm, (uint8_t)it->prn);
             pthread_mutex_lock(&sm->mtx);
             insert_target_locked(sm, (l1if_c_seed_target_t){
                 (uint8_t)it->prn, res.doppler_hz, res.code_phase, res.snr, it->score, used_scope
             });
+            l1if_c_pcs_cache_record_hit(&sm->pcs_cache, (uint8_t)it->prn,
+                                        (float)res.doppler_hz, (float)res.snr, used_scope, det_ms);
             pthread_mutex_unlock(&sm->mtx);
             char line[128];
             snprintf(line, sizeof(line), "[+] PCS S%u (%dms) PRN %3d | Dop %+7.1f Hz | Chip %4d | SNR %5.2f | El %.0f",
                      (unsigned)used_scope, used_ms, it->prn, res.doppler_hz, res.optimal_chip, res.snr, it->el_deg);
             if (a.ui_log_cb) a.ui_log_cb(line, a.log_ctx);
             if (a.debug_log_cb) a.debug_log_cb(line, a.log_ctx);
-        } else if (it->prn >= 1 && it->prn <= 32) {
-            l1if_c_search_mgr_record_prn_miss(sm, (uint8_t)it->prn);
+        } else {
+            l1if_c_search_mgr_clear_pcs_hit(sm, (uint8_t)it->prn);
+            if (it->prn >= 1 && it->prn <= 32) {
+                l1if_c_search_mgr_record_prn_miss(sm, (uint8_t)it->prn);
+            }
         }
     }
 
