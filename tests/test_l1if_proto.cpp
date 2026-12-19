@@ -6,6 +6,7 @@
 
 int main() {
     // 1. Verify packed header & payload sizes are deterministic and fit single UDP MTU (<1472 B)
+    static_assert(L1IF_PORT_RTK_TCP == 16371U, "L1IF_PORT_RTK_TCP port mismatch");
     static_assert(sizeof(l1if_rtk_pvt_t) == 60U, "l1if_rtk_pvt_t size mismatch");
     static_assert(sizeof(l1if_sky_sv_t) == 20U, "l1if_sky_sv_t size mismatch");
     static_assert(sizeof(l1if_sky_map_t) == 736U, "l1if_sky_map_t size mismatch");

@@ -13,6 +13,7 @@
 #include "NavDecoder.h"
 #include "RtcmDecoder.hpp"
 #include "RtkSolver.hpp"
+#include "RtkTcpPublisher.hpp"
 #include "l1if_proto.h"
 
 struct RtkNtripConfig {
@@ -88,7 +89,8 @@ void write_rtk_bin_record(FILE* fp, const l1if_rtk_pvt_t& pkt, uint32_t& seq_num
 int open_rtk_udp_rx(uint16_t port);
 int open_rtk_udp_tx(const std::string& dest_ip, uint16_t port, void* out_sockaddr_in);
 void send_rtk_udp_frame(int fd, const void* dst_sockaddr_in, const void* lo_sockaddr_in,
-                        const l1if_rtk_pvt_t& pkt, uint32_t& seq);
+                        const l1if_rtk_pvt_t& pkt, uint32_t& seq,
+                        RtkTcpPublisher* tcp_pub = nullptr);
 int run_rtk_replay(const std::string& nav_bin_path, const std::string& rtcm_path,
                    const std::string& log_path);
 void print_rtk_epoch_diag(const l1if_sync_obs_t& obs, const RtcmEpoch& base_ep,

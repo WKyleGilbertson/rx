@@ -22,6 +22,7 @@ extern "C" {
 #define L1IF_PORT_PVT_NI        16368U /* Nav Port: 5 Hz PVT_JSON (0x11), NAV_PVT_BIN (0x12), 1 Hz SENSOR_STATUS (0x13), RTK_PVT (0x19) */
 #define L1IF_PORT_RAW_SNAP      16369U /* Accumulators Port: 1 kHz TRK_SNAP (0x10) on-demand */
 #define L1IF_PORT_MI_OBS        16370U /* Obs/Maint Port: SYNC_OBS (0x14), UI_CHANNELS (0x15), RAW_NAV_FRAME (0x16), SKY_MAP (0x17), DEBUG_MSG (0x18) */
+#define L1IF_PORT_RTK_TCP       16371U /* RTK TCP Stream Port: Framed 0x19 RTK_PVT + CRC-32Q */
 
 /* Packet Type IDs (guarded against existing l1ifutil.h definitions) */
 #ifndef PKT_TYPE_TRK_SNAP

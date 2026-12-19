@@ -10,6 +10,7 @@ PORT_C2_CMD   = 16367
 PORT_PVT_NI   = 16368
 PORT_RAW_SNAP = 16369
 PORT_MI_OBS   = 16370
+PORT_RTK_TCP  = 16371
 
 PKT_TYPE_TRK_SNAP      = 0x10
 PKT_TYPE_PVT_JSON      = 0x11
@@ -313,6 +314,7 @@ def iter_bin_file(path: str, stats: Optional[dict] = None, pkt_types=None) -> It
 
 
 def _self_test() -> None:
+    assert PORT_RTK_TCP == 16371
     assert HDR_SIZE == 35
     assert EXPECTED_SIZES[PKT_TYPE_NAV_PVT_BIN] == 124
     assert EXPECTED_SIZES[PKT_TYPE_SENSOR_STATUS] == 68

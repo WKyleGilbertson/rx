@@ -5,7 +5,7 @@ This document defines the binary wire and disk logging protocol for the L1IFCape
 ## 1. Transport Framing & Port Map
 
 - **UDP Datagram:** `[RFE_Header_t (35 B) | Payload (payload_len B)]` (all packets fit within a single Ethernet MTU `< 1472 B`).
-- **Disk Log (`.bin`) & TCP Stream (`STREAM ON`):** `[RFE_Header_t (35 B) | Payload (payload_len B) | CRC-32Q (4 B)]` (`CRC-32Q` polynomial `0x814141AB`, MSB-first, init `0x00000000`, computed over `RFE_Header_t + Payload`).
+- **Disk Log (`.bin`) & TCP Streams (`16367` `STREAM ON`, `16371` RTK):** `[RFE_Header_t (35 B) | Payload (payload_len B) | CRC-32Q (4 B)]` (`CRC-32Q` polynomial `0x814141AB`, MSB-first, init `0x00000000`, computed over `RFE_Header_t + Payload`).
 
 | Port | Transport | Direction | Role | Packet Types |
 | :--- | :--- | :--- | :--- | :--- |
@@ -13,8 +13,9 @@ This document defines the binary wire and disk logging protocol for the L1IFCape
 | `16368` | UDP Broadcast (+ Loopback) | Outbound | **Nav Port** | `0x11` `PVT_JSON` (legacy unframed JSON), `0x12` `NAV_PVT_BIN` (5 Hz), `0x13` `SENSOR_STATUS` (1 Hz), `0x19` `RTK_PVT` (1 Hz isolated RTK sidecar, broadcast + `127.0.0.1` loopback copy) |
 | `16369` | UDP Broadcast | Outbound | **Accumulators Port** | `0x10` `TRK_SNAP` (1 kHz correlator accumulators, **off by default**, opt-in via `RAW ON`; excluded from TCP `STREAM ON`) |
 | `16370` | UDP Broadcast | Outbound | **Obs/Maint Port** | `0x14` `SYNC_OBS`, `0x15` `UI_CHANNELS`, `0x16` `RAW_NAV_FRAME`, `0x17` `SKY_MAP`, `0x18` `DEBUG_MSG` |
+| `16371` | TCP | Outbound (Stream) | **RTK TCP Stream Port** | `0x19` `RTK_PVT` (1 Hz isolated RTK sidecar, CRC-32Q framed 99 B records, max 4 concurrent clients; for routed/NAT clients unable to receive UDP `16368` broadcasts) |
 
-*Design note:* Outbound telemetry ports (`16368`–`16370`) use UDP broadcast so multiple LAN consumers (`rxsh`, `rxsh-gui`, external RTK/post-processing clients, recorders) can subscribe without blocking `l1ifnavd`. The Command Port (`16367`) serves both non-blocking TCP (up to 4 concurrent clients, with synchronous `OK`/`ERR` replies and optional `STREAM ON` CRC-32Q binary push for routed links) and UDP (framed binary control packets or legacy ASCII datagrams).
+*Design note:* Outbound telemetry ports (`16368`–`16370`) use UDP broadcast so multiple LAN consumers (`rxsh`, `rxsh-gui`, external RTK/post-processing clients, recorders) can subscribe without blocking `l1ifnavd`. The Command Port (`16367`) serves both non-blocking TCP (up to 4 concurrent clients, with synchronous `OK`/`ERR` replies and optional `STREAM ON` CRC-32Q binary push for routed links) and UDP (framed binary control packets or legacy ASCII datagrams). The RTK TCP Stream Port (`16371`, served exclusively by `l1ifrtkd`) mirrors framed `0x19 RTK_PVT` packets over non-blocking TCP for routed or NAT hosts (such as WSL2) without involving `l1ifnavd`.
 
 ## 2. Common Header (`RFE_Header_t`, 35 Bytes)
 
@@ -70,9 +71,12 @@ Built-In Test (BIT), latched boot provenance (`start_mode`), fault flags, WAAS m
 | `52` | `char[16]` | `gw_git_ci` | FPGA gateware GitCI string |
 
 ### `0x19 RTK_PVT` (`l1if_rtk_pvt_t`, 60 Bytes, 1 Hz Isolated Sidecar)
-Published by the isolated Phase 4 RTK sidecar (`l1ifrtkd` / `l1ifrtkd-host`) on UDP `16368` without modifying the primary DO-229E navigation or 1PPS steering path.
-- **Header Tag (`hdr.dev_tag`):** Formatted as `rtkd:<8-char-hash>` (null-terminated inside the 16-byte `dev_tag` field, e.g., `rtkd:08435e73`) for both UDP datagrams and `.bin` records written via `--log` or client recording. Clients (`RxshLink` / `rxsh-gui`) extract the hash after `rtkd:` to display `RTKD GitCI`.
-- **Transport Delivery & Client Deduplication:** Broadcast to `--host` (default `255.255.255.255:16368`) plus an automatic `127.0.0.1:16368` loopback copy when `--host` is `255.255.255.255` so local host `rxsh-host`/`rxsh-gui` instances receive `0x19` alongside LAN listeners. `RxshLink::ingest_rtk_frame()` validates `payload_len == 60`, deduplicates broadcast + loopback copies carrying the same `hdr.seq_num` and payload within 500 ms, and writes accepted `0x19` frames into active client `.bin` recordings (`[RFE_Header_t (35 B) | l1if_rtk_pvt_t (60 B) | CRC-32Q (4 B)]`, 99 B total) even while `l1ifnavd` telemetry arrives over TCP `16367` `STREAM ON`.
+Published by the isolated Phase 4 RTK sidecar (`l1ifrtkd` / `l1ifrtkd-host`) on UDP `16368` and TCP `16371` without modifying the primary DO-229E navigation or 1PPS steering path.
+- **Header Tag (`hdr.dev_tag`):** Formatted as `rtkd:<8-char-hash>` (null-terminated inside the 16-byte `dev_tag` field, e.g., `rtkd:08435e73`) for UDP datagrams, TCP `16371` stream records, and `.bin` records written via `--log` or client recording. Clients (`RxshLink` / `rxsh-gui`) extract the hash after `rtkd:` to display `RTKD GitCI`.
+- **Transport Delivery & Client Deduplication:**
+  - **UDP `16368`:** Broadcast to `--host` (default `255.255.255.255:16368`) plus an automatic `127.0.0.1:16368` loopback copy when `--host` is `255.255.255.255` so local host `rxsh-host`/`rxsh-gui` instances receive `0x19` alongside LAN listeners (`[RFE_Header_t (35 B) | l1if_rtk_pvt_t (60 B)]`, 95 B).
+  - **TCP `16371` (`L1IF_PORT_RTK_TCP`):** Non-blocking TCP listener (`SO_REUSEADDR`, `MSG_NOSIGNAL`, max 4 concurrent clients, oldest evicted on 5th connection) streaming the exact same `RFE_Header_t` (`seq_num`, `dev_tag`) and `l1if_rtk_pvt_t` payload with trailing 4 B `CRC-32Q` (`[RFE_Header_t (35 B) | l1if_rtk_pvt_t (60 B) | CRC-32Q (4 B)]`, 99 B total) immediately upon connection without requiring any inbound command.
+  - **Client Ingest (`RxshLink`):** When targeting a remote host (`beaglev.local` or IP, explicit or auto-discovered), `RxshLink` opens a non-blocking TCP connection to `<host>:16371` with quiet exponential reconnect backoff (`2s`→`30s` if `l1ifrtkd` is not running) alongside UDP `16368`. `RxshLink::ingest_rtk_frame()` validates `payload_len == 60`, deduplicates UDP broadcast/loopback and TCP `16371` copies carrying the same `hdr.seq_num` and payload within 500 ms, and writes accepted `0x19` frames into active client `.bin` recordings even while `l1ifnavd` telemetry arrives over TCP `16367` `STREAM ON`.
 - **Rover Input Path:** `l1ifrtkd` ingests `0x14 SYNC_OBS` and `0x16 RAW_NAV_FRAME` either passively from UDP `16370` (on-board/same-LAN) or over TCP `16367` by sending `STREAM ON\n` when invoked with `--nav <host>` (verifying CRC-32Q on each incoming TCP frame).
 - **Python Wire/Log Mirror (`tools/l1if_proto.py`):** Exact struct mirror `FMT_RTK_PVT = "<BBBBHH4d5f"` (60 B), `RTK_STATE_NAMES = {0: "NONE", 1: "FLOAT", 2: "FIXED"}`, `decode_payload(PKT_TYPE_RTK_PVT, payload)`, and `pack_bin_record()`, verified with CRC-32Q round-trip and bit-flip tests in `python3 tools/l1if_proto.py`.
 

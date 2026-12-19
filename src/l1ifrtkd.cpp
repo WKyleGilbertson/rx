@@ -112,6 +112,9 @@ int main(int argc, char* argv[]) {
 
     RtkNtripStream ntrip;
     RtkNavTcpStream nav_tcp;
+    RtkTcpPublisher tcp_pub;
+    if (!tcp_pub.start(L1IF_PORT_RTK_TCP))
+        std::fprintf(stderr, "[-] Warning: failed to bind RTK TCP port %u\n", L1IF_PORT_RTK_TCP);
     RtcmDecoder rtcm;
     RtkEphemerisBank eph_bank;
     RtkSolver solver;
@@ -162,17 +165,18 @@ int main(int argc, char* argv[]) {
     auto last_diag      = std::chrono::steady_clock::now() - std::chrono::seconds(5);
 
     if (use_tcp_nav) {
-        std::printf("[+] l1ifrtkd started: TCP nav stream %s:%u -> broadcasting 0x19 RTK_PVT on %s:%u%s\n",
+        std::printf("[+] l1ifrtkd started: TCP nav %s:%u -> 0x19 RTK_PVT on %s:%u%s + TCP :%u\n",
                     nav_host.c_str(), L1IF_PORT_C2_CMD, tx_host.c_str(), L1IF_PORT_PVT_NI,
-                    send_loopback ? " (+127.0.0.1)" : "");
+                    send_loopback ? " (+127.0.0.1)" : "", tcp_pub.bound_port());
     } else {
-        std::printf("[+] l1ifrtkd started: listening UDP %u -> broadcasting 0x19 RTK_PVT on %s:%u%s\n",
+        std::printf("[+] l1ifrtkd started: UDP %u -> 0x19 RTK_PVT on %s:%u%s + TCP :%u\n",
                     L1IF_PORT_MI_OBS, tx_host.c_str(), L1IF_PORT_PVT_NI,
-                    send_loopback ? " (+127.0.0.1)" : "");
+                    send_loopback ? " (+127.0.0.1)" : "", tcp_pub.bound_port());
     }
     std::fflush(stdout);
 
     while (g_running) {
+        tcp_pub.poll();
         const auto now = std::chrono::steady_clock::now();
         if (has_conf && ntrip_cfg.enabled && !ntrip.is_connected() &&
             std::chrono::duration_cast<std::chrono::seconds>(now - last_ntrip_try).count() >= ntrip_backoff_s) {
@@ -254,7 +258,7 @@ int main(int argc, char* argv[]) {
                     print_rtk_epoch_diag(*best_obs, base_ep, svs, solver, last_sol, ephs.size(), true, true);
                 }
                 const l1if_rtk_pvt_t pkt = make_rtk_pvt_packet(last_sol, base_arp.station_id, base_ep.tow_sec);
-                send_rtk_udp_frame(tx_fd, &tx_addr, send_loopback ? &lo_addr : nullptr, pkt, udp_seq);
+                send_rtk_udp_frame(tx_fd, &tx_addr, send_loopback ? &lo_addr : nullptr, pkt, udp_seq, &tcp_pub);
                 write_rtk_bin_record(log_fp, pkt, log_seq);
             } else if (diag_mode &&
                        std::chrono::duration_cast<std::chrono::seconds>(now - last_diag).count() >= 5) {

@@ -129,6 +129,7 @@ NAVD_OBJ  = $(BUILD_DIR)/l1ifnavd_c.o \
 
 NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(BUILD_DIR)/RxshLink.o \
+            $(BUILD_DIR)/RxshLinkRtkTcp.o \
             $(BUILD_DIR)/RxshFormat.o \
             $(BUILD_DIR)/NcursesDisplay.o \
             $(BUILD_DIR)/NcursesSkyMap.o \
@@ -143,6 +144,7 @@ RTKD_OBJ  = $(BUILD_DIR)/l1ifrtkd.o \
             $(BUILD_DIR)/RtkSidecar.o \
             $(BUILD_DIR)/RtkDiag.o \
             $(BUILD_DIR)/RtkNavLink.o \
+            $(BUILD_DIR)/RtkTcpPublisher.o \
             $(BUILD_DIR)/RtkReplay.o \
             $(BUILD_DIR)/RtcmDecoder.o \
             $(BUILD_DIR)/RtkLambda.o \
@@ -343,6 +345,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_channel_obs \
                   $(HOST_TEST_DIR)/test_rtcm_decoder \
                   $(HOST_TEST_DIR)/test_rtk_solver \
+                  $(HOST_TEST_DIR)/test_rtk_tcp_stream \
                   $(HOST_TEST_DIR)/test_rxsh_format \
                   $(HOST_TEST_DIR)/test_search_manager \
                   $(HOST_TEST_DIR)/test_pcs_cache \
@@ -388,7 +391,8 @@ GUI_APP_OBJ   := $(GUI_BUILD_DIR)/rxsh_gui.o \
                  $(GUI_BUILD_DIR)/GuiMaintTabs.o \
                  $(GUI_BUILD_DIR)/GuiSkyplotTab.o \
                  $(GUI_BUILD_DIR)/RxshFormat.o
-GUI_LINK_OBJ  := $(GUI_BUILD_DIR)/RxshLink.o
+GUI_LINK_OBJ  := $(GUI_BUILD_DIR)/RxshLink.o \
+                 $(GUI_BUILD_DIR)/RxshLinkRtkTcp.o
 
 $(GUI_BUILD_DIR) $(HOST_BIN_DIR):
 	mkdir -p $@
@@ -399,7 +403,7 @@ $(GUI_BUILD_DIR)/%.o: $(IMGUI_DIR)/%.cpp | $(GUI_BUILD_DIR)
 $(GUI_BUILD_DIR)/%.o: $(IMGUI_DIR)/backends/%.cpp | $(GUI_BUILD_DIR)
 	$(GUI_CXX) -std=c++17 -O2 -I$(IMGUI_DIR) -I$(IMGUI_DIR)/backends $(GUI_SDL_CFLAGS) -c $< -o $@
 
-$(GUI_LINK_OBJ): src/RxshLink.cpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
+$(GUI_LINK_OBJ): $(GUI_BUILD_DIR)/%.o: src/%.cpp inc/RxshLink.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
 	$(GUI_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -c $< -o $@
 
 $(GUI_APP_OBJ): $(GUI_BUILD_DIR)/%.o: src/%.cpp inc/GuiStyle.hpp inc/RxshGuiState.hpp inc/RxshLink.hpp inc/RxshFormat.hpp inc/l1if_proto.h | $(GUI_BUILD_DIR)
@@ -419,14 +423,14 @@ rxsh-host: | $(HOST_BIN_DIR)
 	$(RXSH_HOST_CXX) -std=c++17 -Wall -O2 $(INC_FLAGS) -pthread $(RXSH_HOST_GC) \
 		-DL1IF_STATIC_VERSION -DCURRENT_HASH=\"$(GIT_HASH)\" \
 		-DCURRENT_DATE=\"$(shell date +%Y-%m-%d)\" -DAPP_NAME=\"rxsh\" \
-		src/rxsh.cpp src/RxshLink.cpp src/RxshFormat.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
+		src/rxsh.cpp src/RxshLink.cpp src/RxshLinkRtkTcp.cpp src/RxshFormat.cpp src/NcursesDisplay.cpp src/NcursesSkyMap.cpp \
 		$(HOST_RXSH_DIR)/l1if_hal_net.o $(HOST_RXSH_DIR)/l1ifutil.o $(HOST_RXSH_DIR)/constellation_c.o \
 		$(RXSH_HOST_LIBS) -o $(HOST_BIN_DIR)/rxsh-host
 	@echo "[+] Built $(HOST_BIN_DIR)/rxsh-host"
 
 HOST_RTKD_DIR     := build/host_rtkd_$(HOST_TAG)
 HOST_RTKD_VER_OBJ := $(HOST_RTKD_DIR)/version_stamp.o
-RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkDiag.cpp src/RtkNavLink.cpp src/RtkReplay.cpp \
+RTKD_HOST_SRCS := src/l1ifrtkd.cpp src/RtkSidecar.cpp src/RtkDiag.cpp src/RtkNavLink.cpp src/RtkTcpPublisher.cpp src/RtkReplay.cpp \
                   src/RtcmDecoder.cpp src/RtkLambda.cpp src/RtkSolver.cpp \
                   src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c \
                   src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/constellation_c.c
@@ -440,7 +444,7 @@ $(HOST_RTKD_VER_OBJ): $(VERSION_SRC) | $(HOST_RTKD_DIR)
 l1ifrtkd-host: $(HOST_BIN_DIR)/l1ifrtkd-host
 	@echo "[+] Built $(HOST_BIN_DIR)/l1ifrtkd-host"
 
-$(HOST_BIN_DIR)/l1ifrtkd-host: $(RTKD_HOST_SRCS) $(HOST_RTKD_VER_OBJ) inc/RtkSidecar.hpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/l1if_proto.h inc/version.h | $(HOST_BIN_DIR)
+$(HOST_BIN_DIR)/l1ifrtkd-host: $(RTKD_HOST_SRCS) $(HOST_RTKD_VER_OBJ) inc/RtkSidecar.hpp inc/RtkTcpPublisher.hpp inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/l1if_proto.h inc/version.h | $(HOST_BIN_DIR)
 	$(RXSH_HOST_CXX) -std=c++17 -Wall -Wextra -Werror -O2 $(INC_FLAGS) -pthread \
 		-DAPP_NAME=\"l1ifrtkd\" $(RTKD_HOST_SRCS) $(HOST_RTKD_VER_OBJ) -lm -lpthread -o $@
 
@@ -770,6 +774,10 @@ $(HOST_TEST_DIR)/test_rtcm_decoder: tests/test_rtcm_decoder.cpp src/RtcmDecoder.
 $(HOST_TEST_DIR)/test_rtk_solver: tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp tests/RtkSimWorld.hpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c inc/RtkSolver.hpp inc/RtkLambda.hpp inc/RtcmDecoder.hpp inc/EphemerisMath.hpp inc/Ephemeris.h inc/constellation_c.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_rtk_solver.cpp tests/RtkSimWorld.cpp src/RtkSolver.cpp src/RtkSolverEkf.cpp src/RtkSolverUtil.cpp src/RtkLambda.cpp src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_rtk_tcp_stream: tests/test_rtk_tcp_stream.cpp src/RtkTcpPublisher.cpp src/RxshLink.cpp src/RxshLinkRtkTcp.cpp inc/RtkTcpPublisher.hpp inc/RxshLink.hpp inc/l1if_proto.h inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_rtk_tcp_stream.cpp src/RtkTcpPublisher.cpp src/RxshLink.cpp src/RxshLinkRtkTcp.cpp -o $@
 
 $(HOST_TEST_DIR)/test_rxsh_format: tests/test_rxsh_format.cpp src/RxshFormat.cpp inc/RxshFormat.hpp
 	mkdir -p $(HOST_TEST_DIR)

@@ -185,21 +185,15 @@ int open_rtk_udp_tx(const std::string& dest_ip, uint16_t port, void* out_sockadd
 }
 
 void send_rtk_udp_frame(int fd, const void* dst_sockaddr_in, const void* lo_sockaddr_in,
-                        const l1if_rtk_pvt_t& pkt, uint32_t& seq) {
-    uint8_t frame[sizeof(RFE_Header_t) + sizeof(l1if_rtk_pvt_t)]{};
-    RFE_Header_t hdr{};
-    hdr.pkt_type    = PKT_TYPE_RTK_PVT;
-    hdr.fs_rate     = 16368000U;
-    hdr.unix_time   = static_cast<uint32_t>(std::time(nullptr));
-    hdr.seq_num     = seq++;
-    std::snprintf(hdr.dev_tag, sizeof(hdr.dev_tag), "rtkd:%.8s", CURRENT_HASH);
-    hdr.payload_len = static_cast<uint16_t>(sizeof(l1if_rtk_pvt_t));
-    std::memcpy(frame, &hdr, sizeof(hdr));
-    std::memcpy(frame + sizeof(hdr), &pkt, sizeof(pkt));
-    (void)sendto(fd, frame, sizeof(frame), 0,
+                        const l1if_rtk_pvt_t& pkt, uint32_t& seq, RtkTcpPublisher* tcp_pub) {
+    uint8_t frame[RtkTcpPublisher::kFramedRtkPvtSize]{};
+    const size_t framed_len = RtkTcpPublisher::build_framed_rtk_pvt(pkt, seq++, CURRENT_HASH, frame);
+    const size_t udp_len = sizeof(RFE_Header_t) + sizeof(l1if_rtk_pvt_t);
+    (void)sendto(fd, frame, udp_len, 0,
                  static_cast<const sockaddr*>(dst_sockaddr_in), sizeof(sockaddr_in));
     if (lo_sockaddr_in) {
-        (void)sendto(fd, frame, sizeof(frame), 0,
+        (void)sendto(fd, frame, udp_len, 0,
                      static_cast<const sockaddr*>(lo_sockaddr_in), sizeof(sockaddr_in));
     }
+    if (tcp_pub) (void)tcp_pub->publish_frame(frame, framed_len);
 }
