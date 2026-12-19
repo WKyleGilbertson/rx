@@ -41,6 +41,13 @@ int l1if_c_acq_freq_mul_scale_pack(const uint32_t *fwd_fft_out_16k,
                                    int32_t *prod_im_16k,
                                    uint32_t *ifft_in_16k);
 
+int l1if_c_acq_code_drift_samples(double doppler_hz, double dt_sec);
+
+void l1if_c_acq_accum_ifft_power_shifted(const uint32_t *ifft_out_16k,
+                                         int shift,
+                                         int sample_shift,
+                                         uint64_t *integrated_peaks_16k);
+
 void l1if_c_acq_accum_ifft_power(const uint32_t *ifft_out_16k,
                                  int shift,
                                  uint64_t *integrated_peaks_16k);
@@ -54,6 +61,17 @@ double l1if_c_acq_parabolic_doppler(double f0_hz,
                                     double a_minus,
                                     double a0,
                                     double a_plus);
+
+float l1if_c_acq_snr_threshold(int ms_to_process);
+
+float l1if_c_acq_vernier_threshold(int ms_to_process);
+
+void l1if_c_acq_finalize_result_ms(int prn,
+                                   double best_doppler_hz,
+                                   float best_snr,
+                                   int best_idx,
+                                   int ms_to_process,
+                                   l1if_c_acq_result_t *out_res);
 
 void l1if_c_acq_finalize_result(int prn,
                                 double best_doppler_hz,

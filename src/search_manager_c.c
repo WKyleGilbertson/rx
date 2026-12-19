@@ -21,12 +21,22 @@ bool l1if_c_search_eph_is_fresh(uint32_t eph_toe, double eval_tow) {
     return (dt <= 10800.0);
 }
 
-bool l1if_c_search_predict_az_el_doppler(const l1if_c_ephem_t *eph, double eval_tow,
-                                         double rx_x, double rx_y, double rx_z,
-                                         double rx_lat_deg, double rx_lon_deg,
-                                         double rx_clk_drift_ppb,
-                                         double *out_az_deg, double *out_el_deg,
-                                         double *out_doppler_hz) {
+bool l1if_c_search_alm_is_fresh(uint32_t alm_week, uint32_t alm_toa,
+                                uint32_t cur_gps_week, double eval_tow) {
+    if (alm_week == 0U || cur_gps_week == 0U || eval_tow <= 0.0) return true;
+    int dw = (int)((cur_gps_week - alm_week) & 0x3FFU);
+    if (dw >= 512) dw -= 1024;
+    double dt = fabs((double)dw * 604800.0 + (eval_tow - (double)alm_toa));
+    return (dt <= L1IF_ALM_MAX_AGE_SEC);
+}
+
+bool l1if_c_search_predict_az_el_rate_doppler(const l1if_c_ephem_t *eph, double eval_tow,
+                                              double rx_x, double rx_y, double rx_z,
+                                              double rx_lat_deg, double rx_lon_deg,
+                                              double rx_clk_drift_ppb,
+                                              double *out_az_deg, double *out_el_deg,
+                                              double *out_el_rate_dps,
+                                              double *out_doppler_hz) {
     if (!eph || !out_az_deg || !out_el_deg || !out_doppler_hz) return false;
 
     double x1 = 0.0, y1 = 0.0, z1 = 0.0, clk1 = 0.0;
@@ -40,6 +50,13 @@ bool l1if_c_search_predict_az_el_doppler(const l1if_c_ephem_t *eph, double eval_
     l1if_c_compute_az_el(sv_x, sv_y, sv_z, rx_x, rx_y, rx_z,
                          rx_lat_deg, rx_lon_deg, out_az_deg, out_el_deg);
 
+    if (out_el_rate_dps) {
+        double az1 = 0.0, el1 = 0.0, az2 = 0.0, el2 = 0.0;
+        l1if_c_compute_az_el(x1, y1, z1, rx_x, rx_y, rx_z, rx_lat_deg, rx_lon_deg, &az1, &el1);
+        l1if_c_compute_az_el(x2, y2, z2, rx_x, rx_y, rx_z, rx_lat_deg, rx_lon_deg, &az2, &el2);
+        *out_el_rate_dps = el2 - el1;
+    }
+
     double dx = sv_x - rx_x, dy = sv_y - rx_y, dz = sv_z - rx_z;
     double range = sqrt(dx * dx + dy * dy + dz * dz);
     if (range < 1.0) return false;
@@ -50,64 +67,30 @@ bool l1if_c_search_predict_az_el_doppler(const l1if_c_ephem_t *eph, double eval_
     return true;
 }
 
+bool l1if_c_search_predict_az_el_doppler(const l1if_c_ephem_t *eph, double eval_tow,
+                                         double rx_x, double rx_y, double rx_z,
+                                         double rx_lat_deg, double rx_lon_deg,
+                                         double rx_clk_drift_ppb,
+                                         double *out_az_deg, double *out_el_deg,
+                                         double *out_doppler_hz) {
+    return l1if_c_search_predict_az_el_rate_doppler(
+        eph, eval_tow, rx_x, rx_y, rx_z, rx_lat_deg, rx_lon_deg,
+        rx_clk_drift_ppb, out_az_deg, out_el_deg, NULL, out_doppler_hz);
+}
+
 int l1if_c_search_next_ms_window(int cur_ms) {
     if (cur_ms == 2) return 3;
     if (cur_ms == 3) return 5;
     if (cur_ms == 5) return 10;
+    if (cur_ms == 10) return 16;
+    if (cur_ms == 16) return 20;
     return 2;
 }
 
-bool l1if_c_search_should_trigger_scan(bool is_open_sky, bool has_almanac_or_fix,
-                                       size_t tracked_cnt, int64_t elapsed_sec) {
-    if (is_open_sky) {
-        int64_t interval = (tracked_cnt < 4U) ? 6 : ((tracked_cnt < 6U) ? 12 : 30);
-        return (elapsed_sec >= interval && tracked_cnt < 8U);
-    }
-    return (!has_almanac_or_fix && tracked_cnt < 6U && elapsed_sec >= 20);
-}
-
-bool l1if_c_search_score_targeted_cand(double pred_el_deg, double pred_dop_hz,
-                                       double rx_clk_drift_ppb, bool pvt_has_tow,
-                                       double *out_score, int *out_min_b, int *out_max_b) {
-    if (pred_el_deg < 5.0) return false;
-    double radial_dop = pred_dop_hz + rx_clk_drift_ppb * 1.57542;
-    double score = pred_el_deg + ((radial_dop > 150.0) ? 18.0 : 0.0);
-    int center_bin = (int)round(pred_dop_hz / 500.0);
-    int half_span = pvt_has_tow ? 0 : 1;
-    int min_b = center_bin - half_span;
-    int max_b = center_bin + half_span;
-    if (min_b < -20) min_b = -20;
-    if (max_b > 20) max_b = 20;
-    if (out_score) *out_score = score;
-    if (out_min_b) *out_min_b = min_b;
-    if (out_max_b) *out_max_b = max_b;
-    return true;
-}
-
-void l1if_c_search_sort_scan_cands(l1if_c_scan_candidate_t *cands, size_t n) {
-    if (!cands) return;
-    for (size_t i = 1; i < n; ++i) {
-        l1if_c_scan_candidate_t key = cands[i];
-        size_t j = i;
-        while (j > 0 && cands[j - 1].score < key.score) {
-            cands[j] = cands[j - 1];
-            --j;
-        }
-        cands[j] = key;
-    }
-}
-
-void l1if_c_search_sort_mined_cands(l1if_c_mined_candidate_t *cands, size_t n) {
-    if (!cands) return;
-    for (size_t i = 1; i < n; ++i) {
-        l1if_c_mined_candidate_t key = cands[i];
-        size_t j = i;
-        while (j > 0 && cands[j - 1].score < key.score) {
-            cands[j] = cands[j - 1];
-            --j;
-        }
-        cands[j] = key;
-    }
+int l1if_c_search_gps_slot_cap(uint8_t waas_mode, int active_gps) {
+    if (waas_mode == 0U) return L1IF_SEARCH_MAX_CH;
+    if (waas_mode == 1U) return 7;
+    return (active_gps < 5) ? 7 : 6;
 }
 
 l1if_c_search_waas_evict_t l1if_c_search_check_waas_slot_policy(
@@ -190,9 +173,7 @@ int l1if_c_search_select_handoff_channel(uint8_t prn, uint8_t waas_mode,
         if (waas_mode >= 2U && ch_free[6] && active_waas < 2 && active_gps >= 5) return 6;
         return -1;
     }
-    int max_gps_ch = L1IF_SEARCH_MAX_CH;
-    if (waas_mode == 1U) max_gps_ch = 7;
-    else if (waas_mode >= 2U) max_gps_ch = (active_gps < 5) ? 7 : 6;
+    int max_gps_ch = l1if_c_search_gps_slot_cap(waas_mode, active_gps);
     for (int c = 0; c < max_gps_ch; ++c) {
         if (ch_free[c]) return c;
     }

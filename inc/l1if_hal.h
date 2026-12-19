@@ -116,6 +116,19 @@ typedef struct {
     volatile uint32_t *data_out;
 } hal_fft_dev_t;
 
+typedef struct {
+    int                uio_fd;
+    void              *map_base;
+    volatile uint32_t *snap_fifo;
+} hal_snap_dev_t;
+
+// Zero-heap streaming snapshot API (/dev/uio_snap): 1 ms (16,368 samples) per call.
+bool hal_snap_open(hal_snap_dev_t *dev);
+void hal_snap_close(hal_snap_dev_t *dev);
+bool hal_snap_capture_1ms(hal_snap_dev_t *dev,
+                          struct ComplexSample *out_1ms,
+                          uint32_t *out_ts);
+
 // Captures ms_to_process milliseconds (16,368 ComplexSamples per ms) from /dev/uio_snap.
 // out_samples must point to a buffer of at least (ms_to_process * L1IF_SAMPLES_PER_MS) elements.
 bool hal_snap_capture_ms(int ms_to_process, struct ComplexSample *out_samples);

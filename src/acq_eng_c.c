@@ -106,17 +106,36 @@ int l1if_c_acq_freq_mul_scale_pack(const uint32_t *fwd_fft_out_16k,
     return shift;
 }
 
-void l1if_c_acq_accum_ifft_power(const uint32_t *ifft_out_16k, int shift,
-                                 uint64_t *integrated_peaks_16k) {
+int l1if_c_acq_code_drift_samples(double doppler_hz, double dt_sec) {
+    double code_freq_hz       = L1IF_CODE_HZ + (doppler_hz / 1540.0);
+    double chips_per_hw_epoch = code_freq_hz * L1IF_HW_EPOCH_SEC;
+    double chip_drift_per_sec = (chips_per_hw_epoch - (double)L1IF_CA_CHIPS) / L1IF_HW_EPOCH_SEC;
+    double exact_epochs       = round(dt_sec / L1IF_HW_EPOCH_SEC);
+    double exact_dt           = exact_epochs * L1IF_HW_EPOCH_SEC;
+    return (int)llround(chip_drift_per_sec * exact_dt * L1IF_SAMPLES_PER_CHIP_D);
+}
+
+void l1if_c_acq_accum_ifft_power_shifted(const uint32_t *ifft_out_16k, int shift,
+                                         int sample_shift,
+                                         uint64_t *integrated_peaks_16k) {
     if (!ifft_out_16k || !integrated_peaks_16k) return;
     double ms_scale = ldexp(1.0, 2 * shift);
-    for (int i = 0; i < L1IF_ACQ_FFT_SIZE; ++i) {
-        uint32_t out_val = ifft_out_16k[i];
+    int s_mod = sample_shift % L1IF_ACQ_SAMPLES_PER_MS;
+    for (int i = 0; i < L1IF_ACQ_SAMPLES_PER_MS; ++i) {
+        int src_i = i - s_mod;
+        if (src_i < 0) src_i += L1IF_ACQ_SAMPLES_PER_MS;
+        else if (src_i >= L1IF_ACQ_SAMPLES_PER_MS) src_i -= L1IF_ACQ_SAMPLES_PER_MS;
+        uint32_t out_val = ifft_out_16k[src_i];
         int16_t raw_re = (int16_t)(out_val & 0xFFFFU);
         int16_t raw_im = (int16_t)(-((int32_t)((out_val >> 16) & 0xFFFFU)));
         double pwr = ((double)raw_re * (double)raw_re) + ((double)raw_im * (double)raw_im);
         integrated_peaks_16k[i] = (uint64_t)((double)integrated_peaks_16k[i] + pwr * ms_scale);
     }
+}
+
+void l1if_c_acq_accum_ifft_power(const uint32_t *ifft_out_16k, int shift,
+                                 uint64_t *integrated_peaks_16k) {
+    l1if_c_acq_accum_ifft_power_shifted(ifft_out_16k, shift, 0, integrated_peaks_16k);
 }
 
 double l1if_c_acq_peak_and_snr(const uint64_t *integrated_peaks, int fixed_idx, int *out_max_idx) {
@@ -162,12 +181,28 @@ double l1if_c_acq_parabolic_doppler(double f0_hz, double step_hz,
     return f0_hz + (delta * step_hz);
 }
 
-void l1if_c_acq_finalize_result(int prn, double best_doppler_hz, float best_snr, int best_idx,
-                                l1if_c_acq_result_t *out_res) {
+float l1if_c_acq_snr_threshold(int ms_to_process) {
+    if (ms_to_process <= 2) return 11.2f;
+    if (ms_to_process > 64) ms_to_process = 64;
+    float th = 1.0f + (15.5f / sqrtf((float)ms_to_process));
+    if (th < 4.6f) th = 4.6f;
+    if (th > 11.2f) th = 11.2f;
+    return th;
+}
+
+float l1if_c_acq_vernier_threshold(int ms_to_process) {
+    float th = 0.90f * l1if_c_acq_snr_threshold(ms_to_process);
+    if (th < 4.1f) th = 4.1f;
+    if (th > 10.5f) th = 10.5f;
+    return th;
+}
+
+static void finalize_result_thresh(int prn, double best_doppler_hz, float best_snr,
+                                   int best_idx, float min_snr, l1if_c_acq_result_t *out_res) {
     if (!out_res) return;
     memset(out_res, 0, sizeof(*out_res));
     out_res->target_prn = prn;
-    if (best_snr <= 10.5f) return;
+    if (best_snr <= min_snr) return;
 
     out_res->found = true;
     out_res->doppler_hz = best_doppler_hz;
@@ -179,4 +214,16 @@ void l1if_c_acq_finalize_result(int prn, double best_doppler_hz, float best_snr,
     out_res->optimal_chip = (L1IF_CA_CHIPS - rounded_chip + 2) % L1IF_CA_CHIPS;
     if (out_res->optimal_chip < 0) out_res->optimal_chip += L1IF_CA_CHIPS;
     out_res->code_phase = (double)out_res->optimal_chip;
+}
+
+void l1if_c_acq_finalize_result_ms(int prn, double best_doppler_hz, float best_snr,
+                                   int best_idx, int ms_to_process,
+                                   l1if_c_acq_result_t *out_res) {
+    finalize_result_thresh(prn, best_doppler_hz, best_snr, best_idx,
+                           l1if_c_acq_snr_threshold(ms_to_process), out_res);
+}
+
+void l1if_c_acq_finalize_result(int prn, double best_doppler_hz, float best_snr, int best_idx,
+                                l1if_c_acq_result_t *out_res) {
+    finalize_result_thresh(prn, best_doppler_hz, best_snr, best_idx, 10.5f, out_res);
 }
