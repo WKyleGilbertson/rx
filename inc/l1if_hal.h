@@ -13,7 +13,6 @@ extern "C" {
 // =============================================================================
 // 1. Hardware Clock & Signal Constants (Single Source of Truth)
 // =============================================================================
-#include "l1ifutil.h"
 #define L1IF_SCLK_HZ             L1IF_TCXO_HZ
 #define L1IF_GPS_L1_HZ           1575420000.0
 #define L1IF_CARR_TO_CODE_RATIO  1540.0
@@ -35,13 +34,37 @@ int     hal_spc_open(void);
 void    hal_spc_close(int spc_fd);
 ssize_t hal_spc_read_epoch(int spc_fd, struct spc_epoch_data *out_epoch);
 
+// Clamps correlator spacing to [SPC_SPACING_MIN, SPC_SPACING_MAX] (1..8 clocks at 16 clocks/chip)
+// and coherent PDI selector nms to [SPC_NMS_MIN, SPC_NMS_MAX] (0..3 -> 1/2/5/10 ms).
+uint8_t hal_spc_clamp_spacing(uint8_t spacing);
+uint8_t hal_spc_clamp_nms(uint8_t nms);
+
+// Validates channel_idx (< SPC_NUM_CHANNELS) and clamps spacing, nms, code_phase,
+// LFSR seeds, and ctrl_strobe before SPC_IOC_CONFIG_CH. Returns false on invalid channel_idx.
+bool    hal_spc_validate_config(channel_config_t *cfg);
+
+// Validates/clamps cfg and issues SPC_IOC_CONFIG_CH; writes sanitized config to out_applied_cfg.
+int     hal_spc_config_channel(int spc_fd,
+                               const channel_config_t *cfg,
+                               channel_config_t *out_applied_cfg);
+
+// Updates correlator spacing and coherent PDI (nms) in-flight using SPC_STROBE_CONFIG
+// without disturbing G1/G2 code phase or carrier/code NCO state.
+int     hal_spc_set_channel_mode(int spc_fd,
+                                 uint8_t channel_idx,
+                                 uint8_t spacing,
+                                 uint8_t nms,
+                                 channel_config_t *out_applied_cfg);
+
 // Assigns a PRN to a hardware channel, computes NCO words & G1/G2 seeds,
-// performs the dummy G1 toggle edge, and arms the channel.
+// validates/clamps spacing & nms, performs the dummy G1 toggle edge, and arms the channel.
 int     hal_spc_assign_channel(int spc_fd,
                                uint8_t channel_idx,
                                uint8_t prn,
                                double doppler_hz,
                                double code_phase_chips,
+                               uint8_t spacing,
+                               uint8_t nms,
                                channel_config_t *out_applied_cfg);
 
 // Resets a channel back to nominal idle state (used by Zombie Watchdog / Eviction)
@@ -71,8 +94,8 @@ void    hal_pps_init(hal_pps_discipliner_t *ctx);
 bool    l1if_hal_rtc_set_utc(time_t utc_sec);
 
 // Steers the 24-bit FPGA 1PPS generator (0x810..0x81C) and, if CLOCK_REALTIME
-// diverges by > 25 ms, steps system time & updates MAX31343 (/dev/rtc1).
-// Returns true if a system/RTC clock step was performed ( setting *out_step_err_sec ).
+// diverges by > 100 ms, steps system time & updates MAX31343 (/dev/rtc1).
+// Returns true if a system/RTC clock step was performed (setting *out_step_err_sec).
 bool    hal_time_discipline_pps_and_rtc(int spc_fd,
                                         hal_pps_discipliner_t *ctx,
                                         uint32_t gps_week_mod1024,

@@ -6,6 +6,9 @@ l1if_c_chan_epoch_in_t to_c_epoch_in(const ChannelObservables &ch) {
     l1if_c_chan_epoch_in_t in{};
     in.prn = ch.prn;
     in.state = static_cast<uint8_t>(ch.state);
+    in.spacing = ch.spacing;
+    in.nms = ch.nms;
+    in.data_ready = ch.data_ready;
     in.assign_seq = ch.assign_seq;
     in.tracked_ms = ch.tracked_ms;
     in.epoch_idx = ch.epoch_idx;

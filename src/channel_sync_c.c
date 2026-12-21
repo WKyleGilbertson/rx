@@ -88,13 +88,8 @@ static void step_hatch_and_adr_c(l1if_c_chan_state_t *st, const l1if_c_chan_epoc
 
     if (st->hatch_count < 100000) st->hatch_count++;
     double alpha_h = 1.0 / (double)st->hatch_count;
-
-    if (fabs(raw_sub_ms - pred_sub_ms) > 0.05) {
-        st->hatch_sub_ms = raw_sub_ms;
-        st->hatch_count = 1;
-    } else {
-        st->hatch_sub_ms = (1.0 - alpha_h) * pred_sub_ms + alpha_h * raw_sub_ms;
-    }
+    if (fabs(raw_sub_ms - pred_sub_ms) > 0.05) { st->hatch_sub_ms = raw_sub_ms; st->hatch_count = 1; }
+    else { st->hatch_sub_ms = (1.0 - alpha_h) * pred_sub_ms + alpha_h * raw_sub_ms; }
 }
 
 static void step_sbas_sync_c(l1if_c_chan_state_t *st, const l1if_c_chan_epoch_in_t *ch, l1if_c_chan_sync_events_t *ev) {

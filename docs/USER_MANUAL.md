@@ -49,6 +49,17 @@ The optional Phase 4 RTK sidecar runs under `l1ifrtkd.service` (`systemd/l1ifrtk
 
 ## 3. Daemon CLI Flags & Environment Variables
 
+### `l1iftrkd` Command-Line Options
+
+`l1iftrkd` keeps FPGA hardware configured permanently at `cfg.nms = 0` (`1 ms` dumps, since FPGA `c_data_ready` is a 1-cycle strobe not latched across `MS_IRQ`). Dynamic correlator spacing updates in-flight (`sp=8->2`, `±0.125` chip via `SPC_IOC_CONFIG_CH` / `SPC_STROBE_CONFIG`) once locked, while variable PDI (`1/2/5/10 ms` GPS; `1 ms` max SBAS) runs via 64-bit software coherent I/Q accumulation with bit-edge alignment and seamless `ca_epochs > 1` rollover ride-through. CLI flags override matching environment variables.
+
+| Flag | Environment Variable | Default | Effect |
+| :--- | :--- | :--- | :--- |
+| `--spacing <1..8>` (or `--spacing=<N>`) | `L1IF_TRKD_SPACING` | `2` (`±0.125` chip) | Target narrow correlator E–L half-spacing in sample clocks (`1..8` at 16 clocks/chip; acquisition/pull-in always starts at `8`). |
+| `--max-pdi-ms <1\|2\|5\|10>` (or `--max-pdi-ms=<N>`) | `L1IF_TRKD_MAX_PDI_MS` | `10` (`10 ms`) | Maximum software coherent PDI window in milliseconds for GPS (`1`, `2`, `5`, or `10` ms; SBAS PRNs `>= 120` always clamp to `1 ms`). |
+| `--max-nms <0..3>` (or `--max-nms=<N>`) | `L1IF_TRKD_MAX_NMS` | `3` (`10 ms`) | Maximum software coherent PDI selector (`0=1 ms`, `1=2 ms`, `2=5 ms`, `3=10 ms`; SBAS always clamps to `0`). |
+| `--diag` | `L1IF_TRKD_DIAG` | `0` (off) | Enables periodic 5 s `[DIAG]` channel status lines in `l1iftrkd.log` (startup milestones, FLL/PLL transitions, degraded warnings, and `[TRK-CFG]` transitions always log). |
+
 ### `l1ifnavd` Command-Line Options
 
 | Flag | Effect |
@@ -88,6 +99,10 @@ The optional Phase 4 RTK sidecar runs under `l1ifrtkd.service` (`systemd/l1ifrtk
 | Variable | Default | Applies To | Description |
 | :--- | :--- | :--- | :--- |
 | **`L1IF_LOG_DIR`** | `/tmp/l1if` | `l1iftrkd`, `l1ifnavd` | Directory for `.bin`, `.log`, and on-demand `debug_prn*.csv` dumps. |
+| **`L1IF_TRKD_SPACING`** | `2` | `l1iftrkd` | Default target narrow correlator spacing in sample clocks (`1..8`; overridden by `--spacing`). |
+| **`L1IF_TRKD_MAX_PDI_MS`** | `10` | `l1iftrkd` | Default max GPS software coherent PDI in ms (`1`, `2`, `5`, `10`; overridden by `--max-pdi-ms`). |
+| **`L1IF_TRKD_MAX_NMS`** | `3` | `l1iftrkd` | Default max GPS software coherent PDI selector (`0..3`; overridden by `--max-nms`). |
+| **`L1IF_TRKD_DIAG`** | `0` | `l1iftrkd` | Set to `1` to enable 5 s periodic `[DIAG]` lines in `l1iftrkd.log` (overridden by `--diag`). |
 | **`L1IF_BIN_LOG`** | `0` | `l1ifnavd` | Set to `1` to enable startup `.bin` logging. |
 | **`L1IF_DEBUG_LOG`** | `1` | `l1ifnavd` | Set to `0` to disable startup `nav_debug.log` output. |
 | **`L1IF_HOST`** | `127.0.0.1` | `rxsh`, `rxsh-host` | Default target hostname or IPv4 address when omitted on the CLI. |
@@ -124,7 +139,7 @@ Passing `--record` (or `-r`) without a path defaults to `./logs`.
 
 | Key | Action | C2 / Client Effect |
 | :--- | :--- | :--- |
-| **`1`** | Page 1: Main Dashboard | Time, ENU velocity, WGS-84 position, 8-channel table (`Mag < A°`), normalized 8-char stack GitCI revisions, rolling event log. |
+| **`1`** | Page 1: Main Dashboard | Time, ENU velocity, WGS-84 position, `InFix:` / `Trkd/Wait:` satellite partition (driven by authoritative `0x14 SYNC_OBS` `L1IF_OBS_FLAG_USED_IN_PVT` flags), 8-channel table (`Mag < A°`), normalized 8-char stack GitCI revisions, rolling event log. |
 | **`2`** | Page 2: Integrity, Metrics & RTK | DO-229E `HPL` / `VPL`, `phase_of_flight`, WAAS mode/correction status, aviation DDM coordinates (`DD° MM.MMMMM' N/S`, `DDD° MM.MMMMM' E/W`), clock bias `us (m)` & DOP metrics, and live `0x19 RTK_PVT` sidecar block (state, common SVs/ref PRN, ratio/sigma, ENU baseline, LLA). |
 | **`3`** | Page 3: Constellation Map | Queries `SKYMAP` (`0x23`) and plots tracked/predicted SV azimuth & elevation. |
 | **`w` / `W`** | Cycle WAAS Mode | Cycles `OFF` -> `BETA0` -> `BETA1` -> `BETA2` -> `BETA3` -> `OFF`. |
@@ -201,7 +216,7 @@ Send commands over TCP (`nc beaglev.local 16367`) or UDP (`printf "CMD\n" | nc -
 ### Files Written in `$L1IF_LOG_DIR` (`/tmp/l1if` on BeagleV)
 
 * **`nav_<git>_<YYYYMMDD_HHMMSS>.bin`**: Primary binary telemetry and replay archive (`[RFE_Header_t (35 B) | Payload | CRC-32Q (4 B)]`).
-* **`l1iftrkd.log`**: Layer 1 startup banner, channel `ASSIGN`/`Disable` events, and watchdog alerts.
+* **`l1iftrkd.log`**: Layer 1 startup banner, channel `ASSIGN`/`Disable` events, watchdog alerts, and `[TRK-CFG]` correlator/PDI transition lines (`[TRK-CFG] CH <c> (PRN <p>) @ <ms> ms | sp:<old>-><new> | nms:<old>(<ms>ms)-><new>(<ms>ms) | reason:<narrow|wide|pdi-up|slip-drop|stall-drop> | CN0:<dB-Hz> | PLI:<val>`).
 * **`nav_debug.log`**: Optional human-readable event log (disabled in `systemd` via `--no-debug-log` to save tmpfs RAM).
 * **`debug_prn<PRN>_<epoch>.csv`**: On-demand 1,000-epoch correlator dump (`IP,QP,IE,QE,IL,QL,IN,QN,Doppler,FLL,PLL`) triggered by `DUMP` / `[d]`.
 
@@ -232,7 +247,9 @@ python3 plot_pvt_error.py logs/nav_<git>_<ts>.bin        # ENU/altitude/constell
 ```
 
 * **`plot_pvt_error.py`:** Automatically detects `0x19 RTK_PVT` alongside `0x12 NAV_PVT_BIN` (supporting multi-file `.bin` stitching and optional `--ref LAT,LON,ALT`). When `0x19` records are present, it plots WAAS (`0x12`), RTK `FLOAT`, and RTK `FIX` together against the surveyed reference (aligned by GPS TOW / UTC) on a horizontal ENU scatter plot (with epoch counts, `2DRMS`, and `1σ` legend) plus separate East, North, and Up time-series panels and a Constellation SVs / LAMBDA AR Ratio panel. When no `0x19` packets are present, the original 4-panel WAAS-only layout is preserved.
-* **`audit_soak.py`:** Prints a dedicated `[RTK SIDECAR]` summary section whenever `0x19` records exist (sidecar `rtkd:` GitCI, base STID, common SVs, total epoch count, `% FIX / % FLOAT / % SINGLE`, LAMBDA AR ratio `min / med / max`, and E/N/U mean ± 1σ + 2DRMS accuracy vs. surveyed reference).
+* **`audit_soak.py`** (backed by `tools/soak_audit_lib.py`):
+  * Prints a latest-run-scoped `Trk Spacing/PDI:` line under `[5] HARDWARE & TRACKING HEALTH ANOMALIES` summarizing `[TRK-CFG]` transitions (`narrow`, `wide`, `min` spacing, `PDI up`, `max` PDI ms, `slip` and `stall` drops). Counters automatically reset whenever a new `=== l1iftrkd` startup banner is encountered in `l1iftrkd.log`, so stale pre-restart counts never pollute the active run's audit.
+  * Prints a dedicated `[RTK SIDECAR]` summary section whenever `0x19` records exist (sidecar `rtkd:` GitCI, base STID, common SVs, total epoch count, `% FIX / % FLOAT / % SINGLE`, LAMBDA AR ratio `min / med / max`, and E/N/U mean ± 1σ + 2DRMS accuracy vs. surveyed reference).
 
 ---
 
@@ -246,10 +263,10 @@ The repository lives on a shared NAS (`~/bvf/rx` on `p2p`, `~/lab/rx` on `Beagle
 * **`make rxsh-host`**: Builds native host TUI client (`-lncursesw`) into `bin/$(HOST_TAG)/rxsh-host`.
 * **`make rxsh-gui`**: Builds native Dear ImGui + SDL2 client into `bin/$(HOST_TAG)/rxsh-gui`.
 * **`sudo make install-l1ifrtkd` / `sudo make install-rtk-service`**: Installs `/usr/local/sbin/l1ifrtkd` (and `systemd/l1ifrtkd.service` + `/etc/l1if/ntrip.conf` on initial setup) and enables/restarts `l1ifrtkd.service`.
-* **`make test`**: Runs all **30 native host unit test suites** under `-std=c++17 -Wall -Wextra -Werror` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_waas_beta2`, `test_waas_beta3`, `test_lpv_hysteresis`, `test_waas_sbas_geo`, `test_waas_iono`, `test_waas_protection_ext`, `test_waas_integrity_ext`, `test_waas_corrections_ext`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`, `test_obs_preprocessor_ext`, `test_nav_ekf`, `test_velocity_solver`, `test_pvt_solver`, `test_pvt_solver_ext`, `test_nav_decoder`, `test_nav_decoder_ext`, `test_nav_almanac`, `test_constellation`, `test_channel_sync`, `test_channel_sync_ext`, `test_channel_obs`, `test_rtcm_decoder`, `test_rtk_solver`, `test_rxsh_format`, `test_nav_replay`).
-* **`make test-riscv`**: Cross-compiles all **30 unit test suites** into `bin/riscv64_test/` for on-target BeagleV execution.
-* **`make dalb-check`**: Runs the 5-gate DO-178B Level B verification suite on the pure-C11 tracking & navigation stack — zero-heap check, zero-`libstdc++` `readelf -d` check (`bin/l1ifnavd`, `bin/l1iftrkd`), strict C11 `-fanalyzer` + `-fstack-usage` check (in `build/dalb/`, failing on unbounded `dynamic` frames), `cppcheck --std=c11`, and ASan + UBSan execution across all **30 host unit test suites** (in `build/dalb_san/`).
-* **`make coverage`**: Builds and runs all **30 host unit test suites** with `--coverage -O0 -g` in `build/dalb_cov/`, prints a per-file Statement (Line) and Decision (Branch) coverage table scoped to `src/*_c.c` (**99.8% Statement (2230/2234) / 93.1% Decision (2095/2250)** across the 16 tested core algorithm `src/*_c.c` modules), and writes an HTML report to `build/dalb_cov/coverage.html` via `gcovr` (or `gcov` fallback). See [`docs/RTM.md`](RTM.md) for the DO-229E / IS-GPS-200 / DO-178B Level B Requirements Traceability Matrix.
+* **`make test`**: Runs all **35 native host unit test suites** under `-std=c++17 -Wall -Wextra -Werror` (`test_clock_math`, `test_waas_decoder`, `test_waas_corrections`, `test_waas_beta2`, `test_waas_beta3`, `test_lpv_hysteresis`, `test_waas_sbas_geo`, `test_waas_iono`, `test_waas_protection_ext`, `test_waas_integrity_ext`, `test_waas_corrections_ext`, `test_l1if_proto`, `test_ephemeris_math`, `test_obs_preprocessor`, `test_obs_preprocessor_ext`, `test_nav_ekf`, `test_velocity_solver`, `test_pvt_solver`, `test_pvt_solver_ext`, `test_nav_decoder`, `test_nav_decoder_ext`, `test_nav_almanac`, `test_constellation`, `test_channel_sync`, `test_channel_sync_ext`, `test_channel_obs`, `test_rtcm_decoder`, `test_rtk_solver`, `test_rtk_tcp_stream`, `test_rxsh_format`, `test_search_manager`, `test_pcs_cache`, `test_acq_eng`, `test_trkchan`, `test_nav_replay`).
+* **`make test-riscv`**: Cross-compiles all **35 unit test suites** into `bin/riscv64_test/` for on-target BeagleV execution.
+* **`make dalb-check`**: Runs the 5-gate DO-178B Level B verification suite on the pure-C11 tracking & navigation stack — zero-heap check, zero-`libstdc++` `readelf -d` check (`bin/l1ifnavd`, `bin/l1iftrkd`), strict C11 `-fanalyzer` + `-fstack-usage` check (in `build/dalb/`, failing on unbounded `dynamic` frames), `cppcheck --std=c11`, and ASan + UBSan execution across all **35 host unit test suites** (in `build/dalb_san/`).
+* **`make coverage`**: Builds and runs all **35 host unit test suites** with `--coverage -O0 -g` in `build/dalb_cov/`, prints a per-file Statement (Line) and Decision (Branch) coverage table scoped to `src/*_c.c` (**99.8% Statement (2230/2234) / 93.1% Decision (2095/2250)** across the 16 tested core algorithm `src/*_c.c` modules), and writes an HTML report to `build/dalb_cov/coverage.html` via `gcovr` (or `gcov` fallback). See [`docs/RTM.md`](RTM.md) for the DO-229E / IS-GPS-200 / DO-178B Level B Requirements Traceability Matrix.
 * **`make lint`**: Runs `cppcheck` static analysis across `src/` and `inc/`.
 
 ---

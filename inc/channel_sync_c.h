@@ -58,6 +58,9 @@ typedef struct {
 typedef struct {
     uint8_t prn;
     uint8_t state;
+    uint8_t spacing;
+    uint8_t nms;
+    uint8_t data_ready;
     uint32_t assign_seq;
     uint32_t tracked_ms;
     uint16_t epoch_idx;

@@ -11,7 +11,7 @@
 
 #define SPC_NUM_CHANNELS 8
 
-#define CH_STRIDE              0x80 
+#define CH_STRIDE              0x80
 #define OFF_IN                 0x10
 #define OFF_QN                 0x14
 #define OFF_IE                 0x18
@@ -23,6 +23,21 @@
 #define OFF_EPOCH_INFO         0x30
 #define OFF_CARR_PHASE         0x34
 
+// Gateware correlator spacing (clocks at 16 clocks/chip) and PDI limits
+#define SPC_CLOCKS_PER_CHIP    16U
+#define SPC_SPACING_MIN        1U                         /* +/-1/16 chip (0.125 chip E-L) */
+#define SPC_SPACING_MAX        (SPC_CLOCKS_PER_CHIP / 2U) /* +/-0.5 chip (1.0 chip E-L) */
+#define SPC_SPACING_DEFAULT    SPC_SPACING_MAX
+#define SPC_SPACING_NARROW     2U                         /* +/-0.125 chip (0.25 chip E-L) */
+
+#define SPC_NMS_1MS            0U
+#define SPC_NMS_2MS            1U
+#define SPC_NMS_5MS            2U
+#define SPC_NMS_10MS           3U
+#define SPC_NMS_MIN            SPC_NMS_1MS
+#define SPC_NMS_MAX            SPC_NMS_10MS
+#define SPC_NMS_SBAS_MAX       SPC_NMS_1MS                /* 500 sps WAAS/SBAS kept at 1 ms PDI */
+
 // =============================================================================
 // 1. Ingest Telemetry (Hardware -> Software via read())
 // =============================================================================
@@ -33,11 +48,11 @@ struct spc_channel_data {
     int32_t ie, qe;           // Early arm
     int32_t ip, qp;           // Prompt arm
     int32_t il, ql;           // Late arm
-    
+
     // Carrier & Code phase timing
     uint32_t carrier_phase;   // Full 32-bit NCO phase
     uint16_t epoch_idx;       // Fractional sample clock counter
-    
+
     // Status & slip detection
     uint8_t  epoch_cnt;       // 2-bit C/A rollover counter
     uint8_t  data_ready;      // 1 = Coherent PDI complete
@@ -65,12 +80,12 @@ typedef struct spc_epoch_data   epoch_harvest_t;
 typedef struct {
     uint8_t  channel_idx;      // Target channel (0 to 7)
     uint8_t  ctrl_strobe;      // Shadow register transfer mask
-    uint8_t  spacing;          // Early-Late spacing (default 8 = 0.5 chip)
+    uint8_t  spacing;          // Early-Late half-spacing in sample clocks (1..8; 8 = 0.5 chip)
     uint8_t  nms;              // Coherent integration: 0=1ms, 1=2ms, 2=5ms, 3=10ms
-    
+
     uint32_t carr_freq;        // 32-bit Carrier NCO word (4.092 MHz IF + Doppler)
     uint32_t code_freq;        // 32-bit Code NCO word (1.023 MHz + Doppler scale)
-    
+
     uint16_t g1_seed;          // 10-bit G1 LFSR seed
     uint16_t g2_seed;          // 10-bit G2 LFSR seed
     uint16_t code_phase;       // Initial integer chip phase (0 to 1022)
@@ -109,5 +124,29 @@ typedef struct {
 #define SPC_IOC_STEER_PPS      _IOW(SPC_IOC_MAGIC, 3, pps_config_t)
 #define SPC_IOC_RESET_TIMEBASE _IO(SPC_IOC_MAGIC, 4)
 #define SPC_IOC_SET_SYS_TIME   _IOW(SPC_IOC_MAGIC, 5, spc_sys_time_t)
+
+#ifndef __KERNEL__
+static inline uint8_t spc_clamp_spacing(uint8_t spacing) {
+    if (spacing < SPC_SPACING_MIN) return (uint8_t)SPC_SPACING_MIN;
+    if (spacing > SPC_SPACING_MAX) return (uint8_t)SPC_SPACING_MAX;
+    return spacing;
+}
+
+static inline uint8_t spc_clamp_nms(uint8_t nms) {
+    return (nms > SPC_NMS_MAX) ? (uint8_t)SPC_NMS_MAX : nms;
+}
+
+static inline uint8_t spc_clamp_nms_for_prn(uint8_t prn, uint8_t nms) {
+    if (prn >= 120U) {
+        return (uint8_t)SPC_NMS_SBAS_MAX;
+    }
+    return spc_clamp_nms(nms);
+}
+
+static inline uint8_t spc_nms_to_ms(uint8_t nms) {
+    static const uint8_t k_pdi_ms[4] = { 1U, 2U, 5U, 10U };
+    return k_pdi_ms[spc_clamp_nms(nms)];
+}
+#endif
 
 #endif // _SPC_H

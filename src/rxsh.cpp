@@ -102,7 +102,6 @@ struct RxshUiState {
             std::memcpy(&ui, payload, sizeof(ui));
             epoch_ms = ui.epoch_counter_ms;
             if (ui.gps_week > 0) gps_week = ui.gps_week;
-            pvt.used_prns.clear();
             int cnt = std::min<int>(ui.num_channels, NUM_CHANNELS);
             for (int c = 0; c < cnt; ++c) {
                 const auto& s = ui.channels[c];
@@ -115,8 +114,6 @@ struct RxshUiState {
                 d.i_prompt = s.i_prompt; d.q_prompt = s.q_prompt;
                 d.smooth_mag = s.smooth_mag; d.smooth_angle_deg = s.smooth_angle_deg;
                 d.parity_pass = s.parity_pass; d.parity_fail = s.parity_fail;
-                if (d.prn > 0 && d.eph_locked && RxshLink::is_active_channel_state(d.state_str))
-                    pvt.used_prns.push_back(d.prn);
             }
             got_telemetry = true;
         } else if (hdr.pkt_type == PKT_TYPE_SYNC_OBS &&
@@ -124,13 +121,17 @@ struct RxshUiState {
             l1if_sync_obs_t obs{};
             std::memcpy(&obs, payload, sizeof(obs));
             sky_targets.clear();
+            pvt.used_prns.clear();
             int cnt = std::min<int>(obs.num_svs, L1IF_PROTO_MAX_CH);
             for (int i = 0; i < cnt; ++i) {
                 if (obs.svs[i].prn == 0) continue;
+                if (obs.svs[i].flags & L1IF_OBS_FLAG_USED_IN_PVT)
+                    pvt.used_prns.push_back(obs.svs[i].prn);
                 SeedTarget t{};
                 t.prn = obs.svs[i].prn; t.doppler_hz = obs.svs[i].doppler_hz; t.snr = obs.svs[i].cn0_dbhz;
                 sky_targets.push_back(t);
             }
+            got_telemetry = true;
         } else if (hdr.pkt_type == PKT_TYPE_SKY_MAP &&
                    hdr.payload_len == sizeof(l1if_sky_map_t)) {
             std::memcpy(&sky_map, payload, sizeof(sky_map));

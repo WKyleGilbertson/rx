@@ -4,7 +4,7 @@ Real-time GPS/SBAS baseband tracking and navigation software for the **L1IFCape*
 
 ### Architecture
 The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigation/logging, and thin terminal/GUI/network clients across four layers backed by a shared pure-C Hardware Abstraction Layer (`libl1if_hal.a`):
-* **`l1iftrkd` (Layer 1 — Pure C11 Hard-RT Daemon, `systemd`):** Runs at `SCHED_FIFO` priority 90, closing 8 parallel carrier/code tracking loops (PLL/FLL/DLL) on every 1 ms FPGA interrupt (`MS_IRQ`) via `/dev/spc` and publishing coherent `I/Q` correlator epochs over a lockless SPSC shared-memory ring buffer (`/dev/shm/l1if_telemetry`).
+* **`l1iftrkd` (Layer 1 — Pure C11 Hard-RT Daemon, `systemd`):** Runs at `SCHED_FIFO` priority 90, closing 8 parallel carrier/code tracking loops (PLL/FLL/DLL) on every 1 ms FPGA interrupt (`MS_IRQ`) via `/dev/spc` with dynamic narrow correlator spacing (`sp=8->2`, `±0.125` chip via `SPC_IOC_CONFIG_CH` / `SPC_STROBE_CONFIG`) and 64-bit software coherent variable PDI (`1/2/5/10 ms` GPS with bit-edge alignment and seamless `ca_epochs > 1` rollover ride-through; `1 ms` max SBAS; hardware kept permanently at `nms = 0`), publishing raw 1 ms `I/Q` correlator epochs over a lockless SPSC shared-memory ring buffer (`/dev/shm/l1if_telemetry`).
 * **`l1ifnavd` (Layers 2–3 — Pure-C11 Headless Navigation Daemon, zero-`libstdc++`, zero-heap, `systemd`):**
   * **Acquisition (`acq_eng_c` / `nav_acq_hw_c` / `search_manager_c` / `nav_search*_c`):** Hardware-accelerated UIO 16K FFT parallel code-phase search, Almanac-targeted single-bin channel mining, and automatic 20 s open-sky fallback when channels are idle.
   * **Navigation & WAAS Class Beta-1/2/3 (`nav_decoder_c` / `waas_decoder_c` / `waas_corrections_c` / `waas_integrity_c` / `waas_protection_c` / `waas_iono_c` / `waas_store_c` / `obs_preprocessor_c` / `nav_obs_*_c`):** IS-GPS-200 subframe decoding with DO-229E dual-copy ephemeris cross-verification, SBAS/WAAS 500-sps Viterbi + CRC-24Q decoding (MT 0/1/2–5/7/9/10/18/24/25/26/27/28 fast, long-term, degradation, MT 18/26 IPP bilinear slant ionospheric grid, MT 27 service regions, MT 28 covariance, and DO-229E GEO ranging with UDRE/GIVEI variance weighting), HPL/VPL gating for Class Beta-2 LNAV/VNAV (`HAL = 556 m`, `VAL = 50 m`) and Class Beta-3 LPV / LPV-200 (`HAL = 40 m`, `VAL = 35 m`) with automatic phase-of-flight fail-down, runtime-selectable `WAAS OFF|BETA0|BETA1|BETA2|BETA3` modes (POF=4 soak verified), 100 s Hatch smoothing, unwrapped L1 carrier phase (ADR), and pre-fit step detection.
@@ -18,13 +18,13 @@ The stack separates deterministic 1 kHz baseband tracking, headless 5 Hz navigat
 Requires `L1IFGW` FPGA gateware and the `spc.ko` kernel driver (`/dev/spc`) loaded on BeagleV-Fire (cross-compiles automatically from `x86_64` when `riscv64-linux-gnu-` and `SYSROOT` are present). Host client targets isolate outputs per platform under `bin/<OS>_<ARCH>/` (e.g., `bin/Linux_x86_64/`, `bin/Darwin_arm64/`).
 
 ```bash
-# Host unit tests (30 suites, zero /dev/* deps) & RISC-V cross-compile (pure-C11 bin/l1ifnavd + bin/l1ifrtkd)
+# Host unit tests (35 suites, zero /dev/* deps) & RISC-V cross-compile (pure-C11 bin/l1ifnavd + bin/l1ifrtkd)
 make test
 make -j16
 
-# Cross-compiled RISC-V unit tests (30 binaries -> bin/riscv64_test/), DO-178B Level B gates & coverage
+# Cross-compiled RISC-V unit tests (35 binaries -> bin/riscv64_test/), DO-178B Level B gates & coverage
 make test-riscv
-make dalb-check                  # Zero-heap, zero-libstdc++, -fanalyzer/-fstack-usage, cppcheck, ASan+UBSan (30 suites)
+make dalb-check                  # Zero-heap, zero-libstdc++, -fanalyzer/-fstack-usage, cppcheck, ASan+UBSan (35 suites)
 make coverage                    # 99.8% Statement (2230/2234) / 93.1% Decision (2095/2250) on 16 core src/*_c.c + coverage.html
 make lint
 
@@ -84,7 +84,7 @@ Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `1
    │    └── NcursesSkyMap        Page 3 (On-demand 0x17 Sky Map)
    ├── src/rxsh_gui.cpp          Cross-platform Dear ImGui + SDL2 GUI
    │    └── Gui{Style,State,MonitorTab,MaintTabs} (+ third_party/imgui/)
-   └── tools/l1if_proto.py       CRC-32Q 0x10..0x19 parser, l1if_monitor.py, audit_soak.py, plot_pvt_error.py
+   └── tools/l1if_proto.py       CRC-32Q 0x10..0x19 parser, l1if_monitor.py, soak_audit_lib.py, audit_soak.py, plot_pvt_error.py
                                ▲
                                │ UDP 16368 (Nav + 0x19 RTK), 16369 (1kHz), 16370 (Obs/UI)
                                ▼ TCP/UDP 16367 (C2 / STREAM) | logs/*.bin (0x12 + 0x19)
@@ -124,12 +124,13 @@ Runtime WAAS mode selection is available live from `rxsh`, `rxsh-gui`, or TCP `1
                                ▲
                                │ /dev/shm/l1if_telemetry (Lockless SPSC)
  [Layer 1: Hard-RT 1 kHz Tracking Daemon — l1iftrkd (Pure C11, SCHED_FIFO)]
-   ├── src/l1iftrkd.c            1 ms /dev/spc read loop & zombie watchdog
-   └── inc/trkchan.h / .c        FLL/Costas PLL/DLL, C/N0, authoritative PLI
+   ├── src/l1iftrkd.c            1 ms /dev/spc read loop, CLI/env config & SHM producer
+   ├── inc/l1iftrkd_chan.h / .c  Channel cmd dispatch, spacing-only HW reconfig, watchdog & [TRK-CFG] log
+   └── inc/trkchan.h / .c / trkchan_pdi.c   FLL/Costas PLL/DLL, sp=8->2 narrow corr, 1/2/5/10ms SW PDI (1ms SBAS), spike-immune C/N0, PLI
                                ▲
                                │ Pure-C Hardware & IPC Contract
  [Layer 0: Shared Pure-C HAL & Protocol Library (libl1if_hal.a)]
-   ├── inc/l1if_hal.h            Unified HAL API (l1if_hal_spc/i2c/fft/net.c)
+   ├── inc/l1if_hal.h            Unified HAL API (l1if_hal_spc/pps/i2c/fft/net.c)
    ├── inc/l1if_proto.h          Packed wire/disk structs & CRC-32Q (0x10..0x23)
    ├── inc/tracking_ipc.h        OS-agnostic C11/C++17 SPSC telemetry/cmd SHM
    ├── inc/spc.h                 Kernel UAPI structs, IOCTLs & APB offsets

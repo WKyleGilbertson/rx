@@ -59,7 +59,7 @@ FMT_RAW_NAV    = "<BBHd40s"            # 52 B
 FMT_SKY_HDR    = "<IdB3x"              # 16 B
 FMT_SKY_SV     = "<BBBB4f"             # 20 B (x36 = 720 B -> 736 B)
 FMT_TRK_HDR    = "<QI"                 # 12 B (+ 8x72 B + 4 B pad = 592 B)
-FMT_TRK_CH     = "<BB2x8iIHBx3f4I"     # 72 B (natural C alignment)
+FMT_TRK_CH     = "<4B8iIH2B3f4I"       # 72 B (prn,state,spacing,nms,8xi32,u32,u16,epoch_cnt,data_ready,3xf,4xu32)
 FMT_DEBUG_MSG  = "<BBH160s"            # 164 B
 FMT_RTK_PVT    = "<BBBBHH4d5f"         # 60 B
 FMT_REQ_QUERY  = "<BBH"                # 4 B
@@ -316,6 +316,8 @@ def iter_bin_file(path: str, stats: Optional[dict] = None, pkt_types=None) -> It
 def _self_test() -> None:
     assert PORT_RTK_TCP == 16371
     assert HDR_SIZE == 35
+    assert struct.calcsize(FMT_TRK_CH) == 72
+    assert struct.calcsize(FMT_TRK_HDR) + 8 * struct.calcsize(FMT_TRK_CH) + 4 == 592
     assert EXPECTED_SIZES[PKT_TYPE_NAV_PVT_BIN] == 124
     assert EXPECTED_SIZES[PKT_TYPE_SENSOR_STATUS] == 68
     assert EXPECTED_SIZES[PKT_TYPE_SYNC_OBS] == 344

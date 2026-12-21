@@ -15,7 +15,10 @@ static bool pop_snap(c_spsc_ring_buffer_t *rb, struct TrackingEpochSnapshot *ite
 
 static l1if_c_chan_epoch_in_t to_epoch_in(const struct ChannelObservables *ch) {
     l1if_c_chan_epoch_in_t in;
-    in.prn = ch->prn; in.state = ch->state; in.assign_seq = ch->assign_seq;
+    memset(&in, 0, sizeof(in));
+    in.prn = ch->prn; in.state = ch->state;
+    in.spacing = ch->spacing; in.nms = ch->nms; in.data_ready = ch->data_ready;
+    in.assign_seq = ch->assign_seq;
     in.tracked_ms = ch->tracked_ms; in.epoch_idx = ch->epoch_idx;
     in.pli = ch->pli; in.c_n0_db_hz = ch->c_n0_db_hz; in.doppler_hz = ch->doppler_hz;
     in.i_prompt = ch->i_prompt; in.q_prompt = ch->q_prompt;
