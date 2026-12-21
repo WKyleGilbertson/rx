@@ -184,7 +184,11 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
                 .enable                = true,
                 .seed_doppler_hz       = fft_res.doppler_hz,
                 .seed_code_phase_chips = prop_chip,
-                .force_reacquire       = true
+                .force_reacquire       = true,
+                .correlator_spacing    = 0,
+                .max_pdi_nms           = 0,
+                .cmd_flags             = 0,
+                .reserved              = 0
             };
             {
                 std::lock_guard<std::mutex> cd_lk(cooldown_mtx_);

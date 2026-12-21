@@ -114,14 +114,17 @@ Complete 8-channel hardware correlator and tracking-loop dump (`inc/tracking_ipc
 | Offset | Type | Field | Description |
 | :--- | :--- | :--- | :--- |
 | `0` | `uint8_t` | `prn` | Assigned PRN (`1..32` GPS, `120..158` WAAS, `0` idle) |
-| `1` | `uint8_t` | `state` | `0=IDLE`, `1=SEARCHING`, `2=PULL_IN`, `3=WIDE_TRACKING`, `4=NARROW_TRACKING`, `5=LOSS_OF_LOCK` (+ 2 B pad at `2..3`) |
+| `1` | `uint8_t` | `state` | `0=IDLE`, `1=SEARCHING`, `2=PULL_IN`, `3=WIDE_TRACKING`, `4=NARROW_TRACKING`, `5=LOSS_OF_LOCK` |
+| `2` | `uint8_t` | `spacing` | Active correlator E-L half-spacing in sample clocks (`1..8` at 16 clocks/chip; `0` idle/legacy; updated live via `SPC_IOC_CONFIG_CH` / `SPC_STROBE_CONFIG`) |
+| `3` | `uint8_t` | `nms` | Active software coherent PDI selector (`0=1ms`, `1=2ms`, `2=5ms`, `3=10ms` GPS; SBAS always clamped to `0=1ms`; FPGA hardware stays permanently at `cfg.nms=0` 1 ms dumps) |
 | `4` | `int32_t[2]` | `i_prompt`, `q_prompt` | 24-bit signed Prompt arm I/Q accumulators (sign-extended) |
 | `12` | `int32_t[2]` | `i_early`, `q_early` | 24-bit signed Early arm I/Q accumulators |
 | `20` | `int32_t[2]` | `i_late`, `q_late` | 24-bit signed Late arm I/Q accumulators |
 | `28` | `int32_t[2]` | `i_noise`, `q_noise` | 24-bit signed Noise / Very-Early arm I/Q accumulators |
 | `36` | `uint32_t` | `carrier_phase` | Raw 32-bit hardware Carrier NCO phase word |
 | `40` | `uint16_t` | `epoch_idx` | Fractional sample/code phase counter (`0..16367`, divide by 16 for chips) |
-| `42` | `uint8_t` | `epoch_cnt` | 2-bit C/A epoch rollover counter (`0..3`, + 1 B pad at `43`) |
+| `42` | `uint8_t` | `epoch_cnt` | 2-bit C/A epoch rollover counter (`0..3`) |
+| `43` | `uint8_t` | `data_ready` | Software coherent PDI window completion flag (`1=PDI updated`, `0=sub-epoch`; 1 ms raw accumulators always valid) |
 | `44` | `float` | `c_n0_db_hz` | Estimated $C/N_0$ (dB-Hz) |
 | `48` | `float` | `pli` | Authoritative Phase Lock Indicator (`-1.0..+1.0`) |
 | `52` | `float` | `doppler_hz` | Tracked carrier Doppler (Hz) |
@@ -133,9 +136,10 @@ Complete 8-channel hardware correlator and tracking-loop dump (`inc/tracking_ipc
 ## 5. Obs/Maint Port (UDP `16370`)
 
 ### `0x14 SYNC_OBS` (`l1if_sync_obs_t`, 344 Bytes, 5 Hz)
-Synchronized per-SV observables for off-board RTK and post-processing.
+Synchronized per-SV observables for off-board RTK, thin clients, and post-processing.
 - Header: `gps_week` (`uint32_t`), `rx_tow_sec` (`double`), `clock_bias_m` (`double`), `num_svs` (`uint8_t`), `reserved[3]`.
-- Per-SV entry (`l1if_sync_obs_sv_t`, 40 B x 8): `prn`, `flags` (Bit 0:`ADR_VALID`, 1:`CYC_SLIP`, 2:`HALF_CYC`, 3:`IS_SBAS`, 4:`USED_IN_PVT`), `reserved`, `el_deg`, `az_deg`, `cn0_dbhz`, `lock_time_ms`, `pseudorange_m`, `carrier_phase_cycles` (unwrapped L1 ADR), `doppler_hz`.
+- Per-SV entry (`l1if_sync_obs_sv_t`, 40 B x 8): `prn`, `flags` (Bit 0:`ADR_VALID`, 1:`CYC_SLIP`, 2:`HALF_CYC`, 3:`IS_SBAS`, 4:`L1IF_OBS_FLAG_USED_IN_PVT`), `reserved`, `el_deg`, `az_deg`, `cn0_dbhz`, `lock_time_ms`, `pseudorange_m`, `carrier_phase_cycles` (unwrapped L1 ADR), `doppler_hz`.
+- *Client note:* `rxsh` populates its Page 1 `InFix:` / `Trkd/Wait:` satellite lists and green row highlighting directly from the authoritative `L1IF_OBS_FLAG_USED_IN_PVT` (`1U << 4`) flag in `0x14 SYNC_OBS`.
 
 ### `0x15 UI_CHANNELS` (`l1if_ui_channels_t`, 464 Bytes, 5–10 Hz)
 Per-channel tracker/decoder snapshot for remote `rxsh` and `rxsh-gui` consoles.

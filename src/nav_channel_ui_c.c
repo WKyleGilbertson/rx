@@ -97,7 +97,10 @@ void l1if_c_nav_dispatch_waas_event(l1if_c_waas_decoder_t *dec,
 
 static l1if_c_chan_epoch_in_t to_ui_epoch_in(const struct ChannelObservables *ch) {
     l1if_c_chan_epoch_in_t in;
-    in.prn = ch->prn; in.state = ch->state; in.assign_seq = ch->assign_seq;
+    memset(&in, 0, sizeof(in));
+    in.prn = ch->prn; in.state = ch->state;
+    in.spacing = ch->spacing; in.nms = ch->nms; in.data_ready = ch->data_ready;
+    in.assign_seq = ch->assign_seq;
     in.tracked_ms = ch->tracked_ms; in.epoch_idx = ch->epoch_idx;
     in.pli = ch->pli; in.c_n0_db_hz = ch->c_n0_db_hz; in.doppler_hz = ch->doppler_hz;
     in.i_prompt = ch->i_prompt; in.q_prompt = ch->q_prompt;
@@ -206,7 +209,8 @@ void l1if_c_chan_mgr_update_ui(l1if_c_chan_mgr_t *cm,
             if (prn_cooldown_ms) prn_cooldown_ms[ch->prn] = now_mono_ms;
             struct ChannelControlCommand cmd = {
                 .channel_idx = (uint8_t)c, .target_prn = 0, .enable = false,
-                .seed_doppler_hz = 0.0, .seed_code_phase_chips = 0.0, .force_reacquire = false
+                .seed_doppler_hz = 0.0, .seed_code_phase_chips = 0.0, .force_reacquire = false,
+                .correlator_spacing = 0, .max_pdi_nms = 0, .cmd_flags = 0, .reserved = 0
             };
             if (cmd_queue) ipc_queue_send(cmd_queue, &cmd, 100);
             char msg[96];

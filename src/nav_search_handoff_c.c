@@ -108,7 +108,8 @@ static void *handoff_thread_main(void *arg) {
         struct ChannelControlCommand cmd = {
             .channel_idx = (uint8_t)a.assigned_ch, .target_prn = a.target.prn, .enable = true,
             .seed_doppler_hz = fft_res.doppler_hz, .seed_code_phase_chips = prop_chip,
-            .force_reacquire = true
+            .force_reacquire = true,
+            .correlator_spacing = 0, .max_pdi_nms = 0, .cmd_flags = 0, .reserved = 0
         };
         l1if_c_search_mgr_clear_prn_miss(sm, a.target.prn);
         l1if_c_search_mgr_record_pcs_hit(sm, a.target.prn, (float)fft_res.doppler_hz,

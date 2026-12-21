@@ -53,7 +53,7 @@ endif
 HAL_LIB   = $(BUILD_DIR)/libl1if_hal.a
 HAL_OBJ   = $(BUILD_DIR)/l1ifutil.o \
             $(BUILD_DIR)/g2init.o \
-            $(BUILD_DIR)/l1if_hal_spc.o $(BUILD_DIR)/l1if_hal_i2c.o $(BUILD_DIR)/l1if_hal_fft.o $(BUILD_DIR)/l1if_hal_net.o
+            $(BUILD_DIR)/l1if_hal_spc.o $(BUILD_DIR)/l1if_hal_pps.o $(BUILD_DIR)/l1if_hal_i2c.o $(BUILD_DIR)/l1if_hal_fft.o $(BUILD_DIR)/l1if_hal_net.o
 
 NAV_CORE_OBJ = $(BUILD_DIR)/AcqEng.o $(BUILD_DIR)/acq_eng_c.o \
                $(BUILD_DIR)/NavDecoder.o $(BUILD_DIR)/nav_decoder_c.o \
@@ -136,7 +136,9 @@ NAV_OBJ   = $(BUILD_DIR)/rxsh.o \
             $(NAV_CORE_OBJ)
 
 TRKD_OBJ  = $(BUILD_DIR)/l1iftrkd.o \
-            $(BUILD_DIR)/trkchan.o
+            $(BUILD_DIR)/l1iftrkd_chan.o \
+            $(BUILD_DIR)/trkchan.o \
+            $(BUILD_DIR)/trkchan_pdi.o
 
 SEED_OBJ  = $(BUILD_DIR)/seed_nvram.o
 
@@ -350,6 +352,7 @@ HOST_TEST_BINS := $(HOST_TEST_DIR)/test_clock_math \
                   $(HOST_TEST_DIR)/test_search_manager \
                   $(HOST_TEST_DIR)/test_pcs_cache \
                   $(HOST_TEST_DIR)/test_acq_eng \
+                  $(HOST_TEST_DIR)/test_trkchan \
                   $(HOST_TEST_DIR)/test_nav_replay
 RISCV_TEST_DIR := $(BIN_DIR)/riscv64_test
 
@@ -470,7 +473,7 @@ DALB_DIR      := build/dalb
 DALB_SAN_DIR  := build/dalb_san
 DALB_COV_DIR  := build/dalb_cov
 DALB_C_SRCS   := $(sort $(wildcard src/*_c.c) src/l1ifnavd.c)
-DALB_HEAP_SRCS:= $(DALB_C_SRCS) src/l1iftrkd.c src/trkchan.c
+DALB_HEAP_SRCS:= $(DALB_C_SRCS) src/l1iftrkd.c src/l1iftrkd_chan.c src/trkchan.c src/trkchan_pdi.c src/l1if_hal_spc.c src/l1if_hal_pps.c
 DALB_READELF  := $(if $(CROSS_COMPILE),$(CROSS_COMPILE)readelf,readelf)
 
 define DALB_STACK_PY
@@ -794,6 +797,10 @@ $(HOST_TEST_DIR)/test_pcs_cache: tests/test_pcs_cache.cpp src/search_pcs_c.c inc
 $(HOST_TEST_DIR)/test_acq_eng: tests/test_acq_eng.cpp src/acq_eng_c.c src/g2init.c inc/acq_eng_c.h inc/g2init.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_acq_eng.cpp src/acq_eng_c.c src/g2init.c -lm -o $@
+
+$(HOST_TEST_DIR)/test_trkchan: tests/test_trkchan.cpp src/trkchan.c src/trkchan_pdi.c src/l1if_hal_spc.c src/g2init.c src/channel_sync_c.c inc/trkchan.h inc/spc.h inc/l1if_hal.h inc/tracking_ipc.h inc/channel_sync_c.h inc/l1ifutil.h
+	mkdir -p $(HOST_TEST_DIR)
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) tests/test_trkchan.cpp src/trkchan.c src/trkchan_pdi.c src/l1if_hal_spc.c src/g2init.c src/channel_sync_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_nav_replay: tests/test_nav_replay.cpp tests/NavReplayFixture.cpp tests/NavReplayFixture.hpp src/NavReplay.cpp src/NavLpvHysteresis.cpp src/nav_lpv_hysteresis_c.c src/PvtSolver.cpp src/pvt_solver_c.c src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/VelocitySolver.cpp src/velocity_solver_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/ChannelManager.cpp src/ChannelSync.cpp src/channel_sync_c.c src/ChannelUi.cpp src/ChannelObs.cpp src/channel_obs_c.c src/NavDecoder.cpp src/nav_decoder_c.c src/NavAlmanac.cpp src/nav_almanac_c.c src/WaasDecoder.cpp src/waas_decoder_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/constellation_c.c inc/NavReplay.hpp inc/NavPvtLoop.hpp inc/nav_lpv_hysteresis_c.h inc/PvtSolver.hpp inc/ObsPreprocessor.hpp inc/VelocitySolver.hpp inc/EphemerisMath.hpp inc/NavEkf.hpp inc/ChannelManager.hpp inc/channel_sync_c.h inc/channel_obs_c.h inc/NavDecoder.h inc/nav_decoder_c.h inc/WaasDecoder.hpp inc/waas_decoder_c.h inc/WaasCorrections.hpp inc/waas_corrections_c.h inc/WaasIntegrity.hpp inc/waas_integrity_c.h inc/waas_protection_c.h inc/ConstellationManager.hpp inc/constellation_c.h inc/EepromStorage.hpp inc/l1if_proto.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)

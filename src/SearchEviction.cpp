@@ -64,7 +64,7 @@ void SearchManager::evict_degraded_channels(const TrackingEpochSnapshot& snap,
     l1if_c_search_waas_evict_t waas_act = l1if_c_search_check_waas_slot_policy(
         static_cast<uint8_t>(waas_mode_.load()), ch_prn, ch_active, cur_gps, &evict_ch, &evict_prn);
     if (waas_act != L1IF_SEARCH_EVICT_NONE && evict_ch >= 0) {
-        ChannelControlCommand dis_cmd = { (uint8_t)evict_ch, 0, false, 0.0, 0.0, false };
+        ChannelControlCommand dis_cmd = { (uint8_t)evict_ch, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
         ipc_queue_send(cmd_queue, &dis_cmd, 100);
         if (waas_act == L1IF_SEARCH_EVICT_WAAS_OFF)
             ui_log_cb("[*] Freed WAAS PRN " + std::to_string(evict_prn) + " on CH " + std::to_string(evict_ch) + " (WAAS OFF)");
@@ -88,7 +88,7 @@ void SearchManager::evict_degraded_channels(const TrackingEpochSnapshot& snap,
                                          high_el_waiting, ch6_is_waas, now_sec, &low_gps_since_sec)) {
         uint8_t w_prn = ch_prn[6];
         set_prn_cooldown(w_prn);
-        ChannelControlCommand dis_cmd = { 6, 0, false, 0.0, 0.0, false };
+        ChannelControlCommand dis_cmd = { 6, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
         ipc_queue_send(cmd_queue, &dis_cmd, 100);
         ui_log_cb("[*] Yielded 2nd WAAS PRN " + std::to_string(w_prn) + " on CH 6 (GPS < 5 for 15s)");
     }
@@ -127,7 +127,7 @@ void SearchManager::evict_degraded_channels(const TrackingEpochSnapshot& snap,
                 ch.tracked_ms, has_el, el, pred_dop, eval_pvt.clock_drift_ppb,
                 high_el_waiting, unused_sec, &below_mask)) {
             set_prn_cooldown(prn);
-            ChannelControlCommand dis_cmd = { (uint8_t)c, 0, false, 0.0, 0.0, false };
+            ChannelControlCommand dis_cmd = { (uint8_t)c, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
             ipc_queue_send(cmd_queue, &dis_cmd, 100);
             unused_since[c] = std::chrono::steady_clock::time_point{};
             std::string reason = below_mask ? "(El < 5.0 deg / setting)" : "(Unused in PVT 15s)";

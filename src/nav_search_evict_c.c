@@ -97,7 +97,7 @@ void l1if_c_search_mgr_evict_channels(l1if_c_search_mgr_t *sm,
     l1if_c_search_waas_evict_t waas_act = l1if_c_search_check_waas_slot_policy(
         wmode, ch_prn, ch_active, cur_gps, &evict_ch, &evict_prn);
     if (waas_act != L1IF_SEARCH_EVICT_NONE && evict_ch >= 0) {
-        struct ChannelControlCommand dis = { (uint8_t)evict_ch, 0, false, 0.0, 0.0, false };
+        struct ChannelControlCommand dis = { (uint8_t)evict_ch, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
         if (cmd_queue) ipc_queue_send(cmd_queue, &dis, 100);
         if (ui_log_cb) {
             char msg[96];
@@ -114,7 +114,7 @@ void l1if_c_search_mgr_evict_channels(l1if_c_search_mgr_t *sm,
                                          (ch_active[6] && ch_prn[6] >= 120U), now_sec, &sm->low_gps_since_sec)) {
         uint8_t w_prn = ch_prn[6];
         l1if_c_search_mgr_set_prn_cooldown(sm, w_prn);
-        struct ChannelControlCommand dis = { 6, 0, false, 0.0, 0.0, false };
+        struct ChannelControlCommand dis = { 6, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
         if (cmd_queue) ipc_queue_send(cmd_queue, &dis, 100);
         if (ui_log_cb) {
             char msg[96];
@@ -162,7 +162,7 @@ void l1if_c_search_mgr_evict_channels(l1if_c_search_mgr_t *sm,
         if (l1if_c_search_eval_gps_degraded_evict(ch->tracked_ms, has_el, el, pred_dop, eval_pvt.clock_drift_ppb,
                                                   high_el_waiting, unused_sec, &below_mask)) {
             l1if_c_search_mgr_set_prn_cooldown(sm, prn);
-            struct ChannelControlCommand dis = { (uint8_t)c, 0, false, 0.0, 0.0, false };
+            struct ChannelControlCommand dis = { (uint8_t)c, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
             if (cmd_queue) ipc_queue_send(cmd_queue, &dis, 100);
             sm->unused_since_sec[c] = 0;
             if (ui_log_cb) {
@@ -188,7 +188,7 @@ void l1if_c_search_mgr_evict_channels(l1if_c_search_mgr_t *sm,
     if (swap_ch >= 0) {
         uint8_t vic_prn = sv_info[swap_ch].prn;
         l1if_c_search_mgr_set_prn_cooldown(sm, vic_prn);
-        struct ChannelControlCommand dis = { (uint8_t)swap_ch, 0, false, 0.0, 0.0, false };
+        struct ChannelControlCommand dis = { (uint8_t)swap_ch, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
         if (cmd_queue) ipc_queue_send(cmd_queue, &dis, 100);
         sm->unused_since_sec[swap_ch] = 0;
         sm->last_swap_sec = now_sec;
