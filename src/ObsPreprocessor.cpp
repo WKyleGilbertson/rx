@@ -155,7 +155,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
                              : 999.0;
     prep.has_live_prior = (ekf.initialized && prior_age_sec < 2.5);
     double dynamic_gate_m = prep.has_prior_pos ? std::min(25000.0, 150.0 + 300.0 * std::min(prep.prior_age_any, 60.0)) : 7500000.0;
-    double gate_sec = (prep.has_live_prior ? 150.0 : dynamic_gate_m) / PvtSolver::C_MPS;
+    double gate_sec = (prep.has_live_prior ? 500.0 : dynamic_gate_m) / PvtSolver::C_MPS;
     g_obs_drop_diag.clear();
 
     for (size_t i = 0; i < M_coarse; ++i) {

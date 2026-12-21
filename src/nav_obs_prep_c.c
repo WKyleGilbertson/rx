@@ -194,7 +194,7 @@ void l1if_c_obs_prepare(const l1if_c_sat_obs_t *obs, size_t n_obs,
     double age_clamped = (prep->prior_age_any < 60.0) ? prep->prior_age_any : 60.0;
     double dyn_raw = 150.0 + 300.0 * age_clamped;
     double dynamic_gate_m = prep->has_prior_pos ? ((dyn_raw < 25000.0) ? dyn_raw : 25000.0) : 7500000.0;
-    double gate_sec = (prep->has_live_prior ? 150.0 : dynamic_gate_m) / L1IF_C_MPS;
+    double gate_sec = (prep->has_live_prior ? 500.0 : dynamic_gate_m) / L1IF_C_MPS;
     g_drop_diag[0] = '\0';
     size_t diag_len = 0U;
 

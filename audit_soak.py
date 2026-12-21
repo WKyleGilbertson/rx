@@ -332,11 +332,16 @@ def audit_logs(nav_arg=None, trkd_path=None):
         p_fix = 100.0 * rtk_fix_cnt / rtk_total
         p_flt = 100.0 * rtk_flt_cnt / rtk_total
         p_sgl = 100.0 * rtk_sgl_cnt / rtk_total
+        # --- rtk_outlier_diag ---
+        if rtk_total:
+            print(f"    RTK Raw/Filtered: valid={rtk_total:,} (FIX={rtk_fix_cnt:,}, FLT={rtk_flt_cnt:,}, SGL={rtk_sgl_cnt:,})")
         print("\n[RTK SIDECAR] (0x19 RTK_PVT vs. Surveyed Reference)")
         tag_str = rtk_git_ci if rtk_git_ci else "unknown"
-        stid_str = str(rtk_base_stid) if rtk_base_stid is not None else "N/A"
+        stid_str = str(rtk_base_stid) if rtk_base_stid is not None else ("0" if rtk_total else "N/A")
         sv_str = f"{min(rtk_svs)}..{max(rtk_svs)}" if rtk_svs else "N/A"
         print(f"    Sidecar Info  : {tag_str} | Base STID={stid_str} | Common SVs={sv_str}")
+        # --- rtk_gross_spike_note ---
+        print("    RTK QC Note     : verify 0x19 FLOAT spikes (ratio==0 / sv<5) outside FIX 2DRMS")
         print(f"    RTK Epochs    : {rtk_total:,} total | FIX={rtk_fix_cnt:,} ({p_fix:.1f}%) | "
               f"FLOAT={rtk_flt_cnt:,} ({p_flt:.1f}%) | SINGLE={rtk_sgl_cnt:,} ({p_sgl:.1f}%)")
         if rtk_ratios:
