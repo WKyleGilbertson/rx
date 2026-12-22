@@ -722,9 +722,9 @@ $(HOST_TEST_DIR)/test_obs_preprocessor: tests/test_obs_preprocessor.cpp src/ObsP
 	mkdir -p $(HOST_TEST_DIR)
 	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_obs_preprocessor.cpp src/ObsPreprocessor.cpp src/ObsWaasWeighting.cpp src/obs_preprocessor_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/NavEkf.cpp src/nav_ekf_c.c src/WaasCorrections.cpp src/waas_corrections_c.c src/WaasIntegrity.cpp src/waas_integrity_c.c src/WaasProtection.cpp src/waas_protection_c.c src/waas_iono_c.c src/constellation_c.c -lm -o $@
 
-$(HOST_TEST_DIR)/test_obs_preprocessor_ext: tests/test_obs_preprocessor_ext.cpp src/obs_preprocessor_c.c src/ephemeris_math_c.c src/constellation_c.c inc/obs_preprocessor_c.h inc/ephemeris_math_c.h inc/constellation_c.h
+$(HOST_TEST_DIR)/test_obs_preprocessor_ext: tests/test_obs_preprocessor_ext.cpp src/nav_obs_prep_c.c src/obs_preprocessor_c.c src/nav_ekf_c.c src/ephemeris_math_c.c src/constellation_c.c inc/nav_pvt_c.h inc/obs_preprocessor_c.h inc/nav_ekf_c.h inc/ephemeris_math_c.h inc/constellation_c.h inc/l1ifutil.h
 	mkdir -p $(HOST_TEST_DIR)
-	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_obs_preprocessor_ext.cpp src/obs_preprocessor_c.c src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
+	$(HOST_TEST_CXX) $(HOST_TEST_CXXFLAGS) -pthread tests/test_obs_preprocessor_ext.cpp src/nav_obs_prep_c.c src/obs_preprocessor_c.c src/nav_ekf_c.c src/ephemeris_math_c.c src/constellation_c.c -lm -o $@
 
 $(HOST_TEST_DIR)/test_nav_ekf: tests/test_nav_ekf.cpp src/NavEkf.cpp src/nav_ekf_c.c src/EphemerisMath.cpp src/ephemeris_math_c.c src/constellation_c.c inc/NavEkf.hpp inc/EphemerisMath.hpp inc/PvtSolver.hpp inc/constellation_c.h
 	mkdir -p $(HOST_TEST_DIR)

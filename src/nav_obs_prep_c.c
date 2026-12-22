@@ -230,7 +230,7 @@ void l1if_c_obs_prepare(const l1if_c_sat_obs_t *obs, size_t n_obs,
         }
     }
 
-    if (ekf->initialized && prep->n >= 5U && last_fix->pdop < 12.0) {
+    if (ekf->initialized && prep->n >= 5U && last_fix->pdop < 6.0) {
         double inno[L1IF_PVT_MAX_OBS], gps_inno[L1IF_PVT_MAX_OBS];
         size_t n_gi = 0U;
         for (size_t i = 0; i < prep->n; ++i) {
@@ -272,7 +272,7 @@ void l1if_c_obs_prepare(const l1if_c_sat_obs_t *obs, size_t n_obs,
             if (el_d < 5.0 && prep->n > 4U) {
                 int gps_left = 0;
                 for (size_t j = 0; j < prep->n; ++j) if (!prep->clean_obs[j].is_sbas) gps_left++;
-                if (prep->clean_obs[i].is_sbas || gps_left > 4) erase_prep_sv(prep, (size_t)i);
+                if (prep->clean_obs[i].is_sbas || gps_left > 5) erase_prep_sv(prep, (size_t)i);
             }
         }
     }

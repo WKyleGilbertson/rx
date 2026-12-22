@@ -159,11 +159,17 @@ void test_gating_and_elevation_mask(double rx_x, double rx_y, double rx_z) {
     ObsPreprocessor::set_waas_mode(WaasMode::BETA1);
     WaasCorrections::instance().reset();
 
-    // 1a. Elevation mask (< 5 deg) strips low-el SV when > 4 GPS SVs exist, protects 4-GPS min
+    // 1a. Elevation mask (< 5 deg) retains 5 GPS SVs (variance-weighted), culls only when > 5 GPS
     auto obs = make_base_gps4(rx_x, rx_y, rx_z);
     obs.push_back(make_gps_obs(5, 45.0, 3.0, rx_x, rx_y, rx_z));
     PreparedEpoch prep = ObsPreprocessor::prepare(obs, fix, ekf, T_RX - 0.200, 0.0);
-    assert(prep.valid && prep.clean_gps_sats == 4 && !has_prn(prep, 5));
+    assert(prep.valid && prep.clean_gps_sats == 5 && has_prn(prep, 5));
+    assert(sigma_for_prn(prep, 5) > sigma_for_prn(prep, 3));
+
+    auto obs6 = obs;
+    obs6.push_back(make_gps_obs(6, 135.0, 50.0, rx_x, rx_y, rx_z));
+    prep = ObsPreprocessor::prepare(obs6, fix, ekf, T_RX - 0.200, 0.0);
+    assert(prep.valid && prep.clean_gps_sats == 5 && !has_prn(prep, 5) && has_prn(prep, 6));
 
     std::vector<SatObservation> obs_min = {obs[0], obs[1], obs[2], obs[4]};
     prep = ObsPreprocessor::prepare(obs_min, fix, ekf, T_RX - 0.200, 0.0);
@@ -222,11 +228,20 @@ void test_prefit_step_detector(double rx_x, double rx_y, double rx_z) {
     ObsPreprocessor::set_waas_mode(WaasMode::BETA1);
     WaasCorrections::instance().reset();
 
-    // 5 GPS SVs, single +45 m fault on PRN 5 -> rejected
+    // 5 GPS SVs, single +45 m fault on PRN 5 -> rejected when PDOP < 6.0, immune when PDOP >= 6.0
     auto obs5 = make_base_gps4(rx_x, rx_y, rx_z);
     obs5.push_back(make_gps_obs(5, 45.0, 50.0, rx_x, rx_y, rx_z, 45.0, +45.0));
     PreparedEpoch prep = ObsPreprocessor::prepare(obs5, fix, ekf, T_RX - 0.200, 0.0);
     assert(prep.valid && prep.clean_gps_sats == 4 && !has_prn(prep, 5));
+
+    fix.pdop = 6.0;
+    prep = ObsPreprocessor::prepare(obs5, fix, ekf, T_RX - 0.200, 0.0);
+    assert(prep.valid && prep.clean_gps_sats == 5 && has_prn(prep, 5));
+
+    fix.pdop = 8.5;
+    prep = ObsPreprocessor::prepare(obs5, fix, ekf, T_RX - 0.200, 0.0);
+    assert(prep.valid && prep.clean_gps_sats == 5 && has_prn(prep, 5));
+    fix.pdop = 2.0;
 
     // 4 GPS SVs + 1 GEO (total 5 enters detector), +45 m fault on PRN 4 -> 4-GPS min protected
     auto obs4 = make_base_gps4(rx_x, rx_y, rx_z);

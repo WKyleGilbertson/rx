@@ -193,7 +193,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
     }
 
     // DO-229E §2.1.1.5.2(b) & Appendix R (§R.3.2.1): Pre-Fit Step Detector
-    if (ekf.initialized && prep.clean_obs.size() >= 5 && last_fix.pdop < 12.0) {
+    if (ekf.initialized && prep.clean_obs.size() >= 5 && last_fix.pdop < 6.0) {
         std::vector<double> inno(prep.clean_obs.size(), 0.0);
         std::vector<double> gps_inno;
         for (size_t i = 0; i < prep.clean_obs.size(); ++i) {
@@ -240,7 +240,7 @@ PreparedEpoch ObsPreprocessor::prepare(const std::vector<SatObservation>& obs,
             if (el_d < 5.0 && prep.clean_obs.size() > 4) {
                 int gps_left = 0;
                 for (const auto& co : prep.clean_obs) if (!co.is_sbas) gps_left++;
-                if (prep.clean_obs[i].is_sbas || gps_left > 4) {
+                if (prep.clean_obs[i].is_sbas || gps_left > 5) {
                     erase_prepared_sv(prep, i);
                 }
             }
