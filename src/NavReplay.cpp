@@ -170,7 +170,8 @@ void NavReplaySession::run_default_pvt(const std::vector<SatObservation>& pvt_ob
         lpv_hyst_.reset_hold();
         int gps_cnt = 0;
         for (const auto& o : pvt_obs) if (!o.is_sbas) gps_cnt++;
-        if (gps_cnt >= 4 && !(cand.pdop >= 10.0 && cand.pdop < 99.0)) consecutive_pvt_rejections_++;
+        bool pure_pdop_reject = ((cand.pdop >= 10.0 || (cand.num_sats == 4 && cand.pdop > 8.0)) && cand.pdop < 99.0);
+        if (gps_cnt >= 4 && !pure_pdop_reject) consecutive_pvt_rejections_++;
         if (!last_pvt_.valid) last_pvt_.num_sats = static_cast<int>(pvt_obs.size());
         if (consecutive_pvt_rejections_ >= 40) {
             last_pvt_.valid = false; last_pvt_.vel_valid = false;

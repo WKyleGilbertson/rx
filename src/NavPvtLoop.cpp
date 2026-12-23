@@ -35,7 +35,7 @@ void NavEngine::process_5hz_pvt(const std::vector<SatObservation>& pvt_obs,
         lpv_hyst_.reset_hold();
         int gps_cnt = 0;
         for (const auto& o : pvt_obs) if (!o.is_sbas) gps_cnt++;
-        bool pure_pdop_reject = (candidate.pdop >= 10.0 && candidate.pdop < 99.0);
+        bool pure_pdop_reject = ((candidate.pdop >= 10.0 || (candidate.num_sats == 4 && candidate.pdop > 8.0)) && candidate.pdop < 99.0);
         if (gps_cnt >= 4 && !pure_pdop_reject) consecutive_pvt_rejections_++;
 
         static auto last_rej_log = std::chrono::steady_clock::now() - std::chrono::seconds(10);

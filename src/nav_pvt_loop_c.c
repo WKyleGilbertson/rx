@@ -1,4 +1,6 @@
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include "nav_engine_c.h"
 #include "constellation_c.h"
 #include "ephemeris_math_c.h"
@@ -59,7 +61,7 @@ void l1if_c_nav_engine_process_5hz_pvt(l1if_c_nav_engine_t *eng,
         l1if_c_lpv_hysteresis_reset_hold(&eng->lpv_hyst);
         int gps_cnt = 0;
         for (size_t i = 0; i < n_obs; ++i) if (!pvt_obs[i].is_sbas) gps_cnt++;
-        bool pure_pdop_reject = (cand.pdop >= 10.0 && cand.pdop < 99.0);
+        bool pure_pdop_reject = ((cand.pdop >= 10.0 || (cand.num_sats == 4 && cand.pdop > 8.0)) && cand.pdop < 99.0);
         if (gps_cnt >= 4 && !pure_pdop_reject) eng->consecutive_pvt_rejections++;
 
         int64_t now_s = l1if_c_mono_sec();

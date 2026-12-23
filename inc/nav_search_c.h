@@ -2,7 +2,13 @@
 #define L1IF_NAV_SEARCH_C_H
 
 #include <pthread.h>
+#ifdef __cplusplus
+#include <atomic>
+#define L1IF_ATOMIC(T) std::atomic<T>
+#else
 #include <stdatomic.h>
+#define L1IF_ATOMIC(T) _Atomic T
+#endif
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -46,11 +52,11 @@ typedef struct {
     int64_t last_scan_sec;
     int64_t last_wide_scan_sec;
     int64_t last_swap_sec;
-    _Atomic bool scan_in_progress;
+    L1IF_ATOMIC(bool) scan_in_progress;
     int search_ms;
 
-    _Atomic uint8_t waas_mode;
-    _Atomic bool handoff_in_progress;
+    L1IF_ATOMIC(uint8_t) waas_mode;
+    L1IF_ATOMIC(bool) handoff_in_progress;
     int64_t ch_assign_holdoff_ms[NUM_CHANNELS];
     pthread_mutex_t cooldown_mtx;
     bool masked_prns[256];
