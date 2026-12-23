@@ -276,9 +276,9 @@ void test_appendix_j_weighting(double rx_x, double rx_y, double rx_z) {
     for (size_t i = 0; i < base.clean_obs.size(); ++i)
         assert(std::fabs(base.w_sat[i] - 1.0 / std::max(0.5, base.sigma_sat[i] * base.sigma_sat[i])) < 1e-12);
 
-    seed_waas_corrections({1, 2, 3, 4}, 2);
+    seed_waas_corrections({1, 2, 3, 4, 5}, 2);
     PreparedEpoch corr = ObsPreprocessor::prepare(obs, fix, ekf, T_RX - 0.200, 0.0);
-    assert(corr.valid && corr.clean_gps_sats == 4);
+    assert(corr.valid && corr.clean_gps_sats == 5);
     double s80_udre = sigma_for_prn(corr, 4);
     assert(s80_udre > 0.0 && (s80_udre * s80_udre) < (s80 * s80));
 }

@@ -107,21 +107,24 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
                     kept_uire.push_back(evals[i].sigma_uire_var_m2);
                 }
             }
-            prep.clean_obs         = std::move(kept_obs);
-            prep.sv_x              = std::move(kept_x);
-            prep.sv_y              = std::move(kept_y);
-            prep.sv_z              = std::move(kept_z);
-            prep.pr_m              = std::move(kept_pr);
-            beta2_flt_var          = std::move(kept_flt);
-            beta2_uire_var         = std::move(kept_uire);
-            udre_var.assign(prep.clean_obs.size(), -1.0);
-            N                      = prep.clean_obs.size();
-            prep.num_sats          = (int)N;
-            prep.num_waas          = kept_waas;
-            prep.clean_gps_sats    = matched;
-            prep.waas_beta2_active = true;
-            prep.waas_beta1_active = true;
-            applied_gps            = matched + kept_waas;
+            const size_t kn = kept_obs.size();
+            if (kn >= 5U || prep.clean_gps_sats <= 4) {
+                prep.clean_obs         = std::move(kept_obs);
+                prep.sv_x              = std::move(kept_x);
+                prep.sv_y              = std::move(kept_y);
+                prep.sv_z              = std::move(kept_z);
+                prep.pr_m              = std::move(kept_pr);
+                beta2_flt_var          = std::move(kept_flt);
+                beta2_uire_var         = std::move(kept_uire);
+                udre_var.assign(prep.clean_obs.size(), -1.0);
+                N                      = prep.clean_obs.size();
+                prep.num_sats          = (int)N;
+                prep.num_waas          = kept_waas;
+                prep.clean_gps_sats    = matched;
+                prep.waas_beta2_active = true;
+                prep.waas_beta1_active = true;
+                applied_gps            = matched + kept_waas;
+            }
         }
     }
 
@@ -159,20 +162,23 @@ void ObsPreprocessor::apply_waas_and_weights(PreparedEpoch& prep, double ref_lat
                     kept_pr.push_back(prep.pr_m[i] + tx_pr[i]); kept_udre.push_back(tx_var[i]);
                 }
             }
-            prep.clean_obs         = std::move(kept_obs);
-            prep.sv_x              = std::move(kept_x);
-            prep.sv_y              = std::move(kept_y);
-            prep.sv_z              = std::move(kept_z);
-            prep.pr_m              = std::move(kept_pr);
-            udre_var               = std::move(kept_udre);
-            beta2_flt_var.assign(prep.clean_obs.size(), -1.0);
-            beta2_uire_var.assign(prep.clean_obs.size(), -1.0);
-            N                      = prep.clean_obs.size();
-            prep.num_sats          = (int)N;
-            prep.num_waas          = kept_waas;
-            prep.clean_gps_sats    = matched;
-            prep.waas_beta1_active = true;
-            applied_gps            = matched;
+            const size_t kn = kept_obs.size();
+            if (kn >= 5U || prep.clean_gps_sats <= 4) {
+                prep.clean_obs         = std::move(kept_obs);
+                prep.sv_x              = std::move(kept_x);
+                prep.sv_y              = std::move(kept_y);
+                prep.sv_z              = std::move(kept_z);
+                prep.pr_m              = std::move(kept_pr);
+                udre_var               = std::move(kept_udre);
+                beta2_flt_var.assign(prep.clean_obs.size(), -1.0);
+                beta2_uire_var.assign(prep.clean_obs.size(), -1.0);
+                N                      = prep.clean_obs.size();
+                prep.num_sats          = (int)N;
+                prep.num_waas          = kept_waas;
+                prep.clean_gps_sats    = matched;
+                prep.waas_beta1_active = true;
+                applied_gps            = matched;
+            }
         }
     }
     WaasCorrections::instance().record_epoch_applied(applied_gps);

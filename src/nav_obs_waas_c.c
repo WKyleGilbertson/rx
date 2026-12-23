@@ -3,18 +3,18 @@
 #include "obs_preprocessor_c.h"
 #include "waas_store_c.h"
 #include <math.h>
-#include <stdatomic.h>
 #include <string.h>
-
+#ifdef __cplusplus
+#include <atomic>
+static std::atomic<uint8_t> g_obs_waas_mode{L1IF_WAAS_MODE_BETA0};
+void l1if_c_obs_set_waas_mode(uint8_t mode) { g_obs_waas_mode.store(mode); }
+uint8_t l1if_c_obs_get_waas_mode(void) { return g_obs_waas_mode.load(); }
+#else
+#include <stdatomic.h>
 static _Atomic uint8_t g_obs_waas_mode = L1IF_WAAS_MODE_BETA0;
-
-void l1if_c_obs_set_waas_mode(uint8_t mode) {
-    atomic_store(&g_obs_waas_mode, mode);
-}
-
-uint8_t l1if_c_obs_get_waas_mode(void) {
-    return atomic_load(&g_obs_waas_mode);
-}
+void l1if_c_obs_set_waas_mode(uint8_t mode) { atomic_store(&g_obs_waas_mode, mode); }
+uint8_t l1if_c_obs_get_waas_mode(void) { return atomic_load(&g_obs_waas_mode); }
+#endif
 
 static void erase_sv_at(l1if_c_prep_epoch_t *p, size_t idx) {
     for (size_t i = idx; i + 1U < p->n; ++i) {
@@ -50,7 +50,7 @@ void l1if_c_obs_apply_waas_and_weights(l1if_c_prep_epoch_t *prep,
     for (size_t i = 0; i < prep->n; ++i) {
         if (!prep->clean_obs[i].is_sbas) gps_clean_cnt++;
     }
-    uint8_t wmode = atomic_load(&g_obs_waas_mode);
+    uint8_t wmode = l1if_c_obs_get_waas_mode();
     prep->waas_mode = wmode;
     bool strip_sbas = (wmode == L1IF_WAAS_MODE_OFF) ||
                       (wmode == L1IF_WAAS_MODE_BETA0 && gps_clean_cnt >= 5);
@@ -120,20 +120,22 @@ void l1if_c_obs_apply_waas_and_weights(l1if_c_prep_epoch_t *prep,
                 k_uire[kn] = evals[i].sigma_uire_var_m2;
                 kn++;
             }
-            for (size_t i = 0; i < kn; ++i) {
-                prep->clean_obs[i] = k_obs[i];
-                prep->sv_x[i] = k_x[i]; prep->sv_y[i] = k_y[i]; prep->sv_z[i] = k_z[i];
-                prep->pr_m[i] = k_pr[i];
-                beta2_flt_var[i] = k_flt[i]; beta2_uire_var[i] = k_uire[i];
-                udre_var[i] = -1.0;
+            if (kn >= 5U || prep->clean_gps_sats <= 4) {
+                for (size_t i = 0; i < kn; ++i) {
+                    prep->clean_obs[i] = k_obs[i];
+                    prep->sv_x[i] = k_x[i]; prep->sv_y[i] = k_y[i]; prep->sv_z[i] = k_z[i];
+                    prep->pr_m[i] = k_pr[i];
+                    beta2_flt_var[i] = k_flt[i]; beta2_uire_var[i] = k_uire[i];
+                    udre_var[i] = -1.0;
+                }
+                prep->n = n = kn;
+                prep->num_sats = (int)kn;
+                prep->num_waas = kept_waas;
+                prep->clean_gps_sats = matched;
+                prep->waas_beta2_active = true;
+                prep->waas_beta1_active = true;
+                applied_gps = matched + kept_waas;
             }
-            prep->n = n = kn;
-            prep->num_sats = (int)kn;
-            prep->num_waas = kept_waas;
-            prep->clean_gps_sats = matched;
-            prep->waas_beta2_active = true;
-            prep->waas_beta1_active = true;
-            applied_gps = matched + kept_waas;
         }
     }
 
@@ -173,18 +175,20 @@ void l1if_c_obs_apply_waas_and_weights(l1if_c_prep_epoch_t *prep,
                     kn++;
                 }
             }
-            for (size_t i = 0; i < kn; ++i) {
-                prep->clean_obs[i] = k_obs[i];
-                prep->sv_x[i] = k_x[i]; prep->sv_y[i] = k_y[i]; prep->sv_z[i] = k_z[i];
-                prep->pr_m[i] = k_pr[i]; udre_var[i] = k_udre[i];
-                beta2_flt_var[i] = -1.0; beta2_uire_var[i] = -1.0;
+            if (kn >= 5U || prep->clean_gps_sats <= 4) {
+                for (size_t i = 0; i < kn; ++i) {
+                    prep->clean_obs[i] = k_obs[i];
+                    prep->sv_x[i] = k_x[i]; prep->sv_y[i] = k_y[i]; prep->sv_z[i] = k_z[i];
+                    prep->pr_m[i] = k_pr[i]; udre_var[i] = k_udre[i];
+                    beta2_flt_var[i] = -1.0; beta2_uire_var[i] = -1.0;
+                }
+                prep->n = n = kn;
+                prep->num_sats = (int)kn;
+                prep->num_waas = kept_waas;
+                prep->clean_gps_sats = matched;
+                prep->waas_beta1_active = true;
+                applied_gps = matched;
             }
-            prep->n = n = kn;
-            prep->num_sats = (int)kn;
-            prep->num_waas = kept_waas;
-            prep->clean_gps_sats = matched;
-            prep->waas_beta1_active = true;
-            applied_gps = matched;
         }
     }
     l1if_c_waas_store_record_applied(applied_gps);
