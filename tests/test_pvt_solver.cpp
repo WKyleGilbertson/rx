@@ -34,16 +34,10 @@ double vec3_dist(double ax, double ay, double az, double bx, double by, double b
 
 Ephemeris make_sv_eph(int prn, double az_deg, double el_deg,
                       double rx_x, double rx_y, double rx_z, uint32_t toe_sec) {
-    const double phi = RX_LAT * M_PI / 180.0;
-    const double lam = RX_LON * M_PI / 180.0;
-    const double az  = az_deg * M_PI / 180.0;
-    const double el  = el_deg * M_PI / 180.0;
-
-    const double e_c = std::cos(el) * std::sin(az);
-    const double n_c = std::cos(el) * std::cos(az);
-    const double u_c = std::sin(el);
-    const double sp = std::sin(phi), cp = std::cos(phi);
-    const double sl = std::sin(lam), cl = std::cos(lam);
+    const double phi = RX_LAT * M_PI / 180.0, lam = RX_LON * M_PI / 180.0;
+    const double az  = az_deg * M_PI / 180.0, el  = el_deg * M_PI / 180.0;
+    const double e_c = std::cos(el) * std::sin(az), n_c = std::cos(el) * std::cos(az), u_c = std::sin(el);
+    const double sp = std::sin(phi), cp = std::cos(phi), sl = std::sin(lam), cl = std::cos(lam);
 
     const double ux = -sl * e_c - sp * cl * n_c + cp * cl * u_c;
     const double uy =  cl * e_c - sp * sl * n_c + cp * sl * u_c;
@@ -55,14 +49,8 @@ Ephemeris make_sv_eph(int prn, double az_deg, double el_deg,
     const double px = rx_x + rng * ux, py = rx_y + rng * uy, pz = rx_z + rng * uz;
 
     Ephemeris e{};
-    e.prn = prn;
-    e.isValid = true;
-    e.isVerified = true;
-    e.weekNumber = 2400;
-    e.toc = toe_sec;
-    e.toe = toe_sec;
-    e.sqrta = std::sqrt(GPS_R);
-    e.i0 = M_PI * 0.5;
+    e.prn = prn; e.isValid = true; e.isVerified = true; e.weekNumber = 2400;
+    e.toc = toe_sec; e.toe = toe_sec; e.sqrta = std::sqrt(GPS_R); e.i0 = M_PI * 0.5;
     e.m0 = std::asin(std::clamp(pz / GPS_R, -1.0, 1.0));
     e.omega0 = std::atan2(py, px) + EphemerisMath::OMEGA_E_DOT * static_cast<double>(e.toe);
     return e;
@@ -105,13 +93,8 @@ SatObservation synth_obs(const Ephemeris& e, double t_rx_true,
     const double pr_rate_meas = sv_los_vel - sv_clk_dot_mps + rx_clk_drift_mps;
 
     SatObservation so{};
-    so.prn = e.prn;
-    so.tx_time_sec = t_tx_obs;
-    so.doppler_hz = -pr_rate_meas / L1_LAMBDA;
-    so.cn0_dbhz = 46.0;
-    so.lock_time_ms = 60000U;
-    so.adr_valid = true;
-    so.eph = e;
+    so.prn = e.prn; so.tx_time_sec = t_tx_obs; so.doppler_hz = -pr_rate_meas / L1_LAMBDA;
+    so.cn0_dbhz = 46.0; so.lock_time_ms = 60000U; so.adr_valid = true; so.eph = e;
     return so;
 }
 
@@ -143,9 +126,7 @@ void test_wls_cold_and_offset_convergence(double rx_x, double rx_y, double rx_z)
                                cold_guess.x_ecef, cold_guess.y_ecef, cold_guess.z_ecef);
     assert(vec3_dist(cold_guess.x_ecef, cold_guess.y_ecef, cold_guess.z_ecef, rx_x, rx_y, rx_z) > 10000.0);
     std::vector<SatObservation> cold_obs;
-    for (const auto& e : ephs) {
-        cold_obs.push_back(synth_obs(e, T0, rx_x, rx_y, rx_z, drift_mps, 0.0, true));
-    }
+    for (const auto& e : ephs) cold_obs.push_back(synth_obs(e, T0, rx_x, rx_y, rx_z, drift_mps, 0.0, true));
     PvtSolution cold_sol = PvtSolver::solve(cold_obs, cold_guess);
     assert(cold_sol.valid && cold_sol.vel_valid && !cold_sol.provisional);
     assert(cold_sol.num_sats == 6 && cold_sol.pdop < 4.0);
@@ -173,10 +154,7 @@ void test_raim_fde_and_min_gps_guard(double rx_x, double rx_y, double rx_z) {
     PvtSolution guess{};
     guess.x_ecef = rx_x + 20.0; guess.y_ecef = rx_y - 15.0; guess.z_ecef = rx_z + 10.0;
     std::vector<SatObservation> obs_fde;
-    for (const auto& e : ephs) {
-        obs_fde.push_back(synth_obs(e, T0, rx_x, rx_y, rx_z, drift_mps,
-                                    (e.prn == 6) ? 120.0 : 0.0, true));
-    }
+    for (const auto& e : ephs) obs_fde.push_back(synth_obs(e, T0, rx_x, rx_y, rx_z, drift_mps, (e.prn == 6) ? 120.0 : 0.0, true));
     PvtSolution fde_sol = PvtSolver::solve(obs_fde, guess);
     assert(fde_sol.valid);
     assert(fde_sol.used_prns.size() == 5 && !contains_prn(fde_sol.used_prns, 6));
@@ -189,16 +167,10 @@ void test_raim_fde_and_min_gps_guard(double rx_x, double rx_y, double rx_z) {
         const double t_ep = T0 + step * 0.2;
         const double fault_m = static_cast<double>(step) * 20.0;
         std::vector<SatObservation> obs6;
-        for (const auto& e : ephs) {
-            obs6.push_back(synth_obs(e, t_ep, rx_x, rx_y, rx_z, drift_mps,
-                                     (e.prn == 6) ? fault_m : 0.0, true));
-        }
+        for (const auto& e : ephs) obs6.push_back(synth_obs(e, t_ep, rx_x, rx_y, rx_z, drift_mps, (e.prn == 6) ? fault_m : 0.0, true));
         PvtSolution sol = PvtSolver::solve(obs6, prev);
-        assert(sol.valid);
-        assert(vec3_dist(sol.x_ecef, sol.y_ecef, sol.z_ecef, rx_x, rx_y, rx_z) < 0.5);
-        if (fault_m >= 120.0) {
-            assert(sol.used_prns.size() == 5 && !contains_prn(sol.used_prns, 6));
-        }
+        assert(sol.valid && vec3_dist(sol.x_ecef, sol.y_ecef, sol.z_ecef, rx_x, rx_y, rx_z) < 0.5);
+        if (fault_m >= 120.0) assert(sol.used_prns.size() == 5 && !contains_prn(sol.used_prns, 6));
         prev = sol;
     }
 
@@ -237,17 +209,12 @@ void run_clock_rollover_direction(double rx_x, double rx_y, double rx_z, double 
 
     double t_rx_true = T0;
     PvtSolution prev{};
-    prev.x_ecef = rx_x + 20.0;
-    prev.y_ecef = rx_y - 15.0;
-    prev.z_ecef = rx_z + 10.0;
+    prev.x_ecef = rx_x + 20.0; prev.y_ecef = rx_y - 15.0; prev.z_ecef = rx_z + 10.0;
     bool saw_rollover = false;
     double prev_bias_ms = 0.0;
-
     for (int ep = 0; ep < 145; ++ep) {
         std::vector<SatObservation> obs;
-        for (const auto& e : ephs) {
-            obs.push_back(synth_obs(e, t_rx_true, rx_x, rx_y, rx_z, drift_mps, 0.0, true));
-        }
+        for (const auto& e : ephs) obs.push_back(synth_obs(e, t_rx_true, rx_x, rx_y, rx_z, drift_mps, 0.0, true));
         PvtSolution sol = PvtSolver::solve(obs, prev);
         assert(sol.valid);
         const double err_m = vec3_dist(sol.x_ecef, sol.y_ecef, sol.z_ecef, rx_x, rx_y, rx_z);
@@ -275,20 +242,51 @@ void run_clock_rollover_direction(double rx_x, double rx_y, double rx_z, double 
     assert(saw_rollover);
 }
 
+void test_ekf_reseed_after_60s_gap(double rx_x, double rx_y, double rx_z) {
+    constexpr double T0 = 200000.0;
+    const auto ephs = make_constellation6(rx_x, rx_y, rx_z, static_cast<uint32_t>(T0));
+    const double drift_mps = (100.0 * 1e-9) * PvtSolver::C_MPS;
+    PvtSolver::reset_ekf();
+    ObsPreprocessor::set_waas_mode(WaasMode::OFF);
+    PvtSolution guess{};
+    guess.x_ecef = rx_x + 15.0; guess.y_ecef = rx_y - 10.0; guess.z_ecef = rx_z + 5.0;
+    std::vector<SatObservation> obs6;
+    for (const auto& e : ephs) obs6.push_back(synth_obs(e, T0, rx_x, rx_y, rx_z, drift_mps, 0.0, true));
+    PvtSolution seed_fix = PvtSolver::solve(obs6, guess);
+    assert(seed_fix.valid && seed_fix.pdop < 4.0);
+
+    const double t_gap = T0 + 75.0;
+    auto make_obs4 = [&](double t, double f0) {
+        return std::vector<SatObservation>{
+            synth_obs(ephs[0], t, rx_x, rx_y, rx_z, drift_mps, f0, true),
+            synth_obs(ephs[2], t, rx_x, rx_y, rx_z, drift_mps, 0.0, true),
+            synth_obs(ephs[3], t, rx_x, rx_y, rx_z, drift_mps, 0.0, true),
+            synth_obs(ephs[4], t, rx_x, rx_y, rx_z, drift_mps, 0.0, true),
+        };
+    };
+    assert(!PvtSolver::solve(make_obs4(t_gap, +200.0), seed_fix).valid);
+    assert(!PvtSolver::solve(make_obs4(t_gap + 0.1, 0.0), seed_fix).valid);
+    std::vector<SatObservation> obs5;
+    for (size_t i = 0; i < 5; ++i) obs5.push_back(synth_obs(ephs[i], t_gap + 0.2, rx_x, rx_y, rx_z, drift_mps, 0.0, true));
+    PvtSolution reseed = PvtSolver::solve(obs5, seed_fix);
+    assert(reseed.valid && reseed.vel_valid && reseed.num_sats == 5 && reseed.pdop < 6.0);
+    assert(vec3_dist(reseed.x_ecef, reseed.y_ecef, reseed.z_ecef, rx_x, rx_y, rx_z) < 0.5);
+    PvtSolution live4 = PvtSolver::solve(make_obs4(t_gap + 0.4, 0.0), reseed);
+    assert(live4.valid && live4.num_sats == 4 && vec3_dist(live4.x_ecef, live4.y_ecef, live4.z_ecef, rx_x, rx_y, rx_z) < 0.5);
+}
+
 } // namespace
 
 int main() {
     ConstellationManager::getInstance().commitIono(IonoParams{});
     WaasCorrections::instance().reset();
-
     double rx_x = 0.0, rx_y = 0.0, rx_z = 0.0;
     EphemerisMath::lla_to_ecef(RX_LAT, RX_LON, RX_ALT, rx_x, rx_y, rx_z);
-
     test_wls_cold_and_offset_convergence(rx_x, rx_y, rx_z);
     test_raim_fde_and_min_gps_guard(rx_x, rx_y, rx_z);
     run_clock_rollover_direction(rx_x, rx_y, rx_z, +4000.0);
     run_clock_rollover_direction(rx_x, rx_y, rx_z, -4000.0);
-
+    test_ekf_reseed_after_60s_gap(rx_x, rx_y, rx_z);
     std::printf("[PASS] test_pvt_solver\n");
     return 0;
 }

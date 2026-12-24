@@ -18,11 +18,9 @@ int64_t l1if_c_mono_sec(void) { return 100; }
 void l1if_c_nav_engine_dbg_log(const char *, void *) {}
 void l1if_c_nav_engine_ui_log(const char *, void *) {}
 void l1if_c_nav_engine_emit_debug_msg(l1if_c_nav_engine_t *, uint8_t, uint8_t, const char *) {}
-bool hal_time_discipline_pps_and_rtc(int, hal_pps_discipliner_t *, uint32_t, double, double,
-                                     double, double, int, uint64_t, uint64_t, double *) { return false; }
+bool hal_time_discipline_pps_and_rtc(int, hal_pps_discipliner_t *, uint32_t, double, double, double, double, int, uint64_t, uint64_t, double *) { return false; }
 bool hal_nvram_save(struct HotStartNavState) { return false; }
-void l1if_c_net_broadcast_pvt_json(l1if_c_net_if_t *, int, double, double, double, double,
-                                   double, double, double, double, double, int, uint32_t, uint16_t) {}
+void l1if_c_net_broadcast_pvt_json(l1if_c_net_if_t *, int, double, double, double, double, double, double, double, double, double, int, uint32_t, uint16_t) {}
 void l1if_c_net_broadcast_pvt_bin(l1if_c_net_if_t *, const l1if_nav_pvt_bin_t *, uint64_t) {}
 void l1if_c_net_broadcast_sync_obs(l1if_c_net_if_t *, const l1if_sync_obs_t *, uint64_t) {}
 bool l1if_c_binlog_write_record(l1if_c_binary_logger_t *, uint8_t, uint64_t, const void *, uint16_t) { return false; }
@@ -48,36 +46,17 @@ void l1if_c_obs_apply_waas_and_weights(l1if_c_prep_epoch_t *prep, double ref_lat
 namespace {
 
 void test_snap_waas_tx() {
-    const double rx_est = 200000.0;
-    const double rho_hat = 38000000.0;
-    const double atmos_m = 12.0;
-    const double sub_ms = 0.35;
-    const double clk_old = 1.0e-6;
-    const double clk_new = 1.2e-6;
-
-    // First compute expected snapped tx with out_new_tx and out_pr_delta_m populated
+    const double rx_est = 200000.0, rho_hat = 38000000.0, atmos_m = 12.0, sub_ms = 0.35;
+    const double clk_old = 1.0e-6, clk_new = 1.2e-6, old_wrong = rx_est - 0.100;
     double new_tx = 0.0, pr_delta = 0.0;
-    const double old_wrong = rx_est - 0.100; // far from true ~0.1267 s travel time => snaps!
-    const double snapped = l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, old_wrong,
-                                                   sub_ms, clk_old, clk_new, &new_tx, &pr_delta);
-    assert(std::fabs(snapped - new_tx) < 1e-12);
-    assert(std::fabs(snapped - old_wrong) > 1e-3);
-    const double exp_delta = ((old_wrong - new_tx) + (clk_new - clk_old)) * L1IF_C_MPS;
-    assert(std::fabs(pr_delta - exp_delta) < 1e-3);
-
-    // Snap path with NULL output pointers
-    const double snapped_null = l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, old_wrong,
-                                                        sub_ms, clk_old, clk_new, nullptr, nullptr);
-    assert(std::fabs(snapped_null - snapped) < 1e-12);
-
-    // No-snap path (old_tx already equals snapped value) with non-NULL and NULL output pointers
+    const double snapped = l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, old_wrong, sub_ms, clk_old, clk_new, &new_tx, &pr_delta);
+    assert(std::fabs(snapped - new_tx) < 1e-12 && std::fabs(snapped - old_wrong) > 1e-3);
+    assert(std::fabs(pr_delta - ((old_wrong - new_tx) + (clk_new - clk_old)) * L1IF_C_MPS) < 1e-3);
+    assert(std::fabs(l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, old_wrong, sub_ms, clk_old, clk_new, nullptr, nullptr) - snapped) < 1e-12);
     pr_delta = 999.0;
-    const double kept = l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, snapped,
-                                                sub_ms, clk_old, clk_new, &new_tx, &pr_delta);
+    const double kept = l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, snapped, sub_ms, clk_old, clk_new, &new_tx, &pr_delta);
     assert(std::fabs(kept - snapped) < 1e-12 && pr_delta == 0.0);
-    const double kept_null = l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, snapped,
-                                                     sub_ms, clk_old, clk_new, nullptr, nullptr);
-    assert(std::fabs(kept_null - snapped) < 1e-12);
+    assert(std::fabs(l1if_c_pvt_snap_waas_tx(rx_est, rho_hat, atmos_m, snapped, sub_ms, clk_old, clk_new, nullptr, nullptr) - snapped) < 1e-12);
 }
 
 void test_wls_normal_eq_and_dops_edge_cases() {
@@ -122,29 +101,17 @@ void test_wls_normal_eq_and_dops_edge_cases() {
 }
 
 void test_raim_eval_waas_and_gps_clamps() {
-    const double sx[4] = {2.5e7, 1.5e7, 1.5e7, 1.5e7};
-    const double sy[4] = {0.0, 2.0e7, -1.0e7, -1.0e7};
-    const double sz[4] = {0.0, 0.0, 1.7e7, -1.7e7};
+    const double sx[4] = {2.5e7, 1.5e7, 1.5e7, 1.5e7}, sy[4] = {0.0, 2.0e7, -1.0e7, -1.0e7}, sz[4] = {0.0, 0.0, 1.7e7, -1.7e7};
     double pr[4]{};
-    for (int i = 0; i < 4; ++i) {
-        double r = std::sqrt(sx[i]*sx[i] + sy[i]*sy[i] + sz[i]*sz[i]);
-        pr[i] = r;
-    }
-    pr[2] += 25.0; // Inject 25 m fault on SV index 2
-
-    const double w[4] = {1.0, 1.0, 1.0, 1.0};
-    // Exercise clamp_d low (< lo), mid, and high (> hi) for both WAAS Beta-2 and GPS limits
-    const double sig[4] = {0.5, 2.5, 10.0, 20.0};
+    for (int i = 0; i < 4; ++i) pr[i] = std::sqrt(sx[i]*sx[i] + sy[i]*sy[i] + sz[i]*sz[i]);
+    pr[2] += 25.0;
+    const double w[4] = {1.0, 1.0, 1.0, 1.0}, sig[4] = {0.5, 2.5, 10.0, 20.0};
     double max_norm = 0.0, wsse = 0.0;
     size_t worst = 99U;
-
     l1if_c_pvt_eval_raim(sx, sy, sz, pr, w, sig, 4U, 0, 0, 0, 0, true, &max_norm, &wsse, &worst);
     assert(worst == 2U && max_norm > 1.0 && wsse > 500.0);
-
     l1if_c_pvt_eval_raim(sx, sy, sz, pr, w, sig, 4U, 0, 0, 0, 0, false, &max_norm, &wsse, &worst);
     assert(worst == 2U && max_norm >= 1.0);
-
-    // NULL optional outputs
     l1if_c_pvt_eval_raim(sx, sy, sz, pr, w, sig, 4U, 0, 0, 0, 0, false, nullptr, nullptr, nullptr);
 }
 
@@ -204,33 +171,38 @@ l1if_c_sat_obs_t make_c_gps_obs(int prn, double az_deg, double el_deg,
     return so;
 }
 
+void fill_ring_obs(l1if_c_sat_obs_t *out, size_t n, double rx_x, double rx_y, double rx_z,
+                   double lat, double lon, double t_ep, uint32_t toe) {
+    static const double az[6] = {0.0, 60.0, 120.0, 180.0, 240.0, 300.0}, el[6] = {45.0, 55.0, 35.0, 65.0, 40.0, 50.0};
+    for (size_t i = 0; i < n; ++i)
+        out[i] = make_c_gps_obs(static_cast<int>(i + 1U), az[i], el[i], rx_x, rx_y, rx_z, lat, lon, t_ep, toe);
+}
+
+void fill_tetra_obs(l1if_c_sat_obs_t out[4], double rx_x, double rx_y, double rx_z,
+                    double lat, double lon, double t_ep, uint32_t toe, double fault0_m = 0.0) {
+    static const double az[4] = {0.0, 120.0, 240.0, 60.0}, el[4] = {20.0, 20.0, 20.0, 85.0};
+    for (int i = 0; i < 4; ++i)
+        out[i] = make_c_gps_obs(i + 1, az[i], el[i], rx_x, rx_y, rx_z, lat, lon, t_ep, toe, i == 0 ? fault0_m : 0.0);
+}
+
 void test_pvt_loop_4sv_pdop_rejection_streak() {
     constexpr double kLat = 39.9778, kLon = -105.1319, kAlt = 1626.0, kT0 = 200000.0;
     constexpr uint32_t kToe = 200000U;
     l1if_c_iono_page_t empty_iono{};
     l1if_c_constellation_commit_iono(&empty_iono);
     l1if_c_pvt_reset_ekf();
-
     double rx_x = 0.0, rx_y = 0.0, rx_z = 0.0;
     l1if_c_lla_to_ecef(kLat, kLon, kAlt, &rx_x, &rx_y, &rx_z);
 
     static l1if_c_nav_engine_t eng{};
     std::memset(&eng.last_pvt, 0, sizeof(eng.last_pvt));
     l1if_c_lpv_hysteresis_reset(&eng.lpv_hyst);
-    eng.consecutive_pvt_rejections = 0;
-    eng.replay_mode = true;
-    eng.latest_gps_week = 2400U;
+    eng.consecutive_pvt_rejections = 0; eng.replay_mode = true; eng.latest_gps_week = 2400U;
     eng.last_pvt.x_ecef = rx_x + 15.0; eng.last_pvt.y_ecef = rx_y - 10.0; eng.last_pvt.z_ecef = rx_z + 5.0;
 
     // 1. Seed EKF with a 6-SV low-PDOP fix
-    const l1if_c_sat_obs_t obs6[6] = {
-        make_c_gps_obs(1,   0.0, 45.0, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe),
-        make_c_gps_obs(2,  60.0, 55.0, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe),
-        make_c_gps_obs(3, 120.0, 35.0, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe),
-        make_c_gps_obs(4, 180.0, 65.0, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe),
-        make_c_gps_obs(5, 240.0, 40.0, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe),
-        make_c_gps_obs(6, 300.0, 50.0, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe),
-    };
+    l1if_c_sat_obs_t obs6[6]{};
+    fill_ring_obs(obs6, 6U, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe);
     l1if_c_nav_engine_process_5hz_pvt(&eng, obs6, 6U, 200ULL, 6);
     assert(eng.last_pvt.valid && eng.last_pvt.pdop < 4.0 && eng.consecutive_pvt_rejections == 0);
 
@@ -249,19 +221,14 @@ void test_pvt_loop_4sv_pdop_rejection_streak() {
             assert(!probe.valid && probe.num_sats == 4 && probe.pdop >= 8.5 && probe.pdop <= 9.2);
         }
         l1if_c_nav_engine_process_5hz_pvt(&eng, obs4_hi, 4U, 200ULL * static_cast<uint64_t>(ep + 1), 4);
-        assert(eng.consecutive_pvt_rejections == 0);
-        assert(eng.last_pvt.valid);
+        assert(eng.consecutive_pvt_rejections == 0 && eng.last_pvt.valid);
     }
 
     // 3. Low-PDOP 4-SV fault (+40 m on PRN 1) still rejects against live EKF and increments streak
     for (int ep = 1; ep <= 3; ++ep) {
         const double t_ep = kT0 + 9.0 + static_cast<double>(ep) * 0.2;
-        const l1if_c_sat_obs_t obs4_fault[4] = {
-            make_c_gps_obs(1,   0.0, 20.0, rx_x, rx_y, rx_z, kLat, kLon, t_ep, kToe, +40.0),
-            make_c_gps_obs(2, 120.0, 20.0, rx_x, rx_y, rx_z, kLat, kLon, t_ep, kToe),
-            make_c_gps_obs(3, 240.0, 20.0, rx_x, rx_y, rx_z, kLat, kLon, t_ep, kToe),
-            make_c_gps_obs(4,  60.0, 85.0, rx_x, rx_y, rx_z, kLat, kLon, t_ep, kToe),
-        };
+        l1if_c_sat_obs_t obs4_fault[4]{};
+        fill_tetra_obs(obs4_fault, rx_x, rx_y, rx_z, kLat, kLon, t_ep, kToe, +40.0);
         if (ep == 1) {
             l1if_c_pvt_sol_t probe{};
             l1if_c_pvt_solve(obs4_fault, 4U, &eng.last_pvt, &probe);
@@ -272,6 +239,47 @@ void test_pvt_loop_4sv_pdop_rejection_streak() {
     }
 }
 
+void test_ekf_reseed_after_60s_gap() {
+    constexpr double kLat = 39.9778, kLon = -105.1319, kAlt = 1626.0, kT0 = 200000.0;
+    constexpr uint32_t kToe = 200000U;
+    double rx_x = 0.0, rx_y = 0.0, rx_z = 0.0;
+    l1if_c_lla_to_ecef(kLat, kLon, kAlt, &rx_x, &rx_y, &rx_z);
+    l1if_c_pvt_reset_ekf();
+
+    // 1. Cold-start 4-SV fix (!g_ekf.initialized) must be rejected
+    l1if_c_pvt_sol_t guess{}, sol{}, seed_fix{}, reseed{};
+    guess.x_ecef = rx_x + 15.0; guess.y_ecef = rx_y - 10.0; guess.z_ecef = rx_z + 5.0;
+    l1if_c_sat_obs_t obs4[4]{}, obs6[6]{}, obs5[5]{};
+    fill_tetra_obs(obs4, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe);
+    l1if_c_pvt_solve(obs4, 4U, &guess, &sol);
+    assert(!sol.valid && sol.num_sats == 4 && sol.pdop < 4.0);
+
+    // 2. Seed EKF with 6-SV fix, then jump >60s so EKF resets (!g_ekf.initialized)
+    fill_ring_obs(obs6, 6U, rx_x, rx_y, rx_z, kLat, kLon, kT0, kToe);
+    l1if_c_pvt_solve(obs6, 6U, &guess, &seed_fix);
+    assert(seed_fix.valid && seed_fix.pdop < 4.0);
+
+    const double t_gap = kT0 + 75.0;
+    fill_tetra_obs(obs4, rx_x, rx_y, rx_z, kLat, kLon, t_gap, kToe, +200.0);
+    l1if_c_pvt_solve(obs4, 4U, &seed_fix, &sol);
+    assert(!sol.valid && sol.num_sats == 4 && sol.pdop < 4.0);
+    fill_tetra_obs(obs4, rx_x, rx_y, rx_z, kLat, kLon, t_gap + 0.2, kToe);
+    l1if_c_pvt_solve(obs4, 4U, &seed_fix, &sol);
+    assert(!sol.valid && sol.num_sats == 4 && sol.pdop < 4.0);
+
+    // 3. 5-SV fix with pdop < 6.0 cleanly initializes EKF after the >60s gap
+    fill_ring_obs(obs5, 5U, rx_x, rx_y, rx_z, kLat, kLon, t_gap + 0.4, kToe);
+    l1if_c_pvt_solve(obs5, 5U, &seed_fix, &reseed);
+    assert(reseed.valid && reseed.vel_valid && reseed.num_sats == 5 && reseed.pdop < 6.0);
+    assert(std::hypot(std::hypot(reseed.x_ecef - rx_x, reseed.y_ecef - rx_y), reseed.z_ecef - rx_z) < 0.5);
+
+    // 4. Subsequent clean 4-SV fix succeeds, proving EKF was initialized by the 5-SV re-seed
+    fill_tetra_obs(obs4, rx_x, rx_y, rx_z, kLat, kLon, t_gap + 0.6, kToe);
+    l1if_c_pvt_solve(obs4, 4U, &reseed, &sol);
+    assert(sol.valid && sol.num_sats == 4);
+    assert(std::hypot(std::hypot(sol.x_ecef - rx_x, sol.y_ecef - rx_y), sol.z_ecef - rx_z) < 0.5);
+}
+
 } // namespace
 
 int main() {
@@ -279,7 +287,7 @@ int main() {
     test_wls_normal_eq_and_dops_edge_cases();
     test_raim_eval_waas_and_gps_clamps();
     test_pvt_loop_4sv_pdop_rejection_streak();
-
+    test_ekf_reseed_after_60s_gap();
     std::printf("[PASS] test_pvt_solver_ext\n");
     return 0;
 }

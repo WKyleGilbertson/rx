@@ -84,18 +84,21 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
     // 4. Solution Sanity & EKF Consistency Gate
     bool step_ok = true;
-    bool well_constrained_wls = (N >= 5 && prep.clean_gps_sats >= 4 && sol.pdop < 4.5 && max_norm_res <= 0.75);
+    bool reseed_ok = (N >= 5 && sol.pdop < 6.0 && max_norm_res <= 0.75);
+    bool well_constrained_wls = (reseed_ok && prep.clean_gps_sats >= 4 && sol.pdop < 4.5);
     if (g_ekf.initialized) {
         double pos_jump = std::sqrt((xu - g_ekf.x[0])*(xu - g_ekf.x[0]) +
                                     (yu - g_ekf.x[1])*(yu - g_ekf.x[1]) +
                                     (zu - g_ekf.x[2])*(zu - g_ekf.x[2]));
-        // 4-SV fixes have zero FDE redundancy; reject weak geometry (>8.0, >1.5 hysteresis above 6.5 seed) or >12m excursions
+        // 4-SV fixes have zero FDE redundancy; reject weak geometry (>8.0) or >12m excursions
         if (N == 4 && (sol.pdop > 8.0 || max_norm_res > 0.45 || pos_jump > 12.0)) {
             step_ok = false;
         } else if (pos_jump > 150.0) {
             if (well_constrained_wls) g_ekf.reset();
             else step_ok = false;
         }
+    } else if (!reseed_ok) {
+        step_ok = false;
     } else if (prep.has_prior_pos && prep.prior_age_any < 60.0) {
         double max_jump_m = 150.0 + 300.0 * prep.prior_age_any;
         double pos_jump = std::sqrt((xu - last_fix.x_ecef)*(xu - last_fix.x_ecef) +
@@ -128,7 +131,7 @@ PvtSolution PvtSolver::solve(const std::vector<SatObservation>& obs, const PvtSo
 
         double dt_ekf = g_ekf.initialized ? wrap_week_crossover(prep.t_rx_nom - g_ekf.last_tow_sec) : 0.0;
         if (!g_ekf.initialized) {
-            if (sol.pdop < 6.5 && vst.gps_vel_sats >= 4) {
+            if (vst.gps_vel_sats >= 4) {
                 PvtSolution ekf_seed = sol;
                 ekf_seed.rx_tow_sec = prep.t_rx_nom;
                 g_ekf.init(ekf_seed);

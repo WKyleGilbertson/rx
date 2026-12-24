@@ -120,7 +120,8 @@ void l1if_c_pvt_solve(const l1if_c_sat_obs_t *obs, size_t n_obs,
     }
 
     bool step_ok = true;
-    bool well_constrained = (n >= 5U && prep.clean_gps_sats >= 4 && out_sol->pdop < 4.5 && max_norm_res <= 0.75);
+    bool reseed_ok = (n >= 5U && out_sol->pdop < 6.0 && max_norm_res <= 0.75);
+    bool well_constrained = (reseed_ok && prep.clean_gps_sats >= 4 && out_sol->pdop < 4.5);
     if (g_ekf.initialized) {
         double dx = xu - g_ekf.x[0], dy = yu - g_ekf.x[1], dz = zu - g_ekf.x[2];
         double pos_jump = sqrt(dx * dx + dy * dy + dz * dz);
@@ -130,6 +131,8 @@ void l1if_c_pvt_solve(const l1if_c_sat_obs_t *obs, size_t n_obs,
             if (well_constrained) l1if_c_nav_ekf_reset(&g_ekf);
             else step_ok = false;
         }
+    } else if (!reseed_ok) {
+        step_ok = false;
     } else if (prep.has_prior_pos && prep.prior_age_any < 60.0) {
         double max_jump_m = 150.0 + 300.0 * prep.prior_age_any;
         double dx = xu - last_fix->x_ecef, dy = yu - last_fix->y_ecef, dz = zu - last_fix->z_ecef;
@@ -166,7 +169,7 @@ void l1if_c_pvt_solve(const l1if_c_sat_obs_t *obs, size_t n_obs,
 
         double dt_ekf = g_ekf.initialized ? l1if_c_wrap_week_crossover(prep.t_rx_nom - g_ekf.last_tow_sec) : 0.0;
         if (!g_ekf.initialized) {
-            if (out_sol->pdop < 6.5 && vout.gps_vel_sats >= 4) {
+            if (vout.gps_vel_sats >= 4) {
                 l1if_c_ekf_seed_t seed;
                 seed.x_ecef = out_sol->x_ecef; seed.y_ecef = out_sol->y_ecef; seed.z_ecef = out_sol->z_ecef;
                 seed.clock_bias_m = out_sol->clock_bias_m; seed.vel_valid = out_sol->vel_valid;
