@@ -167,9 +167,9 @@ size_t l1if_c_nav_engine_handle_c2(l1if_c_nav_engine_t *eng, const char *cmd,
                     (strcmp(cmd, "WAAS BETA2") == 0) ? L1IF_WAAS_MODE_BETA2 : L1IF_WAAS_MODE_BETA3;
         const char *desc = (m == L1IF_WAAS_MODE_OFF) ? "OFF (8 GPS / 0 WAAS)" :
                            (m == L1IF_WAAS_MODE_BETA0) ? "BETA0 (7 GPS / 1 WAAS)" :
-                           (m == L1IF_WAAS_MODE_BETA1) ? "BETA1 (6 GPS / 2 WAAS)" :
-                           (m == L1IF_WAAS_MODE_BETA2) ? "BETA2 (6 GPS / 2 WAAS, LNAV/VNAV)" :
-                                                         "BETA3 (6 GPS / 2 WAAS, LPV-200)";
+                           (m == L1IF_WAAS_MODE_BETA1) ? "BETA1 (7 GPS / 1 WAAS)" :
+                           (m == L1IF_WAAS_MODE_BETA2) ? "BETA2 (7 GPS / 1 WAAS, LNAV/VNAV)" :
+                                                         "BETA3 (7 GPS / 1 WAAS, LPV-200)";
         if (m != l1if_c_search_mgr_get_waas_mode(&eng->search_mgr)) l1if_c_lpv_hysteresis_reset_hold(&eng->lpv_hyst);
         l1if_c_search_mgr_set_waas_mode(&eng->search_mgr, m);
         l1if_c_obs_set_waas_mode(m);

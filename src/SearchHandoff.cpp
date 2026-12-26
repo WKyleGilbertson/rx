@@ -18,6 +18,14 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
 
     auto targets = get_targets();
 
+    int active_gps = 0, active_waas = 0;
+    for (int c = 0; c < NUM_CHANNELS; c++) {
+        if (snap.channels[c].state != TrackingState::IDLE) {
+            if (snap.channels[c].prn >= 120) active_waas++;
+            else if (snap.channels[c].prn > 0) active_gps++;
+        }
+    }
+
     PvtSolution mine_pvt;
     bool can_mine = false;
     {
@@ -61,7 +69,7 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
         }
         if (!mined.empty()) l1if_c_search_sort_mined_cands(mined.data(), mined.size());
         for (const auto& mc : mined) targets.push_back({mc.prn, mc.doppler_hz, 0.0, 12.0});
-        if (waas_mode_.load() != WaasMode::OFF) {
+        if (waas_mode_.load() != WaasMode::OFF && active_waas == 0) {
             double tcxo_dop = -mine_pvt.clock_drift_ppb * 1.57542;
             for (uint8_t w_prn : {131, 133, 135}) {
                 bool in_targets = false;
@@ -76,14 +84,6 @@ void SearchManager::manage_channel_handoffs(const TrackingEpochSnapshot& snap,
     if (targets.empty()) {
         handoff_in_progress_.store(false);
         return;
-    }
-
-    int active_gps = 0, active_waas = 0;
-    for (int c = 0; c < NUM_CHANNELS; c++) {
-        if (snap.channels[c].state != TrackingState::IDLE) {
-            if (snap.channels[c].prn >= 120) active_waas++;
-            else if (snap.channels[c].prn > 0) active_gps++;
-        }
     }
 
     SeedTarget t{};

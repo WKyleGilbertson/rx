@@ -88,9 +88,9 @@ int l1if_c_search_next_ms_window(int cur_ms) {
 }
 
 int l1if_c_search_gps_slot_cap(uint8_t waas_mode, int active_gps) {
+    (void)active_gps;
     if (waas_mode == 0U) return L1IF_SEARCH_MAX_CH;
-    if (waas_mode == 1U) return 7;
-    return (active_gps < 5) ? 7 : 6;
+    return 7;
 }
 
 l1if_c_search_waas_evict_t l1if_c_search_check_waas_slot_policy(
@@ -112,39 +112,19 @@ l1if_c_search_waas_evict_t l1if_c_search_check_waas_slot_policy(
         }
         return L1IF_SEARCH_EVICT_NONE;
     }
-    if (waas_mode == 1U && ch_active[6] && ch_prn[6] >= 120U) {
-        if (out_ch) *out_ch = 6;
-        if (out_prn) *out_prn = ch_prn[6];
-        return L1IF_SEARCH_EVICT_WAAS_BETA0;
+    for (int c = 0; c < L1IF_SEARCH_MAX_CH - 1; ++c) {
+        if (ch_active[c] && ch_prn[c] >= 120U) {
+            if (out_ch) *out_ch = c;
+            if (out_prn) *out_prn = ch_prn[c];
+            return L1IF_SEARCH_EVICT_WAAS_NON_CH7;
+        }
     }
     if (ch_active[7] && ch_prn[7] >= 1U && ch_prn[7] <= 32U && cur_gps >= 5) {
         if (out_ch) *out_ch = 7;
         if (out_prn) *out_prn = ch_prn[7];
         return L1IF_SEARCH_EVICT_GPS_CH7_FOR_WAAS;
     }
-    if (waas_mode >= 2U && cur_gps >= 6 && ch_active[6] && ch_prn[6] >= 1U && ch_prn[6] <= 32U) {
-        if (out_ch) *out_ch = 6;
-        if (out_prn) *out_prn = ch_prn[6];
-        return L1IF_SEARCH_EVICT_GPS_CH6_FOR_WAAS2;
-    }
     return L1IF_SEARCH_EVICT_NONE;
-}
-
-bool l1if_c_search_should_yield_waas2(bool has_live_pvt, int gps_in_pvt, int cur_gps, int cur_waas,
-                                      bool high_el_waiting, bool ch6_is_waas,
-                                      int64_t now_sec, int64_t *low_gps_since_sec) {
-    if (!low_gps_since_sec) return false;
-    bool need_gps_ch = has_live_pvt ? (gps_in_pvt < 5) : (cur_gps < 5);
-    if (need_gps_ch && cur_waas >= 2 && high_el_waiting) {
-        if (*low_gps_since_sec == 0) *low_gps_since_sec = now_sec;
-    } else {
-        *low_gps_since_sec = 0;
-    }
-    if (*low_gps_since_sec != 0 && (now_sec - *low_gps_since_sec) >= 15 && ch6_is_waas) {
-        *low_gps_since_sec = 0;
-        return true;
-    }
-    return false;
 }
 
 bool l1if_c_search_eval_gps_degraded_evict(uint32_t tracked_ms, bool has_el, double el_deg,
@@ -169,8 +149,7 @@ int l1if_c_search_select_handoff_channel(uint8_t prn, uint8_t waas_mode,
     if (!ch_free) return -1;
     if (prn >= 120U) {
         if (waas_mode == 0U) return -1;
-        if (ch_free[7]) return 7;
-        if (waas_mode >= 2U && ch_free[6] && active_waas < 2 && active_gps >= 5) return 6;
+        if (ch_free[7] && active_waas == 0) return 7;
         return -1;
     }
     int max_gps_ch = l1if_c_search_gps_slot_cap(waas_mode, active_gps);

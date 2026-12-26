@@ -234,7 +234,7 @@ void l1if_c_search_mgr_manage_handoffs(l1if_c_search_mgr_t *sm,
             };
         }
         if (n_targets > 1U) sort_seed_targets(targets, n_targets);
-        if (atomic_load(&sm->waas_mode) != L1IF_WAAS_MODE_OFF) {
+        if (atomic_load(&sm->waas_mode) != L1IF_WAAS_MODE_OFF && active_waas == 0) {
             double tcxo_dop = -mine_pvt.clock_drift_ppb * 1.57542;
             const uint8_t w_prns[3] = { 131U, 133U, 135U };
             for (int k = 0; k < 3; ++k) {

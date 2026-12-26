@@ -63,7 +63,6 @@ typedef struct {
     int64_t prn_cooldown_ms[256];
     uint8_t prn_miss_count[256];
 
-    int64_t low_gps_since_sec;
     int64_t unused_since_sec[NUM_CHANNELS];
     uint8_t unused_prn_track[NUM_CHANNELS];
     l1if_c_pcs_cache_t pcs_cache;

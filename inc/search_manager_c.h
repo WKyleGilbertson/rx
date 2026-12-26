@@ -94,9 +94,8 @@ typedef struct {
 typedef enum {
     L1IF_SEARCH_EVICT_NONE = 0,
     L1IF_SEARCH_EVICT_WAAS_OFF = 1,
-    L1IF_SEARCH_EVICT_WAAS_BETA0 = 2,
-    L1IF_SEARCH_EVICT_GPS_CH7_FOR_WAAS = 3,
-    L1IF_SEARCH_EVICT_GPS_CH6_FOR_WAAS2 = 4
+    L1IF_SEARCH_EVICT_WAAS_NON_CH7 = 2,
+    L1IF_SEARCH_EVICT_GPS_CH7_FOR_WAAS = 3
 } l1if_c_search_waas_evict_t;
 
 double l1if_c_search_resolve_eval_tow(double unix_now_sec,
@@ -190,15 +189,6 @@ l1if_c_search_waas_evict_t l1if_c_search_check_waas_slot_policy(
     int cur_gps,
     int *out_ch,
     uint8_t *out_prn);
-
-bool l1if_c_search_should_yield_waas2(bool has_live_pvt,
-                                      int gps_in_pvt,
-                                      int cur_gps,
-                                      int cur_waas,
-                                      bool high_el_waiting,
-                                      bool ch6_is_waas,
-                                      int64_t now_sec,
-                                      int64_t *low_gps_since_sec);
 
 bool l1if_c_search_eval_gps_degraded_evict(uint32_t tracked_ms,
                                            bool has_el,

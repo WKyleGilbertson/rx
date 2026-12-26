@@ -48,7 +48,7 @@ static void test_tiered_pcs_scheduler() {
     assert(l1if_c_search_select_scan_scope(&in) == L1IF_PCS_SCOPE_DEEP_ALM);
     in.tracked_gps = 4; in.elapsed_sec = 6;
     assert(l1if_c_search_select_scan_scope(&in) == L1IF_PCS_SCOPE_DEEP_ALM);
-    /* BETA3 full 6/6 GPS (no open slot, no swap): gentler 45s warm-backup Scope 1 */
+    /* Full 6/6 cap (<7 GPS, no open slot, no swap): gentler 45s warm-backup Scope 1 */
     in.tracked_gps = 6; in.gps_slot_cap = 6; in.swap_candidate_ready = false; in.elapsed_sec = 44;
     assert(l1if_c_search_select_scan_scope(&in) == L1IF_PCS_SCOPE_NONE);
     in.elapsed_sec = 45;
@@ -163,10 +163,9 @@ static void test_geom_scoring_and_cooldown_backoff() {
 
 static void test_proactive_setting_sv_swap() {
     l1if_c_tracked_sv_info_t ch[L1IF_SEARCH_MAX_CH]{};
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 7; ++i) {
         ch[i] = { static_cast<uint8_t>(i + 1), true, 90000U, true, 40.0, 0.002 };
     }
-    ch[6] = { 133U, true, 90000U, true, 38.0, 0.0 };
     ch[7] = { 135U, true, 90000U, true, 39.0, 0.0 };
 
     /* Two setting low-el SVs: CH 2 at 11.2 deg, CH 4 at 8.5 deg -> pick lowest (CH 4) */
@@ -175,24 +174,24 @@ static void test_proactive_setting_sv_swap() {
     ch[1].el_deg = 9.0;  ch[1].el_rate_dps = +0.004; /* rising -> never swap! */
     ch[3].el_deg = 7.0;  ch[3].el_rate_dps = -0.003; ch[3].tracked_ms = 20000U; /* young -> protect */
 
-    assert(l1if_c_search_select_swap_victim(nullptr, 6, 6, false, true, 25.0, 100, 0) == -1);
-    /* WAAS Beta-1/2/3 (6 GPS / 2 WAAS, cap=6): swaps at 6 GPS SVs, blocked below hard floor 6 */
+    assert(l1if_c_search_select_swap_victim(nullptr, 7, 7, false, true, 25.0, 100, 0) == -1);
+    /* Hard floor 6: swaps at cap=6 when pvt_svs >= 6, blocked below 6 */
     assert(l1if_c_search_select_swap_victim(ch, 5, 6, false, true, 25.0, 100, 0) == -1);
-    assert(l1if_c_search_select_swap_victim(ch, 5, 5, false, true, 25.0, 100, 0) == -1); /* hard floor 6 */
-    assert(l1if_c_search_select_swap_victim(ch, 6, 6, false, true, 25.0, 100, 0) == 4);  /* 6-GPS / 2-WAAS swap! */
-    /* WAAS Beta-0 (cap=7) and WAAS OFF (cap=8): require pvt_svs >= gps_slot_cap */
+    assert(l1if_c_search_select_swap_victim(ch, 5, 5, false, true, 25.0, 100, 0) == -1);
+    assert(l1if_c_search_select_swap_victim(ch, 6, 6, false, true, 25.0, 100, 0) == 4);
+    /* WAAS BETA0..BETA3 (7 GPS / 1 WAAS, cap=7) and WAAS OFF (cap=8): require pvt_svs >= gps_slot_cap */
     assert(l1if_c_search_select_swap_victim(ch, 6, 7, false, true, 25.0, 100, 0) == -1);
     assert(l1if_c_search_select_swap_victim(ch, 7, 7, false, true, 18.5, 100, 0) == 4);
     assert(l1if_c_search_select_swap_victim(ch, 7, 8, false, true, 25.0, 100, 0) == -1);
     assert(l1if_c_search_select_swap_victim(ch, 8, 8, false, true, 25.0, 100, 50) == 4);
     /* Guard checks: free slot, no riser, low riser, cooldown < 30s, margin < 8 deg */
-    assert(l1if_c_search_select_swap_victim(ch, 6, 6, true,  true, 25.0, 100, 0) == -1);
-    assert(l1if_c_search_select_swap_victim(ch, 6, 6, false, false, 25.0, 100, 0) == -1);
-    assert(l1if_c_search_select_swap_victim(ch, 6, 6, false, true, 16.0, 100, 0) == -1);
-    assert(l1if_c_search_select_swap_victim(ch, 6, 6, false, true, 25.0, 100, 80) == -1);
+    assert(l1if_c_search_select_swap_victim(ch, 7, 7, true,  true, 25.0, 100, 0) == -1);
+    assert(l1if_c_search_select_swap_victim(ch, 7, 7, false, false, 25.0, 100, 0) == -1);
+    assert(l1if_c_search_select_swap_victim(ch, 7, 7, false, true, 16.0, 100, 0) == -1);
+    assert(l1if_c_search_select_swap_victim(ch, 7, 7, false, true, 25.0, 100, 80) == -1);
     ch[4].active = false;
-    assert(l1if_c_search_select_swap_victim(ch, 6, 6, false, true, 18.5, 100, 0) == -1);
-    assert(l1if_c_search_select_swap_victim(ch, 6, 6, false, true, 20.0, 100, 0) == 2);
+    assert(l1if_c_search_select_swap_victim(ch, 7, 7, false, true, 18.5, 100, 0) == -1);
+    assert(l1if_c_search_select_swap_victim(ch, 7, 7, false, true, 20.0, 100, 0) == 2);
 }
 
 static void test_core_prediction_and_slot_policies() {
@@ -228,18 +227,14 @@ static void test_core_prediction_and_slot_policies() {
     assert(!l1if_c_search_predict_az_el_doppler(&eph, 300000.0, sx, sy, sz, 0.0, 0.0, 0.0, &az, &el, &dop));
 
     /* Window cycle & GPS slot cap */
-    assert(l1if_c_search_next_ms_window(2) == 3);
-    assert(l1if_c_search_next_ms_window(3) == 5);
-    assert(l1if_c_search_next_ms_window(5) == 10);
-    assert(l1if_c_search_next_ms_window(10) == 16);
-    assert(l1if_c_search_next_ms_window(16) == 20);
-    assert(l1if_c_search_next_ms_window(20) == 2);
-    assert(l1if_c_search_gps_slot_cap(0, 8) == 8);
-    assert(l1if_c_search_gps_slot_cap(1, 6) == 7);
-    assert(l1if_c_search_gps_slot_cap(2, 4) == 7);
-    assert(l1if_c_search_gps_slot_cap(2, 5) == 6);
+    assert(l1if_c_search_next_ms_window(2) == 3 && l1if_c_search_next_ms_window(3) == 5);
+    assert(l1if_c_search_next_ms_window(5) == 10 && l1if_c_search_next_ms_window(10) == 16);
+    assert(l1if_c_search_next_ms_window(16) == 20 && l1if_c_search_next_ms_window(20) == 2);
+    assert(l1if_c_search_gps_slot_cap(0, 8) == 8 && l1if_c_search_gps_slot_cap(1, 6) == 7);
+    assert(l1if_c_search_gps_slot_cap(2, 4) == 7 && l1if_c_search_gps_slot_cap(2, 5) == 7);
+    assert(l1if_c_search_gps_slot_cap(4, 7) == 7);
 
-    /* WAAS slot policy, yield, degraded eviction, handoff selection, code propagation */
+    /* WAAS slot policy (7 GPS CH 0..6 + 1 WAAS CH 7), degraded eviction, handoff selection, code propagation */
     uint8_t prns[8] = {1, 2, 3, 4, 5, 6, 131, 133};
     bool act[8] = {true, true, true, true, true, true, true, true};
     int ech = -1; uint8_t eprn = 0;
@@ -248,17 +243,14 @@ static void test_core_prediction_and_slot_policies() {
     prns[6] = 7; prns[7] = 8;
     assert(l1if_c_search_check_waas_slot_policy(0, prns, act, 8, &ech, &eprn) == L1IF_SEARCH_EVICT_NONE);
     assert(l1if_c_search_check_waas_slot_policy(1, prns, act, 8, &ech, &eprn) == L1IF_SEARCH_EVICT_GPS_CH7_FOR_WAAS && ech == 7);
+    assert(l1if_c_search_check_waas_slot_policy(4, prns, act, 8, &ech, &eprn) == L1IF_SEARCH_EVICT_GPS_CH7_FOR_WAAS && ech == 7);
+    assert(l1if_c_search_check_waas_slot_policy(2, prns, act, 4, &ech, &eprn) == L1IF_SEARCH_EVICT_NONE);
     prns[7] = 133;
-    assert(l1if_c_search_check_waas_slot_policy(2, prns, act, 7, &ech, &eprn) == L1IF_SEARCH_EVICT_GPS_CH6_FOR_WAAS2 && ech == 6);
+    assert(l1if_c_search_check_waas_slot_policy(2, prns, act, 7, &ech, &eprn) == L1IF_SEARCH_EVICT_NONE);
+    assert(l1if_c_search_check_waas_slot_policy(4, prns, act, 7, &ech, &eprn) == L1IF_SEARCH_EVICT_NONE);
     prns[6] = 131;
-    assert(l1if_c_search_check_waas_slot_policy(1, prns, act, 6, &ech, &eprn) == L1IF_SEARCH_EVICT_WAAS_BETA0 && ech == 6);
-    assert(l1if_c_search_check_waas_slot_policy(2, prns, act, 6, &ech, &eprn) == L1IF_SEARCH_EVICT_NONE);
-
-    int64_t low_since = 0;
-    assert(!l1if_c_search_should_yield_waas2(true, 4, 4, 2, true, true, 100, nullptr));
-    assert(!l1if_c_search_should_yield_waas2(true, 4, 4, 2, true, true, 100, &low_since));
-    assert(l1if_c_search_should_yield_waas2(true, 4, 4, 2, true, true, 115, &low_since));
-    assert(!l1if_c_search_should_yield_waas2(false, 6, 6, 2, true, true, 120, &low_since));
+    assert(l1if_c_search_check_waas_slot_policy(1, prns, act, 6, &ech, &eprn) == L1IF_SEARCH_EVICT_WAAS_NON_CH7 && ech == 6 && eprn == 131);
+    assert(l1if_c_search_check_waas_slot_policy(4, prns, act, 6, &ech, &eprn) == L1IF_SEARCH_EVICT_WAAS_NON_CH7 && ech == 6 && eprn == 131);
 
     bool bm = false;
     assert(!l1if_c_search_eval_gps_degraded_evict(30000U, true, 3.0, -500.0, 0.0, true, 20, &bm));
@@ -272,12 +264,20 @@ static void test_core_prediction_and_slot_policies() {
     assert(l1if_c_search_select_handoff_channel(10, 0, nullptr, 5, 0) == -1);
     assert(l1if_c_search_select_handoff_channel(131, 0, cfree, 5, 0) == -1);
     assert(l1if_c_search_select_handoff_channel(131, 1, cfree, 5, 0) == 7);
+    assert(l1if_c_search_select_handoff_channel(131, 4, cfree, 5, 0) == 7);
+    assert(l1if_c_search_select_handoff_channel(131, 4, cfree, 5, 1) == -1);
     cfree[7] = false;
-    assert(l1if_c_search_select_handoff_channel(131, 2, cfree, 5, 1) == 6);
+    assert(l1if_c_search_select_handoff_channel(131, 2, cfree, 5, 0) == -1);
+    assert(l1if_c_search_select_handoff_channel(131, 2, cfree, 5, 1) == -1);
     assert(l1if_c_search_select_handoff_channel(131, 1, cfree, 5, 1) == -1);
     assert(l1if_c_search_select_handoff_channel(10, 2, cfree, 5, 1) == 5);
     cfree[5] = false;
-    assert(l1if_c_search_select_handoff_channel(10, 2, cfree, 5, 1) == -1);
+    assert(l1if_c_search_select_handoff_channel(10, 2, cfree, 6, 1) == 6);
+    cfree[6] = false;
+    assert(l1if_c_search_select_handoff_channel(10, 2, cfree, 7, 1) == -1);
+    cfree[7] = true;
+    assert(l1if_c_search_select_handoff_channel(10, 2, cfree, 7, 0) == -1);
+    assert(l1if_c_search_select_handoff_channel(10, 0, cfree, 7, 0) == 7);
 
     double shift = 0.0;
     double pchip = l1if_c_search_propagate_code_phase(2.0, -50000.0, 2.0, &shift);

@@ -76,7 +76,7 @@ void l1if_c_search_mgr_evict_channels(l1if_c_search_mgr_t *sm,
     pthread_mutex_unlock(&sm->cooldown_mtx);
 
     bool has_live_pvt = (eval_pvt.valid && eval_pvt.num_used_prns > 0U);
-    int gps_in_pvt = 0, cur_gps = 0, cur_waas = 0;
+    int gps_in_pvt = 0, cur_gps = 0;
     for (size_t i = 0; i < eval_pvt.num_used_prns; ++i) {
         if (eval_pvt.used_prns[i] >= 1U && eval_pvt.used_prns[i] <= 32U) gps_in_pvt++;
     }
@@ -85,10 +85,7 @@ void l1if_c_search_mgr_evict_channels(l1if_c_search_mgr_t *sm,
     for (int c = 0; c < NUM_CHANNELS; ++c) {
         ch_active[c] = (snap->channels[c].state != TRACKING_STATE_IDLE);
         ch_prn[c] = snap->channels[c].prn;
-        if (ch_active[c]) {
-            if (ch_prn[c] >= 120U) cur_waas++;
-            else if (ch_prn[c] >= 1U && ch_prn[c] <= 32U) cur_gps++;
-        }
+        if (ch_active[c] && ch_prn[c] >= 1U && ch_prn[c] <= 32U) cur_gps++;
     }
 
     uint8_t wmode = atomic_load(&sm->waas_mode);
@@ -101,24 +98,13 @@ void l1if_c_search_mgr_evict_channels(l1if_c_search_mgr_t *sm,
         if (cmd_queue) ipc_queue_send(cmd_queue, &dis, 100);
         if (ui_log_cb) {
             char msg[96];
-            if (waas_act == L1IF_SEARCH_EVICT_WAAS_OFF) snprintf(msg, sizeof(msg), "[*] Freed WAAS PRN %u on CH %d (WAAS OFF)", (unsigned)evict_prn, evict_ch);
-            else if (waas_act == L1IF_SEARCH_EVICT_WAAS_BETA0) snprintf(msg, sizeof(msg), "[*] Freed 2nd WAAS PRN %u on CH 6 (WAAS BETA0)", (unsigned)evict_prn);
-            else if (waas_act == L1IF_SEARCH_EVICT_GPS_CH7_FOR_WAAS) snprintf(msg, sizeof(msg), "[*] Freed GPS PRN %u on CH 7 for WAAS", (unsigned)evict_prn);
-            else snprintf(msg, sizeof(msg), "[*] Freed GPS PRN %u on CH 6 for 2nd WAAS", (unsigned)evict_prn);
-            ui_log_cb(msg, log_ctx);
-        }
-        return;
-    }
-
-    if (l1if_c_search_should_yield_waas2(has_live_pvt, gps_in_pvt, cur_gps, cur_waas, high_el_waiting,
-                                         (ch_active[6] && ch_prn[6] >= 120U), now_sec, &sm->low_gps_since_sec)) {
-        uint8_t w_prn = ch_prn[6];
-        l1if_c_search_mgr_set_prn_cooldown(sm, w_prn);
-        struct ChannelControlCommand dis = { 6, 0, false, 0.0, 0.0, false, 0, 0, 0, 0 };
-        if (cmd_queue) ipc_queue_send(cmd_queue, &dis, 100);
-        if (ui_log_cb) {
-            char msg[96];
-            snprintf(msg, sizeof(msg), "[*] Yielded 2nd WAAS PRN %u on CH 6 (GPS < 5 for 15s)", (unsigned)w_prn);
+            if (waas_act == L1IF_SEARCH_EVICT_WAAS_OFF) {
+                snprintf(msg, sizeof(msg), "[*] Freed WAAS PRN %u on CH %d (WAAS OFF)", (unsigned)evict_prn, evict_ch);
+            } else if (waas_act == L1IF_SEARCH_EVICT_WAAS_NON_CH7) {
+                snprintf(msg, sizeof(msg), "[*] Freed WAAS PRN %u on CH %d (1-GEO cap: CH 7 only)", (unsigned)evict_prn, evict_ch);
+            } else {
+                snprintf(msg, sizeof(msg), "[*] Freed GPS PRN %u on CH 7 for WAAS", (unsigned)evict_prn);
+            }
             ui_log_cb(msg, log_ctx);
         }
         return;
